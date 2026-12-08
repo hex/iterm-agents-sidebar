@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "phone-app" / "ci_scripts" / "ci_post_clone.sh"
+MISSING_TEAM = "ci_post_clone.sh: DEVELOPMENT_TEAM_ID is not set; add it to the workflow's environment in App Store Connect\n"
 PLUGIN_DEFAULT = "write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES\n"
 
 
@@ -25,7 +26,7 @@ def phone_app(tmp_path):
 
 def run(phone_app, **env):
     """Run as Xcode Cloud does: from ci_scripts, through the file's own shebang."""
-    base = {name: value for name, value in os.environ.items() if not name.startswith("CI")}
+    base = {name: value for name, value in os.environ.items() if not name.startswith("CI") and name != "DEVELOPMENT_TEAM_ID"}
     return subprocess.run(["./ci_post_clone.sh"], cwd=phone_app / "ci_scripts", capture_output=True, text=True,
                           env={**base, "PATH": f"{phone_app.parent / 'bin'}:{os.environ['PATH']}", **env})
 
@@ -43,23 +44,28 @@ def test_the_script_is_committed_executable():
 
 
 def test_on_xcode_cloud_it_trusts_the_plugin_and_names_the_team(phone_app):
-    ran = run(phone_app, CI_XCODE_CLOUD="TRUE", CI_TEAM_ID="ABCDE12345")
+    ran = run(phone_app, CI_XCODE_CLOUD="TRUE", DEVELOPMENT_TEAM_ID="ABCDE12345")
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", "")
     assert (phone_app / "Local.xcconfig").read_text() == "DEVELOPMENT_TEAM = ABCDE12345\n"
     assert defaults_calls(phone_app) == PLUGIN_DEFAULT
 
 
 @pytest.mark.parametrize("env, error", [
-    ({"CI_TEAM_ID": "ABCDE12345"}, "ci_post_clone.sh: runs only on Xcode Cloud, where CI_XCODE_CLOUD is TRUE\n"),
-    ({"CI_XCODE_CLOUD": "TRUE"}, "ci_post_clone.sh: CI_TEAM_ID is not set\n"),
-    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": ""}, "ci_post_clone.sh: CI_TEAM_ID is not set\n"),
-    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": "ABCDE12345\nCODE_SIGN_STYLE = Manual"},
-     "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits); its 35 characters are"
+    ({"DEVELOPMENT_TEAM_ID": "ABCDE12345"}, "ci_post_clone.sh: runs only on Xcode Cloud, where CI_XCODE_CLOUD is TRUE\n"),
+    ({"CI_XCODE_CLOUD": "TRUE"}, MISSING_TEAM),
+    ({"CI_XCODE_CLOUD": "TRUE", "DEVELOPMENT_TEAM_ID": ""}, MISSING_TEAM),
+    ({"CI_XCODE_CLOUD": "TRUE", "DEVELOPMENT_TEAM_ID": "ABCDE12345\nCODE_SIGN_STYLE = Manual"},
+     "ci_post_clone.sh: DEVELOPMENT_TEAM_ID is not a team id (10 capital letters and digits); its 35 characters are"
      " 24 capital letters or digits, 5 lowercase letters, 3 spaces or line ends and 3 others\n"),
-    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": "abcde12345"},
-     "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits); its 10 characters are"
+    ({"CI_XCODE_CLOUD": "TRUE", "DEVELOPMENT_TEAM_ID": "abcde12345"},
+     "ci_post_clone.sh: DEVELOPMENT_TEAM_ID is not a team id (10 capital letters and digits); its 10 characters are"
      " 5 capital letters or digits, 5 lowercase letters, 0 spaces or line ends and 0 others\n"),
-], ids=["not on Xcode Cloud", "no team", "empty team", "a team carrying another setting", "a team in lowercase"])
+    ({"CI_XCODE_CLOUD": "TRUE", "DEVELOPMENT_TEAM_ID": "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"},
+     "ci_post_clone.sh: DEVELOPMENT_TEAM_ID is not a team id (10 capital letters and digits); its 36 characters are"
+     " 16 capital letters or digits, 16 lowercase letters, 0 spaces or line ends and 4 others\n"),
+    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": "ABCDE12345"}, MISSING_TEAM),
+], ids=["not on Xcode Cloud", "no team", "empty team", "a team carrying another setting", "a team in lowercase",
+        "Xcode Cloud's own team UUID", "only CI_TEAM_ID"])
 def test_it_refuses_before_changing_anything(phone_app, env, error):
     ran = run(phone_app, **env)
     assert (ran.returncode, ran.stderr) == (1, error)

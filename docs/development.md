@@ -307,9 +307,11 @@ changes Xcode's settings for the whole Mac. It sets Xcode's
 spells it, so SwiftTerm's build-tool plugin runs; a command-line build
 passes `-skipPackagePluginValidation` instead. It then writes the
 git-ignored `phone-app/Local.xcconfig` with `DEVELOPMENT_TEAM` from
-`CI_TEAM_ID`, the team Xcode Cloud builds for, and stops when that
-variable is missing or is not 10 capital letters and digits. The workflow
-needs no variable of its own. Xcode Cloud numbers each build, and App
+`DEVELOPMENT_TEAM_ID`, a workflow environment variable the owner sets in
+App Store Connect under Xcode Cloud → the workflow → Environment. Xcode
+Cloud's `CI_TEAM_ID` holds a UUID rather than the 10-character team id.
+The script stops when `DEVELOPMENT_TEAM_ID` is missing or is not 10
+capital letters and digits. Xcode Cloud numbers each build, and App
 Store Connect gives a build that number in TestFlight. `phone-app/Info.plist`
 sets `ITSAppUsesNonExemptEncryption` to false, since the app's only
 encryption is TLS and swift-crypto, which fall under the exemption for

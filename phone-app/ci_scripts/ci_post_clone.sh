@@ -8,14 +8,14 @@ set -euo pipefail
   echo "ci_post_clone.sh: runs only on Xcode Cloud, where CI_XCODE_CLOUD is TRUE" >&2
   exit 1
 }
-[ -n "${CI_TEAM_ID:-}" ] || { echo "ci_post_clone.sh: CI_TEAM_ID is not set" >&2; exit 1; }
-[[ "$CI_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || {
+[ -n "${DEVELOPMENT_TEAM_ID:-}" ] || { echo "ci_post_clone.sh: DEVELOPMENT_TEAM_ID is not set; add it to the workflow's environment in App Store Connect" >&2; exit 1; }
+[[ "$DEVELOPMENT_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || {
   # The counts say what the value holds instead, without printing it.
-  capitals="${CI_TEAM_ID//[^[:upper:][:digit:]]/}"
-  lowercase="${CI_TEAM_ID//[^[:lower:]]/}"
-  spaces="${CI_TEAM_ID//[^[:space:]]/}"
-  others=$(( ${#CI_TEAM_ID} - ${#capitals} - ${#lowercase} - ${#spaces} ))
-  echo "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits); its ${#CI_TEAM_ID} characters are" \
+  capitals="${DEVELOPMENT_TEAM_ID//[^[:upper:][:digit:]]/}"
+  lowercase="${DEVELOPMENT_TEAM_ID//[^[:lower:]]/}"
+  spaces="${DEVELOPMENT_TEAM_ID//[^[:space:]]/}"
+  others=$(( ${#DEVELOPMENT_TEAM_ID} - ${#capitals} - ${#lowercase} - ${#spaces} ))
+  echo "ci_post_clone.sh: DEVELOPMENT_TEAM_ID is not a team id (10 capital letters and digits); its ${#DEVELOPMENT_TEAM_ID} characters are" \
     "${#capitals} capital letters or digits, ${#lowercase} lowercase letters, ${#spaces} spaces or line ends and $others others" >&2
   exit 1
 }
@@ -26,4 +26,4 @@ set -euo pipefail
 defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
 
 # App.xcconfig includes the git-ignored Local.xcconfig for the signing team.
-echo "DEVELOPMENT_TEAM = $CI_TEAM_ID" > "$(cd "$(dirname "$0")/.." && pwd)/Local.xcconfig"
+echo "DEVELOPMENT_TEAM = $DEVELOPMENT_TEAM_ID" > "$(cd "$(dirname "$0")/.." && pwd)/Local.xcconfig"
