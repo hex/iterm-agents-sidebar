@@ -1,0 +1,5 @@
+GET /past HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Length: 0
+Connection: close
+

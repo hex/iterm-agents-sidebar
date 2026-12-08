@@ -1,0 +1,4 @@
+// ABOUTME: Build settings for the bench app: phone-app/Local.xcconfig's signing team, and the bench's own bundle id.
+#include? "../Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = com.hexul.agents-sidebar.termbench
+CODE_SIGN_STYLE = Automatic

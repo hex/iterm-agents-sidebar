@@ -1,0 +1,30 @@
+# ABOUTME: XcodeGen description of the video decode spike, an iOS app of its own beside AgentsSidebar.xcodeproj.
+# ABOUTME: run-simulator.sh and run-on-device.sh generate VideoDecode.xcodeproj from it; the project is not committed.
+name: VideoDecode
+options:
+  deploymentTarget:
+    iOS: "17.0"
+configFiles:
+  Debug: Spike.xcconfig
+  Release: Spike.xcconfig
+targets:
+  VideoDecode:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: App/Streams
+        type: folder
+        buildPhase: resources
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Video Decode
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO

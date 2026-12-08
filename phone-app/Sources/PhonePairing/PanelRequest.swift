@@ -1,0 +1,458 @@
+// ABOUTME: Every request the Mac's panel page sends that a paired device may send on the panel port: the page's own JSON
+// ABOUTME: body with Content-Type application/json, how long its reply may take, and how the Mac's answer reads.
+import Foundation
+
+/// One request to the Mac's panel port, built only by the functions below, one per request the panel page sends. None
+/// builds `POST /uninstall`, which stays on the Mac, or a settings save naming `phone_access` or `phone_networks`,
+/// which only the Mac's own page changes (the spec's authorization matrix).
+public struct PanelRequest<Answer: Sendable>: Sendable {
+    public let method: String
+    public let path: String
+    /// The body the page's `JSON.stringify` sends, with the same keys and values, the keys in sorted order where the
+    /// page writes them in its own; empty where the page sends none.
+    public let body: Data
+    /// How long the reply may take once the connection is ready (PanelReplyLimit).
+    public let replyLimit: Duration
+    private let answer: @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer
+
+    init(_ method: String, _ path: String, body: Data = Data(), replyLimit: Duration = PanelReplyLimit.onTheLoop,
+         answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) {
+        self.method = method
+        self.path = path
+        self.body = body
+        self.replyLimit = replyLimit
+        self.answer = answer
+    }
+
+    /// The request's bytes for `candidate`; only the Host line differs from one candidate to the next.
+    public func bytes(to candidate: MacCandidate, port: UInt16) -> Data {
+        let type = method == "POST" ? "Content-Type: application/json\r\n" : ""
+        let head = "\(method) \(path) HTTP/1.1\r\nHost: \(candidate.host):\(port)\r\n\(type)"
+            + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        return Data(head.utf8) + body
+    }
+
+    /// What the Mac's reply says: its answer, a refusal, or a reply the app cannot read.
+    public func read(_ reply: HTTPReply) -> PanelResult<Answer> {
+        do throws(PanelAnswerProblem) {
+            guard let type = reply.headers["content-type"], mediaType(type) == "application/json" else {
+                throw .unexpectedContentType(reply.headers["content-type"])
+            }
+            guard let fields = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any] else {
+                throw .notAJSONObject(status: reply.status, bodyLength: reply.body.count)
+            }
+            if reply.status == 200 { return .answered(try answer(fields)) }
+            guard let reason = fields["error"] as? String else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            if let ended = PanelResult<Answer>.panelUnanswered(status: reply.status, reason: reason) { return ended }
+            guard let refusal = PanelRefusal(status: reply.status, reason: reason) else {
+                throw .unknownRefusal(status: reply.status, error: reason)
+            }
+            return .refused(refusal)
+        } catch {
+            return .unexpected(error)
+        }
+    }
+}
+
+/// How long a panel request's reply may take once its connection is ready. The spec gives the panel port no reply
+/// limit of its own: these follow how the Mac answers each route.
+public enum PanelReplyLimit {
+    /// A route the daemon answers on its loop, with as long as the panel's own probe of GET /settings waits.
+    public static let onTheLoop: Duration = .seconds(12)
+    /// A route the daemon answers from a worker thread (sidebar.py's answer): an account op on the Keychain and the
+    /// network, a context read on a fork of claude, a GitHub page or a port's page opened, a port's Stop on lsof and
+    /// ps, the History rows on every project folder.
+    public static let inAWorker: Duration = .seconds(120)
+    /// An activity report, read from a worker thread on the logs of its seven days: a cold read of those logs has
+    /// taken longer than the other worker routes are given.
+    public static let activity: Duration = .seconds(300)
+    /// An update, a pull and install.sh: 30 s past the 900 s the gateway waits for the daemon's answer to a forwarded
+    /// request (PHONE_FORWARD_SECONDS), so the app reads the gateway's 504 that the panel did not answer rather than
+    /// giving up as it arrives.
+    public static let update: Duration = .seconds(930)
+}
+
+/// `{"ok": true}`, whatever keys the Mac adds to it: the Mac took the request; an action's keys, a tab or a page it
+/// opens may follow the answer.
+public struct PanelDone: Equatable, Sendable {
+    public init() {}
+}
+
+/// The account an account op added, switched to or renamed, by the name the panel shows; a read names "accounts"
+/// with no id.
+public struct PanelAccountChange: Equatable, Sendable {
+    public let id: String?
+    public let name: String
+}
+
+/// How many of iTerm2's own tab status hooks the hand-over took out.
+public struct PanelHandOver: Equatable, Sendable {
+    public let removed: Int
+}
+
+/// A session's context breakdown, the JSON value the Mac read, for the context view to decode.
+public struct PanelContextRead: Equatable, Sendable {
+    public let json: Data
+}
+
+/// What a link made: two Claude cards partnered, or a one-shot hand-off between any other two.
+public enum PanelLink: Equatable, Sendable {
+    case partnership
+    case handOff
+}
+
+/// Where the question a card shows stands: alone, or at this index of a question set.
+public enum PanelAnswerStep: Equatable, Sendable {
+    case lone
+    case question(Int)
+}
+
+/// A permission gate's two answers.
+public enum PanelGate: String, Sendable {
+    case yes, no
+}
+
+/// A row of the Mac's History sessions: a conversation written to lately that has no card now. Only a reading of
+/// GET /past makes one, so a reopen names a row the Mac read.
+public struct PanelPastRow: Equatable, Sendable {
+    /// A cs session, which reopens through cs, or one Claude conversation, by its id.
+    public enum Kind: Equatable, Sendable {
+        case cs
+        case claude(conversation: String)
+    }
+
+    public let kind: Kind
+    /// Its folder's name.
+    public let name: String
+    public let path: String
+    /// The conversation's title, where it has one; a cs session's has none.
+    public let title: String?
+    /// When it was last written, in whole seconds since 1970.
+    public let at: Int
+}
+
+/// The Mac's History sessions, newest first, as it read them now; the Mac reopens only these.
+public struct PanelPastReading: Equatable, Sendable {
+    public let rows: [PanelPastRow]
+}
+
+/// An activity report, the JSON value the Mac read, for the activity view to decode.
+public struct PanelActivityReport: Equatable, Sendable {
+    public let json: Data
+}
+
+/// One of a card's listeners, as the frame shows it. The Mac refuses a pid of 1 or less and a port outside 1 to 65535
+/// (400 "unknown listener").
+public struct PanelListener: Equatable, Sendable {
+    public let pid: Int
+    public let port: Int
+    public let startedAt: Int
+
+    public init?(pid: Int, port: Int, startedAt: Int) {
+        guard pid > 1, (1...65535).contains(port) else { return nil }
+        self.pid = pid
+        self.port = port
+        self.startedAt = startedAt
+    }
+}
+
+public enum PanelGitHubPage: String, Sendable {
+    case repository, releases
+}
+
+extension PanelRequest where Answer == PanelDone {
+    /// Brings the card's pane to the front in iTerm2.
+    public static func focus(_ session: PanelSessionID) -> Self { action(session, "focus") }
+
+    /// Closes the card's pane; the page asks for a second press first.
+    public static func close(_ session: PanelSessionID) -> Self { action(session, "close") }
+
+    /// Reopens an exited agent's conversation where it ran.
+    public static func resume(_ session: PanelSessionID) -> Self { action(session, "resume") }
+
+    /// Types raw keys into the card's pane.
+    public static func send(_ session: PanelSessionID, keys: String) -> Self { action(session, "send", text: keys) }
+
+    /// Text meant as the agent's next input; the Mac declines it while the session waits on its owner or after its
+    /// agent exited, with the reason.
+    public static func prompt(_ session: PanelSessionID, text: PanelPrompt) -> Self {
+        action(session, "prompt", text: text.text)
+    }
+
+    /// The option `pick` of the question the card shows. `question` names the card's question by its text, a set's by
+    /// its first question's.
+    public static func answer(_ session: PanelSessionID, pick: PanelOption, question: String, step: PanelAnswerStep) -> Self {
+        answer(session, picked: .whole(pick.number), question: question, step: step.json)
+    }
+
+    /// The ticked options of a multi-select question, sent in order.
+    public static func answer(_ session: PanelSessionID, ticks: PanelTicks, question: String, step: PanelAnswerStep) -> Self {
+        answer(session, picked: .list(ticks.numbers.map(JSONBody.whole)), question: question, step: step.json)
+    }
+
+    /// Submit after the last question of a set, the one option the card shows then, named by the set's first question.
+    public static func submit(_ session: PanelSessionID, question: String) -> Self {
+        answer(session, picked: .whole(1), question: question, step: .text("submit"))
+    }
+
+    /// Yes or No on the permission gate the card shows, named by the id its hook gave it.
+    public static func answer(_ session: PanelSessionID, gate: PanelGate, id: String) -> Self {
+        action(session, "answer", text: jsonText(["gate": .text(gate.rawValue), "id": .text(id)]))
+    }
+
+    /// The page's answer text: a lone question's step is undefined, which JSON.stringify leaves out.
+    private static func answer(_ session: PanelSessionID, picked: JSONBody, question: String, step: JSONBody?) -> Self {
+        var fields: [String: JSONBody] = ["pick": picked, "question": .text(question)]
+        fields["step"] = step
+        return action(session, "answer", text: jsonText(fields))
+    }
+
+    private static func action(_ session: PanelSessionID, _ verb: String, text: String? = nil) -> Self {
+        var fields: [String: JSONBody] = ["session_id": .text(session.text), "verb": .text(verb)]
+        fields["text"] = text.map(JSONBody.text)
+        return post("/action", fields)
+    }
+
+    /// Takes the release the panel offers: pulls it, runs install.sh and restarts the daemon.
+    public static var update: Self { PanelRequest("POST", "/update", replyLimit: PanelReplyLimit.update, answer: done) }
+
+    /// Points statusLine in Claude Code's settings at the panel's bridge.
+    public static var installStatusline: Self { PanelRequest("POST", "/statusline", answer: done) }
+
+    /// Registers the panel again under a fresh URL, so iTerm2 builds it anew in every window.
+    public static var rebuild: Self { PanelRequest("POST", "/rebuild", answer: done) }
+
+    /// Opens a History row again in a new tab, as the Mac read it: the Mac opens only a row of its last reading.
+    public static func reopen(_ row: PanelPastRow) -> Self {
+        switch row.kind {
+        case .cs: post("/reopen", ["kind": .text("cs"), "path": .text(row.path), "conversation": .null])
+        case let .claude(conversation):
+            post("/reopen", ["kind": .text("claude"), "path": .text(row.path), "conversation": .text(conversation)])
+        }
+    }
+
+    public static func stopPort(_ listener: PanelListener) -> Self { post("/stop-port", listener.fields, PanelReplyLimit.inAWorker) }
+
+    public static func openPort(_ listener: PanelListener) -> Self { post("/open-port", listener.fields, PanelReplyLimit.inAWorker) }
+
+    /// Ends the partnership of the card with this session id.
+    public static func untie(pane: String) -> Self { post("/untie", ["pane": .text(pane)]) }
+
+    /// Asks the partner of the card with this session id to review its change.
+    public static func review(pane: String) -> Self { post("/review", ["pane": .text(pane)]) }
+
+    public static func github(_ page: PanelGitHubPage) -> Self {
+        post("/github", ["page": .text(page.rawValue)], PanelReplyLimit.inAWorker)
+    }
+
+    /// A failure to draw a frame, for the daemon's log.
+    public static func pageError(_ error: String) -> Self { post("/page-error", ["error": .text(error)]) }
+
+    private static func post(_ path: String, _ fields: [String: JSONBody],
+                             _ limit: Duration = PanelReplyLimit.onTheLoop) -> Self {
+        PanelRequest("POST", path, body: Data(jsonText(fields).utf8), replyLimit: limit, answer: done)
+    }
+}
+
+extension PanelRequest where Answer == PanelAccountChange {
+    /// Stores the account Claude Code is logged in to now.
+    public static var addAccount: Self { accounts(["op": .text("add")]) }
+
+    public static func switchAccount(_ id: String) -> Self { accounts(["op": .text("switch"), "account_id": .text(id)]) }
+
+    /// Gives the account a nickname; an empty one goes back to the default name.
+    public static func renameAccount(_ id: String, alias: String) -> Self {
+        accounts(["op": .text("rename"), "account_id": .text(id), "alias": .text(alias)])
+    }
+
+    /// Reads every account's figures now, as the panel's reload does.
+    public static var readAccounts: Self { accounts(["op": .text("read")]) }
+
+    private static func accounts(_ fields: [String: JSONBody]) -> Self {
+        PanelRequest("POST", "/accounts", body: Data(jsonText(fields).utf8), replyLimit: PanelReplyLimit.inAWorker) {
+            fields throws(PanelAnswerProblem) in
+            guard fields["ok"].flatMap(strictBool) == true, let account = fields["account"] as? [String: Any],
+                  let name = account["name"] as? String else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            switch account["id"] {
+            case let id as String: return PanelAccountChange(id: id, name: name)
+            case is NSNull: return PanelAccountChange(id: nil, name: name)
+            default: throw .unexpectedFields(account.keys.sorted())
+            }
+        }
+    }
+}
+
+extension PanelRequest where Answer == PanelHandOver {
+    /// Takes the tab status over from iTerm2's own hooks.
+    public static var handOverTabStatus: Self {
+        PanelRequest("POST", "/tab-status") { fields throws(PanelAnswerProblem) in
+            guard fields["ok"].flatMap(strictBool) == true, let removed = fields["removed"].flatMap(strictInt) else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return PanelHandOver(removed: removed)
+        }
+    }
+}
+
+extension PanelRequest where Answer == PanelContextRead {
+    /// Reads what fills the session's context window, with a fresh fork of its agent.
+    public static func context(_ session: String) -> Self {
+        PanelRequest("POST", "/context", body: Data(jsonText(["session_id": .text(session)]).utf8),
+                     replyLimit: PanelReplyLimit.inAWorker) { fields throws(PanelAnswerProblem) in
+            guard fields["ok"].flatMap(strictBool) == true, let context = fields["context"],
+                  let json = try? JSONSerialization.data(withJSONObject: context, options: [.fragmentsAllowed, .sortedKeys]) else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return PanelContextRead(json: json)
+        }
+    }
+}
+
+extension PanelRequest where Answer == PanelLink {
+    /// Links the card with session id `from` to the card with session id `to`.
+    public static func link(from: String, to: String) -> Self {
+        PanelRequest("POST", "/link", body: Data(jsonText(["from": .text(from), "to": .text(to)]).utf8)) {
+            fields throws(PanelAnswerProblem) in
+            guard fields["ok"].flatMap(strictBool) == true, let link = fields["link"] as? [String: Any] else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return link["partnership"] == nil ? .handOff : .partnership
+        }
+    }
+}
+
+extension PanelRequest where Answer == PanelSettings {
+    /// The settings as the Mac keeps them.
+    public static var settings: Self { PanelRequest("GET", "/settings", answer: settingsAnswer) }
+
+    /// Saves these settings, a number outside its range at the nearer end as the Mac keeps it, and answers with the
+    /// whole sheet.
+    public static func save(_ change: PanelSettingsChange) -> Self {
+        var fields: [String: JSONBody] = [:]
+        for setting in change.settings {
+            fields[setting.key] = setting.clamped.json
+        }
+        return PanelRequest("POST", "/settings", body: Data(jsonText(fields).utf8), answer: settingsAnswer)
+    }
+
+    /// The settings a device may save, each read with its type, and the keys of those this app cannot read: a value
+    /// of another type, range or choice, or a setting the Mac's version does not have. The rest of the answer is not
+    /// kept (PanelSettings). An answer with none of the settings a device may save is not the Mac's sheet.
+    @Sendable private static func settingsAnswer(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelSettings {
+        guard !PanelSetting.keys.isDisjoint(with: fields.keys) else { throw .unexpectedFields(fields.keys.sorted()) }
+        var values: [String: PanelSetting] = [:]
+        var unread = Array(PanelSetting.keys.subtracting(fields.keys))
+        for (key, value) in fields {
+            do {
+                if let setting = try PanelSetting(key: key, json: value) { values[key] = setting }
+            } catch {
+                unread.append(key)
+            }
+        }
+        return PanelSettings(values: values, unread: unread.sorted())
+    }
+}
+
+extension PanelRequest where Answer == PanelPastReading {
+    /// The History sessions as the Mac reads them now, which a reopen then names.
+    public static var past: Self {
+        PanelRequest("GET", "/past", replyLimit: PanelReplyLimit.inAWorker) { fields throws(PanelAnswerProblem) in
+            guard let rows = fields["rows"] as? [[String: Any]] else { throw .unexpectedFields(fields.keys.sorted()) }
+            return PanelPastReading(rows: try rows.map(pastRow))
+        }
+    }
+
+    @Sendable private static func pastRow(_ row: [String: Any]) throws(PanelAnswerProblem) -> PanelPastRow {
+        let kind: PanelPastRow.Kind
+        switch (row["kind"] as? String, row["conversation"]) {
+        case ("cs", is NSNull): kind = .cs
+        case ("claude", let conversation as String): kind = .claude(conversation: conversation)
+        default: throw .unexpectedFields(row.keys.sorted())
+        }
+        let title: String?
+        switch row["title"] {
+        case let text as String: title = text
+        case is NSNull: title = nil
+        default: throw .unexpectedFields(row.keys.sorted())
+        }
+        guard let name = row["name"] as? String, let path = row["path"] as? String,
+              let at = row["at"].flatMap(strictInt) else {
+            throw .unexpectedFields(row.keys.sorted())
+        }
+        return PanelPastRow(kind: kind, name: name, path: path, title: title, at: at)
+    }
+}
+
+extension PanelRequest where Answer == PanelActivityReport {
+    /// The activity of the last seven days, as the page asks for it.
+    public static var activity: Self {
+        PanelRequest("GET", "/activity?days=7", replyLimit: PanelReplyLimit.activity) { fields throws(PanelAnswerProblem) in
+            guard let json = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return PanelActivityReport(json: json)
+        }
+    }
+}
+
+extension PanelAnswerStep {
+    /// The step the page's answer text carries: none for a lone question, which JSON.stringify leaves out.
+    var json: JSONBody? {
+        switch self {
+        case .lone: nil
+        case let .question(index): .whole(index)
+        }
+    }
+}
+
+extension PanelListener {
+    var fields: [String: JSONBody] { ["pid": .whole(pid), "port": .whole(port), "started_at": .whole(startedAt)] }
+}
+
+@Sendable private func done(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelDone {
+    guard fields["ok"].flatMap(strictBool) == true else { throw .unexpectedFields(fields.keys.sorted()) }
+    return PanelDone()
+}
+
+/// A Content-Type's media type, its parameters aside, in lower case: "application/json; charset=utf-8" is
+/// "application/json".
+private func mediaType(_ contentType: String) -> String {
+    String(contentType.prefix { $0 != ";" }).trimmingCharacters(in: .whitespaces).lowercased()
+}
+
+/// A request body's JSON value.
+enum JSONBody: Encodable, Sendable {
+    case null
+    case text(String)
+    case whole(Int)
+    case number(Double)
+    case flag(Bool)
+    case list([JSONBody])
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case let .text(text): try container.encode(text)
+        case let .whole(number): try container.encode(number)
+        case let .number(number): try container.encode(number)
+        case let .flag(on): try container.encode(on)
+        case let .list(items): try container.encode(items)
+        }
+    }
+}
+
+/// `fields` as compact JSON, keys sorted, slashes as they are and each number in its shortest form, as the page's
+/// `JSON.stringify` writes them; its keys come in the page's order wherever the page's order is sorted.
+private func jsonText(_ fields: [String: JSONBody]) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    // Safe: JSONEncoder refuses only a NaN or an infinity, and the one Double a body carries is a setting
+    // PanelRequest.save clamped into its range, which holds neither.
+    let data = try! encoder.encode(fields)
+    return String(decoding: data, as: UTF8.self)
+}

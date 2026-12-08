@@ -1,0 +1,37 @@
+{
+ "forward_seconds": 900,
+ "worker_routes": [
+  [
+   "GET",
+   "/activity"
+  ],
+  [
+   "GET",
+   "/past"
+  ],
+  [
+   "POST",
+   "/accounts"
+  ],
+  [
+   "POST",
+   "/context"
+  ],
+  [
+   "POST",
+   "/github"
+  ],
+  [
+   "POST",
+   "/open-port"
+  ],
+  [
+   "POST",
+   "/stop-port"
+  ],
+  [
+   "POST",
+   "/update"
+  ]
+ ]
+}

@@ -1,0 +1,63 @@
+# ABOUTME: Tests phone-app/ci_scripts/ci_post_clone.sh, which Xcode Cloud runs after its clone, from a copy in a
+# ABOUTME: scratch phone-app folder with a logging stand-in for defaults, which ignores HOME and would change this Mac's Xcode.
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "phone-app" / "ci_scripts" / "ci_post_clone.sh"
+PLUGIN_DEFAULT = "write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES\n"
+
+
+@pytest.fixture
+def phone_app(tmp_path):
+    folder = tmp_path / "phone-app"
+    (folder / "ci_scripts").mkdir(parents=True)
+    shutil.copy2(SCRIPT, folder / "ci_scripts" / "ci_post_clone.sh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "defaults").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path / "defaults.log"}\n')
+    (bin_dir / "defaults").chmod(0o755)
+    return folder
+
+
+def run(phone_app, **env):
+    """Run as Xcode Cloud does: from ci_scripts, through the file's own shebang."""
+    base = {name: value for name, value in os.environ.items() if not name.startswith("CI")}
+    return subprocess.run(["./ci_post_clone.sh"], cwd=phone_app / "ci_scripts", capture_output=True, text=True,
+                          env={**base, "PATH": f"{phone_app.parent / 'bin'}:{os.environ['PATH']}", **env})
+
+
+def defaults_calls(phone_app):
+    log = phone_app.parent / "defaults.log"
+    return log.read_text() if log.exists() else ""
+
+
+def test_the_script_is_committed_executable():
+    """Xcode Cloud runs a script that is not executable with zsh, ignoring its shebang."""
+    mode = subprocess.run(["git", "ls-files", "-s", str(SCRIPT)], cwd=SCRIPT.parent, capture_output=True,
+                          text=True, check=True).stdout.split(" ")[0]
+    assert mode == "100755"
+
+
+def test_on_xcode_cloud_it_trusts_the_plugin_and_names_the_team(phone_app):
+    ran = run(phone_app, CI_XCODE_CLOUD="TRUE", CI_TEAM_ID="ABCDE12345")
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", "")
+    assert (phone_app / "Local.xcconfig").read_text() == "DEVELOPMENT_TEAM = ABCDE12345\n"
+    assert defaults_calls(phone_app) == PLUGIN_DEFAULT
+
+
+@pytest.mark.parametrize("env, error", [
+    ({"CI_TEAM_ID": "ABCDE12345"}, "ci_post_clone.sh: runs only on Xcode Cloud, where CI_XCODE_CLOUD is TRUE\n"),
+    ({"CI_XCODE_CLOUD": "TRUE"}, "ci_post_clone.sh: CI_TEAM_ID is not set\n"),
+    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": ""}, "ci_post_clone.sh: CI_TEAM_ID is not set\n"),
+    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": "ABCDE12345\nCODE_SIGN_STYLE = Manual"},
+     "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits)\n"),
+], ids=["not on Xcode Cloud", "no team", "empty team", "a team carrying another setting"])
+def test_it_refuses_before_changing_anything(phone_app, env, error):
+    ran = run(phone_app, **env)
+    assert (ran.returncode, ran.stderr) == (1, error)
+    assert not (phone_app / "Local.xcconfig").exists()
+    assert defaults_calls(phone_app) == ""

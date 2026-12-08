@@ -1,0 +1,659 @@
+# ABOUTME: Runs PanelActionUITests on one Simulator against a test Mac: the daemon's real classes in this process over
+# ABOUTME: stand-in iTerm2 panes, the gateway as a real process at this Mac's LAN address, and checks what reached them.
+"""Usage: python phone-app/UITests/panel_actions_e2e.py <derived data> <log folder>
+
+The app and its UI tests must be built for testing into <derived data> first. Everything the run makes (a spare HOME,
+the daemon's folders, one Simulator) goes when it ends; <log folder> keeps the listeners' starts and stops, the
+xcodebuild log, the gateway's output and the Mac's load every 15 s. The Simulator boots first, and the daemon and the
+gateway start, and the app pairs, only once the 1-minute load has read under 20 for a minute; a load that has not
+settled 25 minutes after the boot fails the run. Assertions name what differed; the exit status is 0 only when all
+held."""
+import asyncio
+import base64
+import copy
+import ipaddress
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+import pytest  # noqa: E402
+
+import sidebar  # noqa: E402
+from e2e_teardown import attempted, ran  # noqa: E402
+from gateway_peer import TOKEN, until  # noqa: E402
+from gateway_process import free_port, launched_gateway, link_folder, spare_home  # noqa: E402
+from test_gateway_e2e import row, row_until, turned_on  # noqa: E402
+from test_phone_forwarding import page_request  # noqa: E402
+from test_phone_qr import read_back  # noqa: E402
+from test_phone_switch import mac_status  # noqa: E402
+
+FRAME = ROOT / "phone-app" / "Tests" / "Fixtures" / "daemon-frame.json"
+#: The conversation the exited card resumes, and the one its History row opens again.
+RESUMED = "0c4d1e2f-0000-4000-8000-000000000001"
+REOPENED = "0c4d1e2f-0000-4000-8000-000000000002"
+#: The listener the api card shows, as its Open and Stop name it.
+LISTENER = {"pid": 4242, "port": 5173, "started_at": 1789479000}
+#: The login Claude Code uses once no stored account is active, which Add stores.
+LOGIN = "jane.roe@example.com"
+#: A multi-select question and a set of two, as tests/test_pick_any.py and tests/test_question_set.py ask them.
+TICKED = {"header": "Colours", "question": "Which colours?", "options": ["Red", "Green", "Blue"], "multi": True,
+          "more": 0}
+SET = [{"header": "Colour", "question": "Pick a colour", "options": ["Red", "Green", "Blue"], "multi": False},
+       {"header": "Size", "question": "Pick a size", "options": ["Small", "Large"], "multi": False}]
+CONTEXT = {"used": 3100, "window": 200000, "categories": [{"name": "Messages", "tokens": 2100},
+                                                          {"name": "System tools", "tokens": 1000}], "items": []}
+#: How long the first Rebuild holds the daemon's loop: past the 12 s the app waits for an answer on a loop route.
+REBUILD_HELD_SECONDS = 15
+#: The 1-minute load every sample must read under, for a minute, before the daemon and the gateway start: a fresh iOS 27
+#: Simulator's boot held this Mac's load near 480 for minutes, and pairing and gateway reads timed out under it. A level
+#: rather than a plateau, since the load once sat flat near 190 for minutes while the run failed.
+SETTLED_LOAD = 20
+#: How long after the boot the run waits for that before it fails rather than start under load: one boot's load peaked
+#: near 290, hovered at 28 to 44 for five minutes after the peak and settled 799 s after the boot.
+SETTLE_LIMIT_SECONDS = 25 * 60
+LOAD_SAMPLE_SECONDS = 15
+
+
+def isolated(patch, folder):
+    """Points every file and command the daemon's classes reach at `folder`, as tests/conftest.py's autouse fixtures
+    do for the suite, without its session fixtures, which read the login keychain's items."""
+    import codex
+    import links
+    import partners
+    import phone_bonjour
+    import phone_network
+    import tabunderline
+    from bonjour_standin import StandinDnsSd
+
+    def sub(name):
+        path = folder / name
+        path.mkdir()
+        return path
+
+    patch.setattr(links, "LINKS_DIR", sub("links"))
+    patch.setattr(partners, "PARTNERS_FILE", sub("partners") / "partners.json")
+    codex_folder = sub("codex")
+    patch.setattr(codex, "CONFIG", str(codex_folder / "config.toml"))
+    patch.setattr(codex, "MODELS_CACHE", str(codex_folder / "models_cache.json"))
+    patch.setattr(sidebar, "STATUS_DIR", str(sub("status")))
+    patch.setattr(sidebar, "HOOK_STATE_DIR", str(sub("hook-state")))
+    domain = str(sub("iterm-prefs") / "com.googlecode.iterm2")
+    patch.setattr(tabunderline, "DOMAIN", domain)
+    patch.setenv("AGENTS_SIDEBAR_ITERM_PREFS", domain)
+
+    def refused(argv, seconds, stdin):
+        raise AssertionError(f"the run reached this Mac's {argv}")
+
+    patch.setattr(phone_network, "run_command", refused)
+    patch.setattr(phone_bonjour, "BACKEND", StandinDnsSd())
+
+
+class Pane:
+    """One iTerm2 session that records what the daemon did to it."""
+
+    def __init__(self, session_id, done):
+        self.session_id, self.done = session_id, done
+
+    async def async_activate(self, select_tab, order_window_front):
+        self.done.append((self.session_id, "activate", select_tab, order_window_front))
+
+    async def async_send_text(self, text):
+        self.done.append((self.session_id, "typed", text))
+
+    async def async_close(self, force):
+        self.done.append((self.session_id, "close", force))
+
+
+class Panes:
+    """iTerm2's app as the daemon asks it for a session: one pane for each row of the frame."""
+
+    def __init__(self, frame, done):
+        self.panes = {row["session_id"]: Pane(row["session_id"], done)
+                      for group in frame["groups"] for row in group["rows"]}
+
+    def get_session_by_id(self, session_id):
+        return self.panes.get(session_id)
+
+
+class Listeners:
+    """Each listener the run opens and closes, with its time and address, written as it happens."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def say(self, what):
+        line = f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {what}"
+        print(line, flush=True)
+        with self.path.open("a") as stream:
+            stream.write(line + "\n")
+
+
+def lan_address():
+    """This Mac's address on en0, where the gateway listens for the Simulator, which dials from it."""
+    out = subprocess.run(["/usr/sbin/ipconfig", "getifaddr", "en0"], capture_output=True, text=True, timeout=5)
+    assert out.returncode == 0, f"ipconfig getifaddr en0 exited {out.returncode}: {out.stdout}{out.stderr}"
+    address = ipaddress.IPv4Address(out.stdout.strip())
+    assert address.is_private, f"en0's address {address} is not a private one"
+    return address
+
+
+async def pairing_link(env):
+    """The open window's QR, read as the camera reads it -> the link the UI test pastes."""
+    async def scan():
+        while True:
+            shown = await row(env)
+            env.last_qr = (shown["window"] or {}).get("qr")
+            if shown["status"] == "ready" and env.last_qr is not None and "png" in env.last_qr:
+                try:
+                    return read_back(env.tmp, base64.b64decode(shown["window"]["qr"]["png"])).split("\n")[1]
+                except subprocess.TimeoutExpired:
+                    # The QR reader is held to 5 s, which a busy Mac can outlast; the next try reads it again.
+                    pass
+            await asyncio.sleep(0.1)
+    try:
+        link = await asyncio.wait_for(scan(), 30)
+    except TimeoutError:
+        raise AssertionError(f"no QR to read within 30 s; the window's QR last read {env.last_qr}") from None
+    assert f"t={env.address}" in urlsplit(link).query, f"the QR names no tailnet address {env.address}: {link}"
+    return link
+
+
+async def allow(env, number):
+    """Allows the waiting request once the Mac shows the same six digits the phone printed."""
+    shown = await row_until(env, lambda shown: (shown["window"] or {}).get("request") is not None, 60)
+    request = shown["window"]["request"]
+    assert (request["number"], request["state"]) == (number, "pending"), f"the Mac shows {request}, the phone {number}"
+    allowed = await page_request(env, "POST", "/phone/allow", json.dumps({"pending": request["pending"]}).encode())
+    assert allowed.startswith(b"HTTP/1.1 200 OK\r\n"), allowed
+
+
+async def link_up(env):
+    """Starts the daemon's link to the gateway's socket; it connects once the gateway runs."""
+    env.listener = await sidebar.start_phone_link(env.server, env.bridge._phone_changed, env.logs.append,
+                                                  folder=link_folder(env.home))
+    env.presence = env.listener.presence
+
+
+async def panel_down(env):
+    """The daemon's end of the link as its process ending leaves it: daemon.sock accepts nothing, and the presence
+    connection and any phone's live stream are gone, which stop() alone lets run on."""
+    env.listener.listener.close()
+    env.listener._end_live_streams()
+    if env.presence._writer is not None:
+        env.presence._writer.close()
+    await env.listener.stop()
+
+
+#: The steps the UI test asks the host for, in its order: the panel goes down for the held update, then for Rebuild.
+STEPS = ("link", "accounts-off", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
+
+
+def no_account_active(env):
+    """Claude Code logged in to a login no stored account holds: every account inactive and the login live, pushed to
+    the phone as a rebuild pushes a frame, so Limits offers to add it."""
+    store = env.bridge.latest["accounts"]
+    for account in store["accounts"]:
+        account["active"] = False
+    store["active"], store["live"] = None, LOGIN
+    env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
+
+
+async def take_steps(env, steps, listeners):
+    """Takes each step the UI test asks for: the pairing link once the app can take it, every stored account made
+    inactive, then the daemon's link to the gateway down, then up again, twice."""
+    for name in STEPS:
+        while not (steps / name).exists():
+            await asyncio.sleep(0.1)
+        if name == "link":
+            await turned_on(env)
+            link = await pairing_link(env)
+            listeners.say(f"gateway listening at {env.address}:{env.panel} and {env.address}:{env.pairing}: its QR read")
+            (steps / "link.done").write_text(link)
+            env.taken.append(name)
+            continue
+        if name == "accounts-off":
+            no_account_active(env)
+        elif name in ("panel-off", "panel-off-again"):
+            await panel_down(env)
+            await until(lambda: env.presence.current() is None, 20)
+        else:
+            await link_up(env)
+            await until(lambda: env.presence.current() is not None, 20)
+        env.taken.append(name)
+        (steps / f"{name}.done").touch()
+
+
+def new_simulator(listeners, name="actions-ui-e2e"):
+    """A new iPhone Simulator named `name` -> its udid."""
+    udid = subprocess.run(["xcrun", "simctl", "create", name, "iPhone 17",
+                           "com.apple.CoreSimulator.SimRuntime.iOS-27-0"],
+                          capture_output=True, text=True, check=True, timeout=120).stdout.strip()
+    listeners.say(f"simulator {udid} created")
+    return udid
+
+
+async def booted(udid):
+    """Boots the Simulator and enrolls Face ID. Each simctl runs in this task, so a run cancelled during the boot (a
+    Ctrl-C) has ended it before the teardown shuts the Simulator down and deletes it."""
+    await ran(["xcrun", "simctl", "boot", udid], 300)
+    await ran(["xcrun", "simctl", "bootstatus", udid, "-b"], 600)
+    for argv in (["-s", "com.apple.BiometricKit.enrollmentChanged", "1"],
+                 ["-p", "com.apple.BiometricKit.enrollmentChanged"]):
+        await ran(["xcrun", "simctl", "spawn", udid, "notifyutil", *argv], 180)
+
+
+async def taken_down(env, logs, listeners, own=()):
+    """Takes down what a run started, whichever parts it reached: the gateway first, so nothing listens at the LAN
+    address while the rest goes, then the Simulator, the daemon's link and page server, the driver's `own` steps, the
+    load sampling, the logs to keep and the run's folder. Every step is attempted whatever the one before it did, and
+    the ones that failed are raised together at the end, each by its name (e2e_teardown.attempted)."""
+    def stop_gateway():
+        if env.gateway is not None:
+            env.gateway.kill()
+            listeners.say(f"gateway stopped: {env.address}:{env.panel} and {env.address}:{env.pairing} closed")
+
+    def keep_gateway_log():
+        if env.gateway is not None:
+            (logs / "gateway.log").write_text("\n".join(env.gateway.lines) + "\n")
+
+    def shut_simulator_down():
+        if env.udid is not None:
+            # A Simulator that never booted answers non-zero, and the delete below takes it either way.
+            subprocess.run(["xcrun", "simctl", "shutdown", env.udid], capture_output=True, timeout=120)
+
+    def delete_simulator():
+        if env.udid is not None:
+            subprocess.run(["xcrun", "simctl", "delete", env.udid], check=True, timeout=120)
+            listeners.say(f"simulator {env.udid} deleted")
+
+    async def stop_link():
+        if env.listener is not None:
+            await env.listener.stop()
+
+    async def close_page_server():
+        if env.port is not None:
+            env.server.listener.close()
+            await env.server.listener.wait_closed()
+            listeners.say(f"daemon page server at 127.0.0.1:{env.port} closed")
+
+    def keep_logs():
+        for kept in ("failed.png", "failed.txt"):
+            if (env.tmp / "steps" / kept).exists():
+                shutil.copy(env.tmp / "steps" / kept, logs / kept)
+        (logs / "link.log").write_text("".join(f"{line}\n" for line in env.logs))
+        daemon_log = Path(sidebar.STATUS_DIR) / "daemon.log"
+        if daemon_log.exists():
+            shutil.copy(daemon_log, logs / "daemon.log")
+
+    await attempted([("stop the gateway", stop_gateway), ("keep the gateway's log", keep_gateway_log),
+                     ("shut the Simulator down", shut_simulator_down), ("delete the Simulator", delete_simulator),
+                     ("stop the daemon's link", stop_link), ("close the daemon's page server", close_page_server),
+                     *own,
+                     ("stop sampling the load", env.sampling.cancel), ("keep the run's logs", keep_logs),
+                     ("remove the run's folder", lambda: shutil.rmtree(env.tmp))], listeners.say)
+
+
+async def sample_load(path):
+    """Writes the Mac's 1-, 5- and 15-minute load every 15 s, for a run that fails to say how busy the Mac was."""
+    with path.open("w") as stream:
+        while True:
+            stream.write(f"{time.strftime('%H:%M:%S')} {' '.join(f'{load:.2f}' for load in os.getloadavg())}\n")
+            stream.flush()
+            await asyncio.sleep(LOAD_SAMPLE_SECONDS)
+
+
+async def load_settled(listeners):
+    """Waits until every 15 s sample of the 1-minute load has read under SETTLED_LOAD for a minute, so the daemon, the
+    gateway and the pairing start on a Mac the Simulator's boot no longer holds; fails once SETTLE_LIMIT_SECONDS pass."""
+    started = time.monotonic()
+    low_since = None
+    while True:
+        load, now = os.getloadavg()[0], time.monotonic()
+        if load >= SETTLED_LOAD:
+            low_since = None
+        elif low_since is None:
+            low_since = now
+        if low_since is not None and now - low_since >= 60:
+            listeners.say(f"load settled {now - started:.0f} s after the boot: the 1-minute load read under "
+                          f"{SETTLED_LOAD} for a minute, last {load:.2f}")
+            return
+        if now - started >= SETTLE_LIMIT_SECONDS:
+            raise AssertionError(f"the Mac's load had not settled {now - started:.0f} s after the Simulator booted: the "
+                                 f"1-minute load last read {load:.2f}, and it must read under {SETTLED_LOAD} for a "
+                                 f"minute; the run did not start the daemon and the gateway under load (see load.log)")
+        await asyncio.sleep(LOAD_SAMPLE_SECONDS)
+
+
+async def run_ui_test(env, derived, udid, steps, log, only="AgentsSidebarUITests/PanelActionUITests"):
+    """xcodebuild test-without-building for the UI test class `only`, allowing the pairing as the test prints its
+    number -> its exit status."""
+    test_env = {**os.environ, "TEST_RUNNER_E2E_STEPS": str(steps)}
+    process = await asyncio.create_subprocess_exec(
+        "xcodebuild", "test-without-building", "-project", str(ROOT / "phone-app" / "AgentsSidebar.xcodeproj"),
+        "-scheme", "AgentsSidebar", "-destination", f"id={udid}", "-derivedDataPath", str(derived),
+        f"-only-testing:{only}", "-parallel-testing-enabled", "NO",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=test_env)
+    allowing = None
+    with log.open("w") as stream:
+        async for raw in process.stdout:
+            line = raw.decode(errors="replace")
+            stream.write(line)
+            stream.flush()
+            if line.startswith("PAIRING-NUMBER: ") and allowing is None:
+                allowing = asyncio.ensure_future(allow(env, line.split(": ", 1)[1].strip()))
+    status = await process.wait()
+    assert allowing is not None, "the UI test never printed its pairing number"
+    await allowing
+    return status
+
+
+async def watch_row(env, path):
+    """Writes the Mobile access row each time it changes, for a run that fails to say what the Mac showed."""
+    last = None
+    with path.open("w") as stream:
+        while True:
+            try:
+                shown = await row(env)
+            except (OSError, AssertionError) as error:
+                shown = {"unread": repr(error)}
+            if shown != last:
+                stream.write(f"{time.strftime('%H:%M:%S')} {json.dumps(shown, sort_keys=True)}\n")
+                stream.flush()
+                last = shown
+            await asyncio.sleep(1)
+
+
+def staged(fixture, folder):
+    """The fixture frame with the cards and offers the tray's other requests need: a partnered pair whose api card has a
+    listener, an exited agent to resume, a second gate to refuse, a multi-select question, a set of two, the cache card
+    and the gate card free to link, an update and a contested tab status -> (frame, the rows the daemon resumes from).
+    The fixture stays as tests/test_rebuild.py pins it."""
+    frame = copy.deepcopy(fixture)
+    agents = frame["groups"][0]
+    assert agents["name"] == "AGENTS", agents["name"]
+    cache = next(row for row in agents["rows"] if row["session_id"] == "s-luna")
+    del cache["link_refusal"]
+    off = "linking is off in Settings"
+
+    def card(session_id, label, tab, **fields):
+        return {"depth": 0, "label": label, "position": tab, "remote": None, "session_id": session_id, "tab_id": tab,
+                "window_id": "w1", **fields}
+
+    agents["rows"] += [
+        card("s-api", "api", "t5", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
+             partner={"side": "upper", "with": "s-review"}, ports=[{**LISTENER, "program": "node"}]),
+        card("s-review", "api-review", "t6", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
+             partner={"side": "lower", "with": "s-api"}),
+        card("s-old", "old-run", "t7", state="exited", link_refusal=off),
+        card("s-gate", "deploy", "t8", state="blocked", blocked_since=1789480900,
+             question={"id": "gate-2", "summary": "git push", "tool": "Bash"}),
+        card("s-ticks", "palette", "t9", state="blocked", blocked_since=1789480900, question=TICKED, link_refusal=off),
+        card("s-set", "sizer", "t10", state="blocked", blocked_since=1789480900, question={**SET[0], "more": 1, "set": SET},
+             link_refusal=off),
+    ]
+    frame["partners"] = [{"id": "p-api", "upper": "s-api", "lower": "s-review", "open": None}]
+    frame["update"] = "2026.12.9"
+    frame["tab_status"] = "contested"
+    ran_in = folder / "old-run"
+    ran_in.mkdir()
+    resumable = [{"session_id": "s-old", "agent_state": "exited", "job_name": "-zsh", "path": str(ran_in),
+                  "provider": "claude", "conversation": RESUMED, "saved": True}]
+    return frame, resumable
+
+
+def standing_in(calls):
+    """What the daemon's routes past /action call to take effect, each recording what it was asked into `calls` and
+    answering as the daemon's own does: none of them reaches this Mac's Keychain, git, Claude Code or processes
+    -> Sidebar's keyword arguments."""
+    def accounts_fn(op, request, check):
+        calls.append(("accounts", request))
+        return {"switch": {"id": "acct-2", "name": "spare"}, "rename": {"id": "acct-2", "name": "laptop"},
+                "read": {"id": None, "name": "accounts"}, "add": {"id": "acct-4", "name": LOGIN}}[op]
+
+    def update_fn(check):
+        calls.append(("update",))
+        return True, ""
+
+    def statusline_fn():
+        calls.append(("statusline",))
+
+    def hand_over_fn():
+        calls.append(("tab-status",))
+        return 3
+
+    def context_fn(session_id):
+        calls.append(("context", session_id))
+        return CONTEXT
+
+    def link_fn(source, target):
+        calls.append(("link", source, target))
+        return {"id": "link-1"}
+
+    def untie_fn(pane):
+        calls.append(("untie", pane))
+
+    def review_fn(pane):
+        calls.append(("review", pane))
+
+    def github_fn(page, check):
+        calls.append(("github", page))
+
+    def past_fn():
+        calls.append(("past",))
+        return [{"kind": "claude", "name": "notes", "path": "/Users/example/notes", "conversation": REOPENED,
+                 "title": "Fix the flaky test", "at": int(time.time()) - 3600}]
+
+    def reopen_fn(kind, path, conversation, asker):
+        calls.append(("reopen", kind, path, conversation))
+
+    def stop_port_fn(pid, port, started_at, asker):
+        calls.append(("stop-port", pid, port, started_at))
+
+    def open_port_fn(pid, port, started_at, asker):
+        calls.append(("open-port", pid, port, started_at))
+
+    def activity_fn(days):
+        calls.append(("activity", days))
+        return {"generated_at": int(time.time()),
+                "days": [{"date": "2026-12-04", "codex": [],
+                          "claude": [{"project": "/Users/example/api", "conversations": 2, "prompts": 5,
+                                      "lines": {"added": 40, "removed": 3}, "prs": 1}]}],
+                "projects": [{"project": "/Users/example/api", "sessions": 2, "prs": 1}]}
+
+    return dict(accounts_fn=accounts_fn, update_fn=update_fn, statusline_fn=statusline_fn, hand_over_fn=hand_over_fn,
+                context_fn=context_fn, link_fn=link_fn, untie_fn=untie_fn, review_fn=review_fn, github_fn=github_fn,
+                past_fn=past_fn, reopen_fn=reopen_fn, stop_port_fn=stop_port_fn, open_port_fn=open_port_fn,
+                activity_fn=activity_fn)
+
+
+def held_rebuild(env):
+    """The panel's Rebuild: the first holds the daemon's loop past the app's wait, the next returns at once."""
+    def rebuild():
+        env.rebuilds += 1
+        if env.rebuilds == 1:
+            time.sleep(REBUILD_HELD_SECONDS)
+    return rebuild
+
+
+async def main(derived, logs):
+    logs.mkdir(parents=True, exist_ok=True)
+    listeners = Listeners(logs / "listeners.log")
+    done, received, calls = [], [], []
+    with pytest.MonkeyPatch.context() as patch, spare_home() as home:
+        folder = Path(tempfile.mkdtemp(prefix="actions-e2e-"))
+        isolated(patch, folder)
+        frame, resumable = staged(json.loads(FRAME.read_text()), folder)
+        env = SimpleNamespace(home=home, tmp=folder, logs=[], rebuilds=0, taken=[], address=lan_address(),
+                              last_qr=None, udid=None, gateway=None, listener=None, port=None)
+        env.settings = home / ".claude" / "agents-sidebar-settings.json"
+        patch.setattr(sidebar, "SETTINGS_FILE", env.settings)
+        env.bin = home / "bin"
+        env.bin.mkdir()
+        status = env.bin / "status.json"
+        status.write_text(json.dumps(mac_status(str(env.address))))
+        # A tailscale for the gateway to find, which it never runs: it reads the status from the file in its own
+        # process, since a busy Mac can hold any process past the gateway's 5 s read, and a failed read takes the
+        # address away, ends the phone's connections and closes the pairing window.
+        tailscale = env.bin / "tailscale"
+        tailscale.write_text(f"#!/bin/sh\nexec /bin/cat '{status}'\n")
+        tailscale.chmod(0o700)
+        env.panel, env.pairing = free_port(), free_port()
+        page = folder / "page.html"
+        page.write_text("<h1>agents</h1>")
+        app = sidebar.Sidebar(TOKEN, page, lambda: bridge.frame(),
+                              lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
+                                                                                              asker)),
+                              settings_path=env.settings, rebuild_fn=held_rebuild(env), **standing_in(calls))
+        route = app.route
+
+        def recorded(method, target, body, asker):
+            answered = route(method, target, body, asker)
+            if asker is not sidebar.FROM_MAC:
+                parts = urlsplit(target)
+                asked = parts.path + (f"?{parts.query}" if parts.query else "")
+                received.append((method, asked, json.loads(body) if body else None, answered[0]))
+            return answered
+
+        app.route = recorded
+        env.app, env.server = app, sidebar.Server(app)
+        bridge = env.bridge = sidebar.Bridge(None, env.server)
+        bridge.app = Panes(frame, done)
+        bridge.latest = frame
+        bridge.rows = resumable
+
+        async def no_rebuild():
+            done.append(("panel", "rebuilt"))
+
+        bridge.rebuild = no_rebuild
+        env.sampling = asyncio.ensure_future(sample_load(logs / "load.log"))
+        try:
+            env.udid = new_simulator(listeners)
+            await booted(env.udid)
+            listeners.say(f"simulator {env.udid} booted")
+            await load_settled(listeners)
+            env.port = await env.server.start()
+            env.server.heartbeat_task.cancel()
+            listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
+            await link_up(env)
+            env.gateway = launched_gateway(home, env.bin, env.panel, env.pairing, tailscale_status_file=status)
+            listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
+                          f"{env.address}:{env.pairing} (pairing) once turned on")
+            watching = asyncio.ensure_future(watch_row(env, logs / "phone-row.log"))
+            steps = folder / "steps"
+            steps.mkdir()
+            stepping = asyncio.ensure_future(take_steps(env, steps, listeners))
+            status = await run_ui_test(env, derived, env.udid, steps, logs / "xcodebuild.log")
+            assert status == 0, f"PanelActionUITests exited {status}; see {logs / 'xcodebuild.log'}"
+            await asyncio.wait_for(stepping, 5)
+            watching.cancel()
+            check(env, done, received, calls)
+            print("PANEL-ACTIONS-E2E: passed", flush=True)
+        finally:
+            await taken_down(env, logs, listeners, own=[
+                ("keep what reached the daemon", lambda: (logs / "reached.json").write_text(
+                    json.dumps({"received": received, "done": done, "calls": calls}, indent=1)))])
+
+
+def check(env, done, received, calls):
+    """What reached the daemon from the phone, in order, what the daemon did to each pane, and what each route past
+    /action was asked to do. An /action answers before its effect runs, and a refused one only logs: `done` is what
+    shows that each took effect."""
+    posts = [(path, body, status) for method, path, body, status in received if method == "POST"]
+    left, right = "\x1b[D", "\x1b[C"
+    expected = [
+        ("/action", {"session_id": "s-luna", "verb": "focus"}, 200),
+        ("/action", {"session_id": "s-luna", "verb": "prompt", "text": "/compact\n"}, 200),
+        ("/action", {"session_id": "s-luna", "verb": "prompt", "text": "run the tests\n"}, 200),
+        ("/link", {"from": "s-luna", "to": "s-gate"}, 200),
+        ("/action", {"session_id": "s9", "verb": "prompt", "text": "/compact\n"}, 409),
+        ("/action", {"session_id": "s9", "verb": "answer", "text": json.dumps({"gate": "yes", "id": "gate-1"})}, 200),
+        ("/action", {"session_id": "s9", "verb": "close"}, 200),
+        ("/review", {"pane": "s-api"}, 200),
+        ("/untie", {"pane": "s-api"}, 200),
+        ("/context", {"session_id": "s-api"}, 200),
+        ("/action", {"session_id": "s-api", "verb": "prompt", "text": "/rotate\n"}, 200),
+        ("/action", {"session_id": "s-api", "verb": "prompt", "text": "/clear\n"}, 200),
+        ("/open-port", LISTENER, 200),
+        ("/stop-port", LISTENER, 200),
+        ("/action", {"session_id": "s-old", "verb": "resume"}, 200),
+        ("/action", {"session_id": "s-gate", "verb": "answer", "text": json.dumps({"gate": "no", "id": "gate-2"})}, 200),
+        ("/action", {"session_id": "s-ask", "verb": "answer",
+                     "text": json.dumps({"pick": 2, "question": "Redis or SQLite?"})}, 200),
+        ("/action", {"session_id": "s-ticks", "verb": "answer",
+                     "text": json.dumps({"pick": [1, 3], "question": "Which colours?"})}, 200),
+        ("/action", {"session_id": "s-set", "verb": "answer",
+                     "text": json.dumps({"pick": 2, "question": "Pick a colour", "step": 0})}, 200),
+        ("/action", {"session_id": "s-set", "verb": "answer",
+                     "text": json.dumps({"pick": 1, "question": "Pick a colour", "step": 1})}, 200),
+        ("/action", {"session_id": "s-set", "verb": "answer",
+                     "text": json.dumps({"pick": 1, "question": "Pick a colour", "step": "submit"})}, 200),
+        ("/accounts", {"op": "switch", "account_id": "acct-2"}, 200),
+        ("/accounts", {"op": "rename", "account_id": "acct-2", "alias": "laptop"}, 200),
+        ("/accounts", {"op": "read"}, 200),
+        ("/accounts", {"op": "add"}, 200),
+        # The update held while the panel was down never reached it, and a tap on its toast sent nothing: the hold once
+        # the panel was back sent it, once.
+        ("/update", None, 200),
+        ("/statusline", None, 200),
+        ("/tab-status", None, 200),
+        ("/settings", {"sound": False}, 200),
+        ("/settings", {"order": "name"}, 200),
+        ("/reopen", {"kind": "claude", "path": "/Users/example/notes", "conversation": REOPENED}, 200),
+        ("/github", {"page": "repository"}, 200),
+        ("/rebuild", None, 200),
+        ("/rebuild", None, 200),
+    ]
+    # An answer's text is JSON the daemon parses: compared parsed, whatever its key order.
+    got = [(path, {**body, "text": json.loads(body["text"])} if body and body.get("verb") == "answer" else body, status)
+           for path, body, status in posts]
+    want = [(path, {**body, "text": json.loads(body["text"])} if body and body.get("verb") == "answer" else body, status)
+            for path, body, status in expected]
+    assert got == want, f"the daemon received\n{json.dumps(got, indent=1)}\nnot\n{json.dumps(want, indent=1)}"
+    # The settings are read each time the sheet opens; the other reads once each.
+    reads = [(path, status) for method, path, body, status in received if method == "GET"]
+    assert ("/settings", 200) in reads, reads
+    assert [read for read in reads if read[0] != "/settings"] == [("/past", 200), ("/activity?days=7", 200)], reads
+    # The keys are tests/test_answer.py's, test_pick_any.py's and test_question_set.py's for the same clicks.
+    assert done == [
+        ("s-luna", "activate", True, True), ("panel", "rebuilt"),
+        ("s-luna", "typed", "/compact"), ("s-luna", "typed", "\r"),
+        ("s-luna", "typed", "run the tests"), ("s-luna", "typed", "\r"),
+        ("s9", "typed", "1"),
+        ("s9", "close", True),
+        ("s-api", "typed", "/rotate"), ("s-api", "typed", "\r"),
+        ("s-api", "typed", "/clear"), ("s-api", "typed", "\r"),
+        ("s-old", "typed", f"claude --resume {RESUMED}\n"), ("s-old", "activate", True, True), ("panel", "rebuilt"),
+        ("s-gate", "typed", "\x1b"),
+        ("s-ask", "typed", "2"),
+        *[("s-ticks", "typed", key) for key in (left, "1", "3", "\t", "1")],
+        *[("s-set", "typed", key) for key in (left, left, "2", left, left, right, "1", right, right, "1")],
+    ], f"the daemon did {done}"
+    assert calls == [
+        ("link", "s-luna", "s-gate"),
+        ("review", "s-api"), ("untie", "s-api"), ("context", "s-api"),
+        ("open-port", 4242, 5173, 1789479000), ("stop-port", 4242, 5173, 1789479000),
+        ("accounts", {"op": "switch", "account_id": "acct-2"}),
+        ("accounts", {"op": "rename", "account_id": "acct-2", "alias": "laptop"}),
+        ("accounts", {"op": "read"}), ("accounts", {"op": "add"}),
+        ("update",), ("statusline",), ("tab-status",),
+        ("past",), ("reopen", "claude", "/Users/example/notes", REOPENED), ("activity", 7),
+        ("github", "repository"),
+    ], f"the routes were asked {calls}"
+    assert env.rebuilds == 2, f"Rebuild ran {env.rebuilds} times"
+    saved = json.loads(env.settings.read_text())
+    assert (saved["sound"], saved["order"]) == (False, "name"), env.settings.read_text()
+    assert env.taken == list(STEPS), env.taken
+
+
+if __name__ == "__main__":
+    asyncio.run(main(Path(sys.argv[1]), Path(sys.argv[2])))

@@ -1,0 +1,99 @@
+{
+  "choices" : {
+    "card_anatomy" : [
+      "task",
+      "name"
+    ],
+    "card_style" : [
+      "cards",
+      "hairlines",
+      "air",
+      "inset",
+      "outlines",
+      "serenity"
+    ],
+    "history_tab" : [
+      "sessions",
+      "activity"
+    ],
+    "order" : [
+      "terminal",
+      "name",
+      "attention",
+      "hand"
+    ],
+    "provider_mark" : [
+      "tag",
+      "corner",
+      "groups",
+      "off"
+    ],
+    "shell_font" : [
+      "system",
+      "mono",
+      "terminal"
+    ]
+  },
+  "name_lists" : [
+    "hand_order",
+    "sheet_folds"
+  ],
+  "numbers" : {
+    "memory_threshold" : [
+      0.5,
+      32
+    ],
+    "ui_scale" : [
+      0.80000000000000004,
+      1.6000000000000001
+    ],
+    "volume" : [
+      0,
+      1
+    ]
+  },
+  "toggles" : [
+    "sound",
+    "sound_blocked",
+    "sound_done",
+    "focus_blocked",
+    "return_after_blocked",
+    "finished_first",
+    "finished_wash",
+    "mark_badge",
+    "notify",
+    "notify_blocked",
+    "notify_done",
+    "auto_switch",
+    "show_model",
+    "show_branch",
+    "show_task",
+    "show_task_activity",
+    "show_task_age",
+    "show_task_bar",
+    "show_task_list",
+    "offer_statusline",
+    "tab_status",
+    "offer_tab_status",
+    "show_agents",
+    "show_shells",
+    "expand_shells",
+    "limits_folded",
+    "activity_cache",
+    "follow_terminal",
+    "tab_colour",
+    "links",
+    "commit_heatmap",
+    "codex_memory_note"
+  ],
+  "whole_numbers" : {
+    "context_threshold" : [
+      0,
+      100
+    ],
+    "cpu_threshold" : [
+      25,
+      1600
+    ]
+  }
+}

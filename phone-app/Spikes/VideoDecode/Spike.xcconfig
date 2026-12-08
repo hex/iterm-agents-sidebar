@@ -1,0 +1,5 @@
+// ABOUTME: Signs the spike with the owner's team from phone-app/Local.xcconfig, under a bundle id of its own.
+// ABOUTME: The id is set after the include, so installing the spike never replaces the Agents Sidebar app.
+CODE_SIGN_STYLE = Automatic
+#include? "../../Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = com.hexul.agents-sidebar.video-decode-spike

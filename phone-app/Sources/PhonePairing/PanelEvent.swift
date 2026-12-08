@@ -1,0 +1,904 @@
+// ABOUTME: Decodes the card fields carried by the panel's single-event WebSocket messages.
+import CoreFoundation
+import Foundation
+
+public struct PanelFrame: Equatable, Sendable {
+    public let groups: [PanelGroup]
+    /// The settings that change what a card shows; absent from the frame a stream opens with before the first rebuild.
+    public let cardSettings: PanelCardSettings?
+    /// The Claude accounts and their windows; absent while the daemon reads no meters.
+    public let accounts: [PanelAccount]?
+    /// The login Claude Code uses now, by its email, while no stored account is it: the one an add would store.
+    public let loginToAdd: String?
+    /// Codex's windows and reserve; absent when no rollout holds a reading.
+    public let codex: PanelCodex?
+    /// The background of the terminal in front as "#rrggbb", when the panel follows it.
+    public let terminalBackground: String?
+    /// The release the panel offers to update to, by its version; nil when there is none newer.
+    public let update: String?
+    /// The panel offers to install its statusline bridge: Claude Code's statusLine does not run it.
+    public let offersStatusline: Bool
+    /// The panel offers to take the tab status over from iTerm2's own hooks, which write the Claude tabs now.
+    public let tabStatusContested: Bool
+    /// The partnered cards, each pair once.
+    public let pairs: [PanelPair]
+    /// The sections the app could not read, each with why: the sessions stay live without them.
+    public let unreadableSections: [PanelUnreadableSection]
+
+    public init(groups: [PanelGroup], cardSettings: PanelCardSettings? = nil, accounts: [PanelAccount]? = nil,
+                loginToAdd: String? = nil, codex: PanelCodex? = nil, terminalBackground: String? = nil, update: String? = nil,
+                offersStatusline: Bool = false, tabStatusContested: Bool = false, pairs: [PanelPair] = [],
+                unreadableSections: [PanelUnreadableSection] = []) {
+        self.groups = groups
+        self.cardSettings = cardSettings
+        self.accounts = accounts
+        self.loginToAdd = loginToAdd
+        self.codex = codex
+        self.terminalBackground = terminalBackground
+        self.update = update
+        self.offersStatusline = offersStatusline
+        self.tabStatusContested = tabStatusContested
+        self.pairs = pairs
+        self.unreadableSections = unreadableSections
+    }
+}
+
+/// Two partnered cards, by session id, and whether a task is open between them: a review waits until none is.
+public struct PanelPair: Equatable, Sendable {
+    public let upper: String
+    public let lower: String
+    public let taskOpen: Bool
+
+    public init(upper: String, lower: String, taskOpen: Bool) {
+        self.upper = upper
+        self.lower = lower
+        self.taskOpen = taskOpen
+    }
+}
+
+/// One of a card's listeners: the listener a Stop or an Open names, and what the card calls its process.
+public struct PanelPort: Equatable, Sendable {
+    public let listener: PanelListener
+    public let program: String?
+
+    public init(listener: PanelListener, program: String?) {
+        self.listener = listener
+        self.program = program
+    }
+}
+
+/// A section of the frame beside the sessions (accounts, codex, card_settings, terminal_background) that the app
+/// could not read, by its key in the frame, and why.
+public struct PanelUnreadableSection: Equatable, Sendable {
+    public let name: String
+    public let refusal: PanelEventRefusal
+
+    public init(name: String, refusal: PanelEventRefusal) {
+        self.name = name
+        self.refusal = refusal
+    }
+}
+
+public struct PanelCardSettings: Equatable, Sendable {
+    public let contextThreshold: Double
+    public let showBranch: Bool
+    public let showModel: Bool
+    public let showTask: Bool
+    public let showTaskActivity: Bool
+    public let showTaskAge: Bool
+    public let showTaskBar: Bool
+    public let showAgents: Bool
+    public let finishedWash: Bool
+
+    public init(contextThreshold: Double, showBranch: Bool, showModel: Bool, showTask: Bool, showTaskActivity: Bool,
+                showTaskAge: Bool, showTaskBar: Bool, showAgents: Bool, finishedWash: Bool) {
+        self.contextThreshold = contextThreshold
+        self.showBranch = showBranch
+        self.showModel = showModel
+        self.showTask = showTask
+        self.showTaskActivity = showTaskActivity
+        self.showTaskAge = showTaskAge
+        self.showTaskBar = showTaskBar
+        self.showAgents = showAgents
+        self.finishedWash = finishedWash
+    }
+
+    /// The panel's defaults, which page.html also uses before its settings arrive.
+    public static let panelDefaults = PanelCardSettings(
+        contextThreshold: 40, showBranch: true, showModel: true, showTask: true, showTaskActivity: true,
+        showTaskAge: true, showTaskBar: true, showAgents: true, finishedWash: true)
+}
+
+public struct PanelAccount: Equatable, Sendable {
+    /// What the Mac's store keeps it under, which a switch or a rename names; nil when the frame names none.
+    public let id: String?
+    /// Its nickname, which a rename starts from; nil when it has none.
+    public let alias: String?
+    public let name: String
+    public let active: Bool
+    public let fiveHour: PanelWindow?
+    public let sevenDay: PanelWindow?
+    public let models: [PanelWindow]
+    /// The account's login was refused: its figures are old, and it is no account to move to.
+    public let needsLogin: Bool
+    /// How the last reading went: "ok", or why it failed ("failed", "rate_limited", "refresh_failed", …).
+    public let outcome: String?
+    /// When the figures were read, epoch seconds; none before the first reading.
+    public let fetchedAt: Double?
+
+    public init(id: String? = nil, alias: String? = nil, name: String, active: Bool, fiveHour: PanelWindow?,
+                sevenDay: PanelWindow?, models: [PanelWindow], needsLogin: Bool = false, outcome: String? = nil,
+                fetchedAt: Double? = nil) {
+        self.id = id
+        self.alias = alias
+        self.name = name
+        self.active = active
+        self.fiveHour = fiveHour
+        self.sevenDay = sevenDay
+        self.models = models
+        self.needsLogin = needsLogin
+        self.outcome = outcome
+        self.fetchedAt = fetchedAt
+    }
+}
+
+/// Codex's windows, and the reserve it draws on once they are used up, as codex.read_limits reads them.
+public struct PanelCodex: Equatable, Sendable {
+    public let windows: [PanelWindow]
+    public let reserve: PanelWindow?
+
+    public init(windows: [PanelWindow], reserve: PanelWindow?) {
+        self.windows = windows
+        self.reserve = reserve
+    }
+
+    /// page.html's note over the reserve's row.
+    public var reserveNote: String? {
+        guard reserve != nil else { return nil }
+        return windows.isEmpty ? "on reserve, plan usage unread" : "plan usage used up, on reserve"
+    }
+
+    /// The rows Codex draws: its windows, then the reserve under its short name, as page.html's codexWindows.
+    public var meters: [PanelWindow] {
+        guard let reserve else { return windows }
+        let short = reserve.label == "Luna Reserve" ? "Luna" : reserve.label
+        return windows + [PanelWindow(label: short, used: reserve.used, resetsAt: reserve.resetsAt,
+                                      paceExpected: reserve.paceExpected)]
+    }
+}
+
+/// One limit window: how much of it is used, when it resets (epoch seconds), and where an even spend would be now.
+public struct PanelWindow: Equatable, Sendable {
+    public let label: String
+    public let used: Double
+    public let resetsAt: Double?
+    public let paceExpected: Double?
+
+    public init(label: String, used: Double, resetsAt: Double?, paceExpected: Double?) {
+        self.label = label
+        self.used = used
+        self.resetsAt = resetsAt
+        self.paceExpected = paceExpected
+    }
+}
+
+/// What a waiting session asks: a tool's permission gate, or a question with options. A question from this Mac's own
+/// hook also says whether it takes ticks (`multi`) and, for a set of questions, each of them in order (`set`), which
+/// an answer's ticks and step follow; empty for a lone question.
+public enum PanelQuestion: Equatable, Sendable {
+    case gate(tool: String, summary: String?, id: String?)
+    case choice(question: String?, options: [String], more: Int?, multi: Bool = false, set: [PanelSetQuestion] = [])
+}
+
+/// One question of a set, as the card walks it: its text, its options and whether it takes ticks.
+public struct PanelSetQuestion: Equatable, Sendable {
+    public let question: String?
+    public let options: [String]
+    public let multi: Bool
+
+    public init(question: String?, options: [String], multi: Bool) {
+        self.question = question
+        self.options = options
+        self.multi = multi
+    }
+}
+
+public struct PanelSubagent: Equatable, Sendable {
+    public let name: String?
+    public let type: String?
+    public let model: String?
+    public let since: Double?
+    public let ended: Double?
+    /// Who runs it, when not Claude: a Codex job a Claude session started.
+    public let provider: String?
+
+    public init(name: String?, type: String?, model: String?, since: Double?, ended: Double?, provider: String? = nil) {
+        self.name = name
+        self.type = type
+        self.model = model
+        self.since = since
+        self.ended = ended
+        self.provider = provider
+    }
+}
+
+/// The states the daemon emits for an agent row.
+public enum PanelState: String, CaseIterable, Equatable, Sendable {
+    case working, blocked, idle, unknown, exited
+}
+
+public struct PanelGroup: Equatable, Sendable {
+    public let name: String
+    public let rows: [PanelRow]
+    /// The rows the app could not read, each with why: the rest of the frame stays live without them.
+    public let unreadable: [PanelUnreadableRow]
+
+    public init(name: String, rows: [PanelRow], unreadable: [PanelUnreadableRow] = []) {
+        self.name = name
+        self.rows = rows
+        self.unreadable = unreadable
+    }
+}
+
+/// A row of the frame the app could not read: as much of it as reads (its session, its label, its depth, whether it
+/// says it waits on you), where it stood among its group's rows as sent, and the refusal.
+public struct PanelUnreadableRow: Equatable, Sendable {
+    public let sessionID: String?
+    public let label: String?
+    /// A teammate (depth 1) still belongs to the card above it; a row whose depth does not read ends that card.
+    public let depth: Int?
+    /// Its state reads "blocked": a teammate waiting on you holds its lead in Needs you.
+    public let waiting: Bool
+    public let position: Int
+    public let refusal: PanelEventRefusal
+
+    public init(sessionID: String?, label: String? = nil, depth: Int? = nil, waiting: Bool = false, position: Int,
+                refusal: PanelEventRefusal) {
+        self.sessionID = sessionID
+        self.label = label
+        self.depth = depth
+        self.waiting = waiting
+        self.position = position
+        self.refusal = refusal
+    }
+}
+
+public struct PanelRow: Equatable, Sendable {
+    public let sessionID: String
+    public let depth: Int
+    public let label: String
+    public let state: PanelState?
+    public let task: PanelTask?
+    public let model: String?
+    public let context: Double?
+    public let branch: String?
+    public let provider: String?
+    public let question: PanelQuestion?
+    public let subagents: [PanelSubagent]
+    /// The turn ended while you looked elsewhere: the panel's Done.
+    public let unseen: Bool
+    public let workingSince: Double?
+    /// The session id of the card this one is partnered with.
+    public let partner: String?
+    /// The listeners the card's processes hold, by port.
+    public let ports: [PanelPort]
+    /// Why this card cannot be linked to another, in the Mac's words; nil when it can.
+    public let linkRefusal: String?
+    /// The pane of this Mac's tmux a terminal opens on; nil when the session runs in none (spec decision 6).
+    public let tmuxPane: PanelPane?
+
+    public init(sessionID: String, depth: Int, label: String, state: PanelState?, task: PanelTask?, model: String?,
+                context: Double?, branch: String?, provider: String?, question: PanelQuestion? = nil,
+                subagents: [PanelSubagent] = [], unseen: Bool = false, workingSince: Double? = nil,
+                partner: String? = nil, ports: [PanelPort] = [], linkRefusal: String? = nil, tmuxPane: PanelPane? = nil) {
+        self.sessionID = sessionID
+        self.depth = depth
+        self.label = label
+        self.state = state
+        self.task = task
+        self.model = model
+        self.context = context
+        self.branch = branch
+        self.provider = provider
+        self.question = question
+        self.subagents = subagents
+        self.unseen = unseen
+        self.workingSince = workingSince
+        self.partner = partner
+        self.ports = ports
+        self.linkRefusal = linkRefusal
+        self.tmuxPane = tmuxPane
+    }
+}
+
+/// A tmux pane id as a row names it and `POST /term` takes it: % and 1 to 10 ASCII digits, the gateway's `PANE_ID`.
+public struct PanelPane: Equatable, Sendable {
+    public let id: String
+
+    public init?(_ id: String) {
+        let digits = id.utf8.dropFirst()
+        guard id.utf8.first == UInt8(ascii: "%"), (1...10).contains(digits.count), digits.allSatisfy(isASCIIDigit) else {
+            return nil
+        }
+        self.id = id
+    }
+}
+
+public struct PanelTask: Equatable, Sendable {
+    /// None when the note names no title: the card shows the rest of it, as page.html does.
+    public let title: String?
+    public let activity: String?
+    public let percent: Int?
+    public let done: Bool?
+    /// When the session last reported, epoch seconds.
+    public let reportedAt: Double?
+
+    public init(title: String?, activity: String?, percent: Int?, done: Bool?, reportedAt: Double? = nil) {
+        self.title = title
+        self.activity = activity
+        self.percent = percent
+        self.done = done
+        self.reportedAt = reportedAt
+    }
+}
+
+public enum PanelEventRefusal: Error, Equatable, Sendable {
+    case unexpectedLine(number: Int, text: String)
+    case invalidJSON(line: Int, text: String, reason: String)
+    case missingField(String)
+    case wrongType(path: String, expected: String, value: String)
+
+    /// The refusal in a sentence a person can act on.
+    public var notice: String {
+        switch self {
+        case let .unexpectedLine(number, text):
+            let prefix = text.utf8.prefix(33)
+            if let colon = prefix.firstIndex(of: 58), colon != prefix.startIndex,
+               prefix[..<colon].allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }) {
+                let field = String(decoding: prefix[..<colon], as: UTF8.self)
+                return "Unexpected field \(field) on live event line \(number)."
+            }
+            return "Expected an event or data field on live event line \(number)."
+        case let .invalidJSON(line, _, reason):
+            return "Invalid JSON in the data field on live event line \(line). \(reason)"
+        case let .missingField(path):
+            return "Missing live event field \(path)."
+        case let .wrongType(path, expected, value):
+            return "Expected \(expected) at live event field \(path). Received \(value)."
+        }
+    }
+}
+
+public enum PanelEvent: Equatable, Sendable {
+    case heartbeat(fresh: Bool)
+    case snapshot(PanelFrame)
+    /// The Mac's current addresses, which the gateway sends first on every /live (Settled questions, "The app's
+    /// search"), to save in place of the saved ones.
+    case addresses(MacAddresses)
+    /// An addresses event the app could not read, with why: the saved addresses stay.
+    case unreadableAddresses(String)
+    case ignored
+
+    public static func decode(_ message: String) throws(PanelEventRefusal) -> Self {
+        let lines = message.components(separatedBy: "\n")
+        let eventIndex = lines.lastIndex(where: { $0.hasPrefix("event: ") })
+        let dataIndex = lines.lastIndex(where: { $0.hasPrefix("data: ") })
+        switch eventIndex.map({ lines[$0] }) {
+        case "event: heartbeat":
+            return decodeHeartbeat(dataIndex.map { lines[$0] })
+        case "event: addresses":
+            return decodeAddresses(lines.filter { $0.hasPrefix("data: ") })
+        case "event: message", nil:
+            break
+        default:
+            return .ignored
+        }
+        guard let dataIndex else {
+            let expectedIndex = eventIndex.map { $0 + 1 } ?? 0
+            let line = lines.indices.contains(expectedIndex) ? lines[expectedIndex] : ""
+            throw .unexpectedLine(number: expectedIndex + 1, text: line)
+        }
+        let dataLine = lines[dataIndex]
+        let json: Any
+        do {
+            json = try JSONSerialization.jsonObject(with: Data(dataLine.dropFirst(6).utf8), options: .fragmentsAllowed)
+        } catch {
+            let parserError = error as NSError
+            let reason = parserError.userInfo[NSDebugDescriptionErrorKey] as? String
+                ?? "JSON parser error \(parserError.code)."
+            throw .invalidJSON(line: dataIndex + 1, text: dataLine, reason: reason)
+        }
+        let root = try FrameJSON(value: json, path: "").object()
+        let groups = try root.required("groups").array().map { (value) throws(PanelEventRefusal) in
+            let group = try value.object()
+            // One row the app cannot read leaves the others live: it is set aside with why, and the frame stands.
+            var rows: [PanelRow] = []
+            var unreadable: [PanelUnreadableRow] = []
+            for (position, value) in try group.required("rows").array().enumerated() {
+                do throws(PanelEventRefusal) {
+                    rows.append(try value.row())
+                } catch {
+                    unreadable.append(value.unreadableRow(position: position, refusal: error))
+                }
+            }
+            return PanelGroup(name: try group.required("name").string(), rows: rows, unreadable: unreadable)
+        }
+        // A section that cannot be read is left out and named, and the sessions stay live: refusing the frame would
+        // reconnect every 2 s for as long as the Mac kept sending it. A rebuild writes JSON null for a reading it
+        // could not take.
+        var unreadableSections: [PanelUnreadableSection] = []
+        func section<Value>(_ name: String, nullIsAbsent: Bool = false,
+                            _ read: (FrameJSON) throws(PanelEventRefusal) -> Value) -> Value? {
+            guard let field = root.optional(name, nullIsAbsent: nullIsAbsent) else { return nil }
+            do throws(PanelEventRefusal) {
+                return try read(field)
+            } catch {
+                unreadableSections.append(PanelUnreadableSection(name: name, refusal: error))
+                return nil
+            }
+        }
+        let cardSettings = section("card_settings") { (field) throws(PanelEventRefusal) in try field.cardSettings() }
+        let store = section("accounts") { (field) throws(PanelEventRefusal) in
+            let fields = try field.object()
+            let accounts = try fields.required("accounts").array().map { (value) throws(PanelEventRefusal) in
+                try value.account()
+            }
+            // page.html offers to add the login only while no stored account is it.
+            let live = try fields.optional("live", nullIsAbsent: true)?.string()
+            return (accounts: accounts, loginToAdd: accounts.contains(where: \.active) ? nil : live)
+        }
+        let codex = section("codex", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            let fields = try field.object()
+            return PanelCodex(windows: try fields.required("windows").array()
+                                .map { (value) throws(PanelEventRefusal) in try value.window(label: nil) },
+                              reserve: try fields.optional("reserve", nullIsAbsent: true)?.window(label: nil))
+        }
+        let background = section("terminal_background", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            try field.hexColour()
+        }
+        let update = section("update", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.string() }
+        // Each offer's word is one of a few: only the one that makes the offer is read.
+        let statusline = section("statusline", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            try field.string() == "missing"
+        }
+        let tabStatus = section("tab_status", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            try field.string() == "contested"
+        }
+        let pairs = section("partners") { (field) throws(PanelEventRefusal) in
+            try field.array().map { (value) throws(PanelEventRefusal) in try value.pair() }
+        }
+        return .snapshot(PanelFrame(groups: groups, cardSettings: cardSettings, accounts: store?.accounts,
+                                    loginToAdd: store?.loginToAdd, codex: codex,
+                                    terminalBackground: background, update: update,
+                                    offersStatusline: statusline ?? false, tabStatusContested: tabStatus ?? false,
+                                    pairs: pairs ?? [], unreadableSections: unreadableSections))
+    }
+
+    /// The gateway's addresses event, `{"l": ..., "h": ..., "t": ...}` with the QR's fields and rules, each field once
+    /// on one data line, and only addresses the Mac can listen on: a set the app cannot read is named and set aside,
+    /// never a refused frame, which would reconnect for as long as the Mac sent it.
+    private static func decodeAddresses(_ dataLines: [String]) -> Self {
+        func unreadable(_ reason: String) -> Self {
+            .unreadableAddresses("The Mac's current addresses could not be read, so the saved ones stay: \(reason).")
+        }
+        guard dataLines.count <= 1 else { return unreadable("it carries more than one data line") }
+        guard let data = dataLines.first?.dropFirst(6),
+              let json = try? JSONSerialization.jsonObject(with: Data(data.utf8), options: .fragmentsAllowed),
+              let fields = json as? [String: Any], let keys = topLevelKeys(data) else {
+            return unreadable("it is not a JSON object")
+        }
+        // JSONSerialization keeps one value of a key given twice; the event says each field once.
+        var seen: Set<String> = []
+        if let twice = keys.first(where: { !seen.insert($0).inserted }) {
+            return unreadable("it carries \(echoed(twice)) twice")
+        }
+        let known: [PairingLinkField] = [.local, .hostname, .tailnet]
+        if let unknown = fields.keys.sorted().first(where: { key in !known.contains { $0.rawValue == key } }) {
+            return unreadable("it carries the unknown field \(echoed(unknown))")
+        }
+        var texts: [PairingLinkField: Substring] = [:]
+        for field in known {
+            guard let value = fields[field.rawValue] else { continue }
+            guard let text = value as? String else { return unreadable("\(field.rawValue) is not text") }
+            texts[field] = text[...]
+        }
+        var dotted: [PairingLinkField: DottedIPv4] = [:]
+        for field in [PairingLinkField.local, .tailnet] {
+            guard let text = texts[field] else { continue }
+            guard let address = DottedIPv4(dotted: text) else {
+                return unreadable("\(field.rawValue) is not an IPv4 address")
+            }
+            guard address.canBeListenedOn else {
+                return unreadable("\(field.rawValue) is not an address the Mac can listen on")
+            }
+            dotted[field] = address
+        }
+        var hostname: LocalHostname?
+        if let text = texts[.hostname] {
+            guard let name = LocalHostname(text) else { return unreadable("h is not a .local hostname") }
+            hostname = name
+        }
+        do throws(MacAddressesProblem) {
+            return .addresses(try MacAddresses(local: dotted[.local], hostname: hostname, tailnet: dotted[.tailnet]))
+        } catch {
+            switch error {
+            case .localAndHostnameApart: return unreadable("its local address and hostname come apart")
+            case .noAddress: return unreadable("it names no address")
+            }
+        }
+    }
+
+    /// The keys at the top level of a JSON object's text, in order and decoded, each as often as the text gives it;
+    /// nil for text that ends inside a string. Read from the text, since a parsed object holds one value per key.
+    private static func topLevelKeys(_ text: Substring) -> [String]? {
+        // Bytes, not Characters: a quote followed by a combining mark is one Character but still a quote to JSON.
+        let bytes = Array(text.utf8)
+        var keys: [String] = []
+        var depth = 0
+        var keyNext = false
+        var index = 0
+        while index < bytes.count {
+            switch bytes[index] {
+            case UInt8(ascii: "{"):
+                depth += 1
+                keyNext = depth == 1
+            case UInt8(ascii: "["):
+                depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+            case UInt8(ascii: ",") where depth == 1:
+                keyNext = true
+            case UInt8(ascii: "\""):
+                let start = index
+                index += 1
+                while index < bytes.count, bytes[index] != UInt8(ascii: "\"") {
+                    if bytes[index] == UInt8(ascii: "\\") {
+                        index += 1
+                        guard index < bytes.count else { return nil }
+                    }
+                    index += 1
+                }
+                guard index < bytes.count else { return nil }
+                if keyNext, depth == 1 {
+                    guard let key = try? JSONSerialization.jsonObject(with: Data(bytes[start...index]),
+                                                                      options: .fragmentsAllowed) as? String
+                    else { return nil }
+                    keys.append(key)
+                    keyNext = false
+                }
+            default:
+                break
+            }
+            index += 1
+        }
+        return keys
+    }
+
+    private static func decodeHeartbeat(_ dataLine: String?) -> Self {
+        guard let data = dataLine,
+              let json = try? JSONSerialization.jsonObject(with: Data(data.dropFirst(6).utf8), options: .fragmentsAllowed),
+              let fields = json as? [String: Any],
+              let fresh = fields["fresh"] as? NSNumber, CFGetTypeID(fresh) == CFBooleanGetTypeID()
+        else { return .heartbeat(fresh: true) }
+        return .heartbeat(fresh: fresh.boolValue)
+    }
+}
+
+private struct FrameFields {
+    let values: [String: Any]
+    let path: String
+
+    func required(_ key: String) throws(PanelEventRefusal) -> FrameJSON {
+        guard let field = optional(key) else { throw .missingField(fieldPath(key)) }
+        return field
+    }
+
+    func optional(_ key: String, nullIsAbsent: Bool = false) -> FrameJSON? {
+        guard let value = values[key], !(nullIsAbsent && value is NSNull) else { return nil }
+        return FrameJSON(value: value, path: fieldPath(key))
+    }
+
+    private func fieldPath(_ key: String) -> String { path.isEmpty ? key : "\(path).\(key)" }
+}
+
+private struct FrameJSON {
+    let value: Any
+    let path: String
+
+    func object() throws(PanelEventRefusal) -> FrameFields {
+        guard let fields = value as? [String: Any] else { throw wrongType("object") }
+        return FrameFields(values: fields, path: path)
+    }
+
+    func array() throws(PanelEventRefusal) -> [FrameJSON] {
+        guard let items = value as? [Any] else { throw wrongType("array") }
+        return items.enumerated().map { FrameJSON(value: $0.element, path: "\(path)[\($0.offset)]") }
+    }
+
+    func string() throws(PanelEventRefusal) -> String {
+        guard let string = value as? String else { throw wrongType("string") }
+        return string
+    }
+
+    func boolean() throws(PanelEventRefusal) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+            throw wrongType("boolean")
+        }
+        return number.boolValue
+    }
+
+    func number() throws(PanelEventRefusal) -> NSNumber {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite else {
+            throw wrongType("number")
+        }
+        return number
+    }
+
+    func double() throws(PanelEventRefusal) -> Double { try number().doubleValue }
+
+    /// A number the card turns into words and bars: a finite one outside its range traps the first Int() that takes
+    /// it, so it is refused here with its row or section.
+    private func double(in range: ClosedRange<Double>, _ expected: String) throws(PanelEventRefusal) -> Double {
+        let value = try double()
+        guard range.contains(value) else { throw wrongType(expected) }
+        return value
+    }
+
+    /// Epoch seconds, from 1970 to 2100.
+    func time() throws(PanelEventRefusal) -> Double {
+        try double(in: 0...4_102_444_800, "epoch seconds from 1970 to 2100")
+    }
+
+    /// A setting's share of a context window, 0 to 100.
+    func percentage() throws(PanelEventRefusal) -> Double { try double(in: 0...100, "a percentage from 0 to 100") }
+
+    /// A context figure: the Mac prints whatever it reads, past 100 too, so only a negative one is refused. Every
+    /// word for it goes through PanelWords.whole, which holds it within ±10^15.
+    func figure() throws(PanelEventRefusal) -> Double {
+        try double(in: 0...Double.greatestFiniteMagnitude, "a number from 0 up")
+    }
+
+    /// A task's estimate: a whole percentage, 0 to 100.
+    func wholePercentage() throws(PanelEventRefusal) -> Int {
+        let value = try integer()
+        guard (0...100).contains(value) else { throw wrongType("a percentage from 0 to 100") }
+        return value
+    }
+
+    /// A limit window's use, which a reading can put over its allowance: 0 to 1000.
+    func usage() throws(PanelEventRefusal) -> Double { try double(in: 0...1000, "a percentage from 0 to 1000") }
+
+    func hexColour() throws(PanelEventRefusal) -> String {
+        guard let text = value as? String, text.utf8.count == 7, text.first == "#",
+              text.dropFirst().allSatisfy(\.isHexDigit), text.dropFirst().allSatisfy(\.isASCII) else {
+            throw wrongType("#rrggbb")
+        }
+        return text
+    }
+
+    func row() throws(PanelEventRefusal) -> PanelRow {
+        let row = try object()
+        return PanelRow(sessionID: try row.required("session_id").string(),
+                        depth: try row.required("depth").integer(),
+                        label: try row.required("label").string(),
+                        state: try row.optional("state")?.state(),
+                        task: try row.optional("task")?.task(),
+                        model: try row.optional("model")?.string(),
+                        context: try row.optional("context")?.figure(),
+                        branch: try row.optional("branch")?.string(),
+                        provider: try row.optional("provider")?.string(),
+                        question: try row.optional("question")?.question(),
+                        subagents: try row.optional("subagents")?.array().map { (value) throws(PanelEventRefusal) in
+                            try value.subagent()
+                        } ?? [],
+                        unseen: try row.optional("unseen")?.boolean() ?? false,
+                        workingSince: try row.optional("working_since")?.time(),
+                        partner: try row.optional("partner", nullIsAbsent: true)?.object().required("with").string(),
+                        ports: try row.optional("ports")?.array().map { (value) throws(PanelEventRefusal) in
+                            try value.port()
+                        } ?? [],
+                        linkRefusal: try row.optional("link_refusal", nullIsAbsent: true)?.string(),
+                        tmuxPane: try row.optional("tmux_pane")?.pane())
+    }
+
+    func pane() throws(PanelEventRefusal) -> PanelPane {
+        guard let pane = (value as? String).flatMap(PanelPane.init) else {
+            throw wrongType("a tmux pane id: % and 1 to 10 digits")
+        }
+        return pane
+    }
+
+    /// A listener as the card shows it, read by what a Stop or an Open names; one the Mac would refuse to name
+    /// (PanelListener) is no listener a card can show.
+    func port() throws(PanelEventRefusal) -> PanelPort {
+        let fields = try object()
+        guard let listener = PanelListener(pid: try fields.required("pid").integer(),
+                                           port: try fields.required("port").integer(),
+                                           startedAt: try fields.required("started_at").integer()) else {
+            throw wrongType("a listener with a pid above 1 and a port from 1 to 65535")
+        }
+        return PanelPort(listener: listener, program: try fields.optional("program", nullIsAbsent: true)?.string())
+    }
+
+    /// A pair of partnered cards; its open task is read only for whether there is one.
+    func pair() throws(PanelEventRefusal) -> PanelPair {
+        let fields = try object()
+        return PanelPair(upper: try fields.required("upper").string(), lower: try fields.required("lower").string(),
+                         taskOpen: fields.optional("open", nullIsAbsent: true) != nil)
+    }
+
+    /// What reads of a row the app could not read.
+    func unreadableRow(position: Int, refusal: PanelEventRefusal) -> PanelUnreadableRow {
+        let fields = value as? [String: Any]
+        let depth = (fields?["depth"] as? NSNumber).flatMap { number in
+            CFGetTypeID(number) == CFBooleanGetTypeID() ? nil : number as? Int
+        }
+        return PanelUnreadableRow(sessionID: fields?["session_id"] as? String, label: fields?["label"] as? String,
+                                  depth: depth, waiting: fields?["state"] as? String == "blocked", position: position,
+                                  refusal: refusal)
+    }
+
+    func cardSettings() throws(PanelEventRefusal) -> PanelCardSettings {
+        let fields = try object()
+        return PanelCardSettings(contextThreshold: try fields.required("context_threshold").percentage(),
+                                 showBranch: try fields.required("show_branch").boolean(),
+                                 showModel: try fields.required("show_model").boolean(),
+                                 showTask: try fields.required("show_task").boolean(),
+                                 showTaskActivity: try fields.required("show_task_activity").boolean(),
+                                 showTaskAge: try fields.required("show_task_age").boolean(),
+                                 showTaskBar: try fields.required("show_task_bar").boolean(),
+                                 showAgents: try fields.required("show_agents").boolean(),
+                                 finishedWash: try fields.required("finished_wash").boolean())
+    }
+
+    /// A permission gate names its tool; a question lists its options. One with neither asks nothing a card can show.
+    func question() throws(PanelEventRefusal) -> PanelQuestion {
+        let fields = try object()
+        if let options = fields.optional("options") {
+            let steps = try fields.optional("set", nullIsAbsent: true)?.array() ?? []
+            return .choice(question: try fields.optional("question", nullIsAbsent: true)?.string(),
+                           options: try options.array().map { (value) throws(PanelEventRefusal) in try value.string() },
+                           more: try fields.optional("more")?.integer(),
+                           multi: try fields.optional("multi")?.boolean() ?? false,
+                           set: try steps.map { (step) throws(PanelEventRefusal) in try step.setQuestion() })
+        }
+        return .gate(tool: try fields.required("tool").string(),
+                     summary: try fields.optional("summary", nullIsAbsent: true)?.string(),
+                     id: try fields.optional("id", nullIsAbsent: true)?.string())
+    }
+
+    /// One question of a set: its options, and whether it takes ticks.
+    func setQuestion() throws(PanelEventRefusal) -> PanelSetQuestion {
+        let fields = try object()
+        return PanelSetQuestion(question: try fields.optional("question", nullIsAbsent: true)?.string(),
+                                options: try fields.required("options").array().map { (value) throws(PanelEventRefusal) in
+                                    try value.string()
+                                },
+                                multi: try fields.optional("multi")?.boolean() ?? false)
+    }
+
+    /// The daemon writes null for a subagent field it could not read.
+    func subagent() throws(PanelEventRefusal) -> PanelSubagent {
+        let fields = try object()
+        return PanelSubagent(name: try fields.optional("name", nullIsAbsent: true)?.string(),
+                             type: try fields.optional("type", nullIsAbsent: true)?.string(),
+                             model: try fields.optional("model", nullIsAbsent: true)?.string(),
+                             since: try fields.optional("since", nullIsAbsent: true)?.time(),
+                             ended: try fields.optional("ended", nullIsAbsent: true)?.time(),
+                             provider: try fields.optional("provider", nullIsAbsent: true)?.string())
+    }
+
+    func account() throws(PanelEventRefusal) -> PanelAccount {
+        let fields = try object()
+        return PanelAccount(
+            id: try fields.optional("id", nullIsAbsent: true)?.string(),
+            alias: try fields.optional("alias", nullIsAbsent: true)?.string(),
+            name: try fields.required("name").string(),
+            active: try fields.required("active").boolean(),
+            fiveHour: try fields.optional("five_hour", nullIsAbsent: true)?.window(label: "5-hour"),
+            sevenDay: try fields.optional("seven_day", nullIsAbsent: true)?.window(label: "Weekly"),
+            models: try fields.optional("models")?.array().map { (value) throws(PanelEventRefusal) in
+                try value.window(label: nil, labelKey: "name")
+            } ?? [],
+            needsLogin: try fields.optional("needs_login")?.boolean() ?? false,
+            outcome: try fields.optional("outcome", nullIsAbsent: true)?.string(),
+            fetchedAt: try fields.optional("fetched_at", nullIsAbsent: true)?.time())
+    }
+
+    /// An account window is named by where it sits, a model's by its name, a Codex window by its label.
+    func window(label: String?, labelKey: String = "label") throws(PanelEventRefusal) -> PanelWindow {
+        let fields = try object()
+        let pace = try fields.optional("pace", nullIsAbsent: true)?.object()
+        let name: String
+        if let label { name = label } else { name = try fields.required(labelKey).string() }
+        return PanelWindow(label: name,
+                           used: try fields.required("used").usage(),
+                           resetsAt: try fields.optional("resets_at", nullIsAbsent: true)?.time(),
+                           paceExpected: try pace?.required("expected").usage())
+    }
+
+    func integer() throws(PanelEventRefusal) -> Int {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite, let integer = number as? Int else { throw wrongType("integer") }
+        return integer
+    }
+
+    func state() throws(PanelEventRefusal) -> PanelState {
+        guard let text = value as? String, let state = PanelState(rawValue: text) else {
+            throw wrongType("one of " + PanelState.allCases.map(\.rawValue).joined(separator: ", "))
+        }
+        return state
+    }
+
+    func task() throws(PanelEventRefusal) -> PanelTask {
+        let fields = try object()
+        // Task reports use JSON null until they have an activity or estimate.
+        return PanelTask(title: try fields.optional("title", nullIsAbsent: true)?.string(),
+                         activity: try fields.optional("activity", nullIsAbsent: true)?.string(),
+                         percent: try fields.optional("percent", nullIsAbsent: true)?.wholePercentage(),
+                         done: try fields.optional("done")?.boolean(),
+                         reportedAt: try fields.optional("reported_at", nullIsAbsent: true)?.time())
+    }
+
+    private func wrongType(_ expected: String) -> PanelEventRefusal {
+        .wrongType(path: path.isEmpty ? "$" : path, expected: expected, value: diagnosticValue)
+    }
+
+    private var diagnosticValue: String {
+        switch value {
+        case is NSNull:
+            return "null"
+        case let string as String:
+            return echoed(string)
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+            let double = number.doubleValue
+            if double.isNaN { return "NaN" }
+            if double.isInfinite { return double.sign == .minus ? "-infinity" : "infinity" }
+            return number.stringValue
+        case let items as [Any]:
+            return "array with \(items.count) items"
+        case let fields as [String: Any]:
+            return "object with \(fields.count) fields"
+        default:
+            return "unrecognized value"
+        }
+    }
+}
+
+/// Text from the network as a notice quotes it, so whatever the Mac or a device in the path sends can neither fill the
+/// screen nor hide or reorder what the notice says: in quotes, with quotes, backslashes, control characters and every
+/// invisible formatting character (bidi overrides and isolates, zero-width ones, line separators) escaped, and at most
+/// 80 characters shown, an escape counted as shown and never cut, "…" after it when the text goes on.
+func echoed(_ text: String) -> String {
+    let limit = 80
+    var shown = ""
+    var count = 0
+    for scalar in text.unicodeScalars {
+        let piece = escaped(scalar)
+        guard count + piece.unicodeScalars.count <= limit else { return "\"" + shown + "\"…" }
+        shown += piece
+        count += piece.unicodeScalars.count
+    }
+    return "\"" + shown + "\""
+}
+
+/// One scalar as `echoed` shows it.
+private func escaped(_ scalar: Unicode.Scalar) -> String {
+    switch scalar {
+    case "\"": return #"\""#
+    case "\\": return #"\\"#
+    case "\n": return #"\n"#
+    case "\r": return #"\r"#
+    case "\t": return #"\t"#
+    case "\0": return #"\0"#
+    default:
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned:
+            return "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+        default:
+            return String(scalar)
+        }
+    }
+}

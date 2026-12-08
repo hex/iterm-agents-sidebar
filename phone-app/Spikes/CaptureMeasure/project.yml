@@ -1,0 +1,28 @@
+# ABOUTME: XcodeGen description of the capture measuring helper, a macOS app of its own beside the video decode spike.
+# ABOUTME: build.sh generates CaptureMeasure.xcodeproj from it; the project is not committed.
+name: CaptureMeasure
+options:
+  deploymentTarget:
+    macOS: "15.0"
+configFiles:
+  Debug: Measure.xcconfig
+  Release: Measure.xcconfig
+targets:
+  CaptureMeasure:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Capture Measure
+        LSUIElement: true
+        # The one folder the helper writes in; build.sh sets it to the spike's results/.
+        CaptureMeasureResults: $(CAPTURE_MEASURE_RESULTS)
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_APP_SANDBOX: NO

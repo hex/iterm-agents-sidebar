@@ -1,0 +1,259 @@
+{
+ "accounts": {
+  "accounts": [
+   {
+    "active": true,
+    "alias": "work",
+    "default_name": "Account 1",
+    "fetched_at": 1789479900,
+    "five_hour": {
+     "resets_at": 1789482280,
+     "used": 91.0
+    },
+    "id": "acct-1",
+    "models": [
+     {
+      "name": "Fable",
+      "pace": {
+       "ahead": false,
+       "expected": 57.12632275132275,
+       "runs_out": true
+      },
+      "resets_at": 1789739200,
+      "used": 72.0
+     }
+    ],
+    "name": "work",
+    "needs_login": false,
+    "outcome": "ok",
+    "seven_day": {
+     "pace": {
+      "ahead": false,
+      "expected": 57.12632275132275,
+      "runs_out": true
+     },
+     "resets_at": 1789739200,
+     "used": 64.0
+    }
+   },
+   {
+    "active": false,
+    "alias": "spare",
+    "default_name": "Account 2",
+    "fetched_at": 1789479000,
+    "five_hour": null,
+    "id": "acct-2",
+    "models": [],
+    "name": "spare",
+    "needs_login": false,
+    "outcome": "ok",
+    "seven_day": {
+     "pace": null,
+     "resets_at": null,
+     "used": 34.0
+    }
+   },
+   {
+    "active": false,
+    "alias": "old",
+    "default_name": "Account 3",
+    "fetched_at": null,
+    "five_hour": null,
+    "id": "acct-3",
+    "models": [],
+    "name": "old",
+    "needs_login": true,
+    "outcome": "failed",
+    "seven_day": null
+   }
+  ],
+  "active": "acct-1",
+  "error": null,
+  "exhausted": [],
+  "last_switch": null,
+  "live": null,
+  "next_switch": null
+ },
+ "card_settings": {
+  "context_threshold": 40,
+  "finished_wash": true,
+  "show_agents": true,
+  "show_branch": true,
+  "show_model": true,
+  "show_task": true,
+  "show_task_activity": true,
+  "show_task_age": true,
+  "show_task_bar": true
+ },
+ "codex": {
+  "reserve": {
+   "label": "Luna Reserve",
+   "minutes": 10080,
+   "pace": {
+    "ahead": false,
+    "expected": 29.538690476190478,
+    "runs_out": false
+   },
+   "resets_at": 1789900000,
+   "used": 20.0
+  },
+  "windows": [
+   {
+    "label": "5-hour",
+    "minutes": 300,
+    "pace": null,
+    "resets_at": 1789500000,
+    "used": 12.0
+   },
+   {
+    "label": "Weekly",
+    "minutes": 10080,
+    "pace": {
+     "ahead": false,
+     "expected": 38.91418650793651,
+     "runs_out": true
+    },
+    "resets_at": 1789843280,
+    "used": 40.0
+   }
+  ]
+ },
+ "groups": [
+  {
+   "name": "AGENTS",
+   "rows": [
+    {
+     "band": "blocked",
+     "blocked_since": 1789480900,
+     "depth": 0,
+     "label": "web-shop",
+     "link_refusal": "linking is off in Settings",
+     "position": "t1",
+     "question": {
+      "id": "gate-1",
+      "summary": "npm run migrate",
+      "tool": "Bash"
+     },
+     "remote": null,
+     "session_id": "s9",
+     "state": "blocked",
+     "subagents": [
+      {
+       "depth": 0,
+       "ended": null,
+       "model": "Opus 5",
+       "name": "explorer",
+       "since": 1789480000,
+       "type": "Explore"
+      },
+      {
+       "depth": 0,
+       "ended": 1789480500,
+       "model": "Opus 5",
+       "name": "indexer",
+       "since": 1789479000,
+       "type": "Explore"
+      }
+     ],
+     "tab_id": "t1",
+     "turn_started": 1789480000,
+     "window_id": "w1"
+    },
+    {
+     "band": "blocked",
+     "blocked_since": 1789480800,
+     "busy_kids": 1,
+     "depth": 0,
+     "label": "atlas",
+     "link_refusal": "linking is off in Settings",
+     "model": "Fable 5.1",
+     "position": "t3\u00b71",
+     "question": {
+      "header": "Store",
+      "more": 0,
+      "multi": false,
+      "options": [
+       "Redis",
+       "SQLite"
+      ],
+      "question": "Redis or SQLite?"
+     },
+     "remote": null,
+     "session_id": "s-ask",
+     "state": "blocked",
+     "tab_id": "t3",
+     "task": {
+      "activity": null,
+      "done": false,
+      "percent": null,
+      "reported_at": null,
+      "title": null
+     },
+     "window_id": "w1"
+    },
+    {
+     "depth": 1,
+     "label": "atlas-tests",
+     "link_refusal": "linking is off in Settings",
+     "model": "Opus 5",
+     "position": "t3\u00b72",
+     "remote": null,
+     "session_id": "s-mate",
+     "state": "working",
+     "tab_id": "t3",
+     "window_id": "w1",
+     "working_since": 1789479700
+    },
+    {
+     "band": "finished",
+     "branch": "feat/cache",
+     "context": 40,
+     "depth": 0,
+     "idle_since": 1789479600,
+     "label": "cache",
+     "link_refusal": "linking is off in Settings",
+     "model": "gpt-5.6-luna",
+     "position": "t2",
+     "provider": "openai",
+     "remote": null,
+     "session_id": "s-luna",
+     "state": "idle",
+     "tab_id": "t2",
+     "task": {
+      "activity": "Complete",
+      "done": true,
+      "percent": 100,
+      "reported_at": 1789479600,
+      "title": "Add cache eviction"
+     },
+     "unseen": true,
+     "window_id": "w1"
+    }
+   ]
+  },
+  {
+   "name": "SESSIONS",
+   "rows": [
+    {
+     "branch": "main",
+     "depth": 0,
+     "label": "/Users/x/notes",
+     "link_refusal": "linking is off in Settings",
+     "position": "t4",
+     "remote": null,
+     "session_id": "s-zsh",
+     "tab_id": "t4",
+     "window_id": "w1"
+    }
+   ]
+  }
+ ],
+ "hand_order": [],
+ "links": [],
+ "partners": [],
+ "phone_rev": 0,
+ "statusline": "missing",
+ "terminal_background": "#1e1e2e",
+ "terminal_font": null,
+ "version": "0"
+}

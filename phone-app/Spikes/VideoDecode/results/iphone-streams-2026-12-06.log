@@ -1,0 +1,53 @@
+# make-device-streams.sh on the Mac that runs the iPhone (Apple M4 Max), at 2977a819, 2026-12-06 11:00 local time, one-minute
+# load average 10.1 at the end. The command, from phone-app/Spikes/VideoDecode:
+# PYTHONDONTWRITEBYTECODE=1 PYTHON=<venv 3.12 python> GENERATOR_BUILD=<scratch>/gen taskpolicy -b ./make-device-streams.sh
+# Swift's build progress lines are left out. Seven of the thirteen streams took 15 to 25 s of wall time, so the generator
+# fell behind real time under background priority; their bytes differ from results/device-streams-2026-12-06.log's, made
+# on the second Mac, while the frame counts, keyframe positions and the size change match.
+Building for production...
+[16 / 21]
+[17 / 22] generate-streams-product
+[27 / 71]
+[28 / 71]
+[30 / 71]
+[34 / 71]
+[37 / 71]
+[38 / 71]
+[39 / 71]
+[40 / 71]
+[43 / 71]
+[44 / 71]
+[45 / 71]
+[46 / 71]
+[47 / 71]
+[49 / 71]
+[53 / 71]
+[55 / 71]
+[56 / 71]
+[57 / 71]
+[58 / 71]
+[61 / 71]
+[63 / 71]
+[64 / 71]
+[65 / 71]
+[66 / 71]
+[67 / 71] generate-streams-product
+[69 / 71] generate-streams-product
+[70 / 71] generate-streams-product
+Build complete! (71,35 sec)
+pane-idle seed 1 1600x1000 profile 100 level 42: 361 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (43197 and 78566 bytes), keyframe bytes [43197, 78566], largest frame 78566 bytes, kbit in each second [751, 392, 167, 73, 471, 917, 72, 71, 201, 493], encode median 9.2 ms max 1875.6 ms, generator cpu outside drawing 1.6% of a core, wall 15.1 s
+pane-stream seed 1 1600x1000 profile 100 level 42: 417 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (42985 and 54051 bytes), keyframe bytes [42985, 54051], largest frame 54051 bytes, kbit in each second [769, 344, 333, 337, 333, 759, 318, 326, 333, 316], encode median 6.7 ms max 31.6 ms, generator cpu outside drawing 2.9% of a core, wall 10.0 s
+pane-flood seed 1 1600x1000 profile 100 level 42: 6711 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (44296 and 36581 bytes), keyframe bytes [44296, 36581], largest frame 44296 bytes, kbit in each second [6962, 6679, 6623, 6686, 6633, 6905, 6627, 6680, 6630, 6684], encode median 7.6 ms max 1432.4 ms, generator cpu outside drawing 1.9% of a core, wall 13.8 s
+pane-phone-idle seed 1 1180x738 profile 100 level 32: 346 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (27851 and 52457 bytes), keyframe bytes [27851, 52457], largest frame 52457 bytes, kbit in each second [572, 317, 135, 465, 356, 804, 251, 60, 60, 443], encode median 4.9 ms max 298.4 ms, generator cpu outside drawing 1.6% of a core, wall 19.6 s
+pane-phone-stream seed 1 1180x738 profile 100 level 32: 464 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (28171 and 24011 bytes), keyframe bytes [28171, 24011], largest frame 28171 bytes, kbit in each second [666, 408, 402, 411, 417, 668, 418, 417, 424, 410], encode median 5.5 ms max 326.9 ms, generator cpu outside drawing 1.3% of a core, wall 24.7 s
+pane-phone-flood seed 1 1180x738 profile 100 level 32: 4467 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (28514 and 22251 bytes), keyframe bytes [28514, 22251], largest frame 28514 bytes, kbit in each second [4616, 4435, 4429, 4441, 4429, 4577, 4429, 4438, 4432, 4441], encode median 5.0 ms max 318.7 ms, generator cpu outside drawing 1.2% of a core, wall 24.1 s
+window-idle seed 1 3024x1890 profile 100 level 52: 829 kbit/s (target 826), 600 of 600 frames, keyframes at [0, 300] (78979 and 254380 bytes), keyframe bytes [78979, 254380], largest frame 254380 bytes, kbit in each second [1627, 466, 546, 910, 778, 2470, 117, 117, 366, 892], encode median 12.1 ms max 46.5 ms, generator cpu outside drawing 6.2% of a core, wall 10.1 s
+window-stream seed 1 3024x1890 profile 100 level 52: 1003 kbit/s (target 826), 600 of 600 frames, keyframes at [0, 300] (78822 and 185011 bytes), keyframe bytes [78822, 185011], largest frame 185011 bytes, kbit in each second [1586, 824, 874, 826, 827, 2202, 687, 686, 821, 695], encode median 13.8 ms max 434.9 ms, generator cpu outside drawing 2.6% of a core, wall 21.5 s
+window-flood seed 1 3024x1890 profile 100 level 52: 13531 kbit/s (target 826), 600 of 600 frames, keyframes at [0, 300] (80031 and 72058 bytes), keyframe bytes [80031, 72058], largest frame 80031 bytes, kbit in each second [13950, 13472, 13386, 13478, 13378, 13933, 13378, 13476, 13390, 13472], encode median 12.5 ms max 57.0 ms, generator cpu outside drawing 5.8% of a core, wall 10.5 s
+pane-tall-idle seed 1 1890x3024 profile 100 level 51: 460 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (125565 and 114696 bytes), keyframe bytes [125565, 114696], largest frame 125565 bytes, kbit in each second [1737, 292, 64, 63, 63, 1380, 534, 345, 63, 64], encode median 21.8 ms max 1612.8 ms, generator cpu outside drawing 2.2% of a core, wall 15.3 s
+pane-tall-stream seed 1 1890x3024 profile 100 level 51: 650 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (126328 and 114363 bytes), keyframe bytes [126328, 114363], largest frame 126328 bytes, kbit in each second [1681, 422, 298, 486, 475, 1486, 428, 303, 444, 474], encode median 25.1 ms max 53.2 ms, generator cpu outside drawing 4.2% of a core, wall 10.1 s
+pane-tall-flood seed 1 1890x3024 profile 100 level 51: 11271 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (129828 and 119277 bytes), keyframe bytes [129828, 119277], largest frame 129828 bytes, kbit in each second [12082, 11103, 11053, 11091, 11148, 11840, 11062, 11095, 11145, 11088], encode median 22.7 ms max 75.3 ms, generator cpu outside drawing 4.0% of a core, wall 10.0 s
+pane-switch-stream changing to 1180x738 (level 32) at frame 300 seed 1 1600x1000 profile 100 level 42: 447 kbit/s (target 342), 600 of 600 frames, keyframes at [0, 300] (43521 and 28780 bytes), keyframe bytes [43521, 28780], largest frame 43521 bytes, kbit in each second [772, 330, 351, 341, 339, 674, 414, 420, 421, 405], encode median 6.5 ms max 1600.9 ms, generator cpu outside drawing 1.0% of a core, wall 24.6 s
+OK ~/.claude-sessions/iterm-agents-sidebar/.claude/worktrees/phone-video-measure/phone-app/Spikes/VideoDecode/App/Streams/pane-switch-stream.h264: 600 frames, 1600x1000 to 299, 1180x738 from 300, keyframes [0, 300], 2 different SPS
+streams: ["pane-idle","pane-stream","pane-flood","pane-phone-idle","pane-phone-stream","pane-phone-flood","window-idle","window-stream","window-flood","pane-tall-idle","pane-tall-stream","pane-tall-flood","pane-switch-stream"]
+exit 0

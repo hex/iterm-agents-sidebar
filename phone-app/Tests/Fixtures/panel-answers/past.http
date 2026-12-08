@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 292
+Cache-Control: no-store
+Connection: close
+
+{"rows": [{"kind": "cs", "name": "project", "path": "/tmp/project", "conversation": null, "title": null, "at": 1789646400}, {"kind": "claude", "name": "project", "path": "/tmp/work/project", "conversation": "0c4d1e2f-0000-4000-8000-000000000001", "title": "Fix the build", "at": 1789640000}]}

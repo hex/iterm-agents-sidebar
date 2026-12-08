@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 1064
+Cache-Control: no-store
+Connection: close
+
+{"sound": false, "volume": 0.7, "sound_blocked": false, "sound_done": false, "focus_blocked": true, "return_after_blocked": false, "finished_first": false, "finished_wash": false, "mark_badge": false, "notify": false, "notify_blocked": false, "notify_done": false, "auto_switch": true, "context_threshold": 55, "cpu_threshold": 250, "memory_threshold": 4.5, "show_model": false, "show_branch": false, "show_task": false, "show_task_activity": false, "show_task_age": false, "show_task_bar": false, "show_task_list": false, "offer_statusline": false, "tab_status": false, "offer_tab_status": false, "show_agents": false, "show_shells": false, "order": "attention", "hand_order": ["api", "web"], "expand_shells": true, "limits_folded": true, "history_tab": "activity", "activity_cache": true, "sheet_folds": ["limits"], "ui_scale": 1.3, "provider_mark": "corner", "shell_font": "mono", "card_style": "air", "card_anatomy": "name", "follow_terminal": false, "tab_colour": false, "links": true, "commit_heatmap": true, "codex_memory_note": true, "phone_access": false}

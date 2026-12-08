@@ -1,0 +1,7 @@
+POST /untie HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 25
+Connection: close
+
+{"pane":"w0t0p0:SESSION"}

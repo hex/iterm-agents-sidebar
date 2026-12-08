@@ -1,0 +1,7 @@
+POST /link HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 45
+Connection: close
+
+{"from":"w0t0p0:SESSION","to":"w0t1p0:OTHER"}

@@ -1,0 +1,7 @@
+POST /stop-port HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 48
+Connection: close
+
+{"pid":4242,"port":5173,"started_at":1789646400}

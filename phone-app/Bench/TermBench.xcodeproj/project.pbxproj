@@ -1,0 +1,262 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		B10000000000000000000001 = {isa = PBXBuildFile; productRef = B10000000000000000000002; };
+		B10000000000000000000002 = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000003;
+			productName = TermBenchKit;
+		};
+		B10000000000000000000003 = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ".";
+		};
+		B10000000000000000000040 = {isa = PBXBuildFile; productRef = B10000000000000000000041; };
+		B10000000000000000000041 = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000003;
+			productName = GhosttyVt;
+		};
+		B10000000000000000000042 = {isa = PBXBuildFile; productRef = B10000000000000000000043; };
+		B10000000000000000000043 = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000044;
+			productName = SwiftTerm;
+		};
+		B10000000000000000000044 = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.99.5;
+			};
+		};
+		B10000000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = TermBench.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Bench.xcconfig; sourceTree = "<group>"; };
+		B10000000000000000000008 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+		B10000000000000000000030 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Recordings;
+			sourceTree = "<group>";
+		};
+		B10000000000000000000009 = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000008,
+				B10000000000000000000030,
+				B10000000000000000000017,
+				B10000000000000000000005,
+				B10000000000000000000010,
+			);
+			sourceTree = "<group>";
+		};
+		B10000000000000000000010 = {
+			isa = PBXGroup;
+			children = (B10000000000000000000004, B10000000000000000000016,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B10000000000000000000011 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000012 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (B10000000000000000000001, B10000000000000000000040, B10000000000000000000042,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000013 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000014 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000021;
+			buildPhases = (B10000000000000000000011, B10000000000000000000012, B10000000000000000000013,);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (B10000000000000000000008, B10000000000000000000030,);
+			name = TermBench;
+			packageProductDependencies = (B10000000000000000000002, B10000000000000000000041, B10000000000000000000043,);
+			productName = TermBench;
+			productReference = B10000000000000000000004;
+			productType = "com.apple.product-type.application";
+		};
+		B10000000000000000000015 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				TargetAttributes = {
+					B10000000000000000000027 = {TestTargetID = B10000000000000000000014;};
+				};
+			};
+			buildConfigurationList = B10000000000000000000020;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base,);
+			mainGroup = B10000000000000000000009;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (B10000000000000000000003, B10000000000000000000044,);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B10000000000000000000010;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (B10000000000000000000014, B10000000000000000000027,);
+		};
+		B10000000000000000000016 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TermBenchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000017 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		B10000000000000000000018 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000019 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B10000000000000000000015;
+			proxyType = 1;
+			remoteGlobalIDString = B10000000000000000000014;
+			remoteInfo = TermBench;
+		};
+		B10000000000000000000026 = {
+			isa = PBXTargetDependency;
+			target = B10000000000000000000014;
+			targetProxy = B10000000000000000000019;
+		};
+		B10000000000000000000027 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000028;
+			buildPhases = (B10000000000000000000018,);
+			buildRules = ();
+			dependencies = (B10000000000000000000026,);
+			fileSystemSynchronizedGroups = (B10000000000000000000017,);
+			name = TermBenchUITests;
+			productName = TermBenchUITests;
+			productReference = B10000000000000000000016;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B10000000000000000000020 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (B10000000000000000000022, B10000000000000000000023,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10000000000000000000021 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (B10000000000000000000024, B10000000000000000000025,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10000000000000000000028 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (B10000000000000000000031, B10000000000000000000032,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10000000000000000000022 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		B10000000000000000000023 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		B10000000000000000000024 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B10000000000000000000005;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = TermBench;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIFileSharingEnabled = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B10000000000000000000025 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B10000000000000000000005;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = TermBench;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIFileSharingEnabled = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		B10000000000000000000031 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B10000000000000000000005;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphonesimulator;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = TermBench;
+			};
+			name = Debug;
+		};
+		B10000000000000000000032 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B10000000000000000000005;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphonesimulator;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = TermBench;
+			};
+			name = Release;
+		};
+	};
+	rootObject = B10000000000000000000015;
+}

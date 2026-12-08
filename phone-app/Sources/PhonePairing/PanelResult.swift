@@ -1,0 +1,96 @@
+// ABOUTME: How a panel request ended: the Mac's answer, each refusal the Mac or its gateway gives, a reply the app cannot
+// ABOUTME: read, a request that never left because no Mac was found, and one sent that got no answer saying what happened.
+import Foundation
+
+/// How a panel request ended.
+public enum PanelResult<Answer: Sendable>: Sendable {
+    case answered(Answer)
+    case refused(PanelRefusal)
+    /// The Mac replied with something the app cannot read; what it did is unknown.
+    case unexpected(PanelAnswerProblem)
+    /// The request never reached the Mac's panel, so nothing happened: no candidate answered with the Mac's key, and
+    /// the notice is the one the panel shows for the same search; or the Mac's gateway found its panel not running.
+    case notSent(String)
+    /// The request may have reached the Mac's panel, but no reply came that says what happened, so it may have
+    /// happened: the reply did not come in time, the connection closed or failed, the reply could not be read, or the
+    /// Mac's gateway says its panel stopped answering or did not answer in time.
+    case noAnswer(String)
+
+    /// How a request that threw `error` ended, the request not cancelled.
+    public init(failure error: any Error) {
+        switch error {
+        case is MacDialError:
+            self = .notSent(PanelLookFailure(error).notice)
+        case let reply as HTTPReplyError:
+            self = .noAnswer(reply.panelNotice)
+        default:
+            self = .noAnswer(error.localizedDescription)
+        }
+    }
+
+    /// How a request ended that the Mac's gateway answered for its panel, which did not answer it (phone_ports.py's
+    /// _forward and _unforwarded), nil for any other refusal.
+    static func panelUnanswered(status: Int, reason: String) -> Self? {
+        switch (status, reason) {
+        case (503, "the panel is not running"): .notSent("The Mac's panel is not running.")
+        case (503, "the panel stopped answering"): .noAnswer("The Mac's panel stopped answering before it replied.")
+        case (504, "the panel did not answer"): .noAnswer("The Mac's panel did not answer in time.")
+        default: nil
+        }
+    }
+}
+
+extension PanelResult: Equatable where Answer: Equatable {}
+
+/// A refusal the Mac or its gateway gave, with the reason the panel shows where it has one.
+public enum PanelRefusal: Equatable, Sendable {
+    /// 409: the Mac would not do it, and says why, as the page shows it ("not sent: …").
+    case declined(String)
+    /// 400: the Mac cannot do it as asked, or cannot do it at all, and says why.
+    case invalid(String)
+    /// 500: the Mac could not save the settings, and says why.
+    case failed(String)
+    /// This device is not paired with the Mac.
+    case notPaired
+    /// Pairing is managed on the Mac.
+    case managedOnMac
+    /// Phone access changed while the request waited: a phone was forgotten, or access was suspended or turned off.
+    case accessChanged
+    /// This device has as many requests in flight as the gateway lets one device have.
+    case tooManyRequests
+    case expectedJSON
+    /// Phone access is suspended on the Mac.
+    case suspended
+    case notFound
+    case bodyTooLarge
+    case malformedContentLength
+
+    init?(status: Int, reason: String) {
+        switch (status, reason) {
+        case (403, "not paired"): self = .notPaired
+        case (403, "pairing is managed on the Mac"): self = .managedOnMac
+        case (503, "phone access changed"): self = .accessChanged
+        case (503, "too many requests from this phone"): self = .tooManyRequests
+        case (415, "expected application/json"): self = .expectedJSON
+        case (503, "phone access is suspended"): self = .suspended
+        case (404, "not found"): self = .notFound
+        case (413, "body too large"): self = .bodyTooLarge
+        case (400, "malformed content length"): self = .malformedContentLength
+        default:
+            switch status {
+            case 409: self = .declined(reason)
+            case 400: self = .invalid(reason)
+            case 500: self = .failed(reason)
+            default: return nil
+            }
+        }
+    }
+}
+
+/// A reply from the Mac that the app cannot read.
+public enum PanelAnswerProblem: Error, Equatable, Sendable {
+    case unexpectedContentType(String?)
+    case notAJSONObject(status: Int, bodyLength: Int)
+    case unexpectedFields([String])
+    case unknownRefusal(status: Int, error: String)
+}

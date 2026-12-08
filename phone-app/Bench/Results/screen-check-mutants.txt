@@ -1,0 +1,146 @@
+# Mutant 1 (eris, macOS, 8ef9297): SwiftTermCore fed each recording up to each mark with every ESC [ C (one-cell cursor forward) removed.
+claude prompt original dropped 0 differences 0
+claude prompt no CUF dropped 48 differences 5
+   row 0 want " ▐▛███▛█   Claude Code v2.1.336" got " ▐▛███▛█   ClaudeCodev2.1.336"
+   row 1 want "▝▜██████▀  Haiku 5.5 · Claude Ultra" got "▝▜██████▀  Haiku5.5·ClaudeUltra"
+   row 6 want "❯ Try \"edit link.tsx to…\"" got "❯ Try\"editlink.tsxto…\""
+   row 8 want "  ⏵⏵ auto mode on (shift+tab to cycle)            0 tokens" got "  ⏵⏵automodeon    (shift+tab to cycle)         0tokens"
+claude menu original dropped 0 differences 0
+claude menu no CUF dropped 51 differences 3
+   row 0 want " ▐▛███▛█   Claude Code v2.1.336" got " ▐▛███▛█   ClaudeCodev2.1.336"
+   row 1 want "▝▜██████▀  Haiku 5.5 · Claude Ultra" got "▝▜██████▀  Haiku5.5·ClaudeUltra"
+   row 9 want "                            without changing behavior" got "                           without changing behavior"
+claude multiline original dropped 0 differences 0
+claude multiline no CUF dropped 102 differences 4
+   row 6 want "❯ first line of a multiline edit" got "❯ first line of a multilineedit"
+   row 7 want "  EDITED second line" got "  EDITEDsecondline"
+   row 8 want "  third line" got "  thirdline"
+   row 12 want "                                 ctrl+g to edit in VS Code" got "                                 ctrl+gtoeditinVSCode"
+claude cleared original dropped 0 differences 0
+claude cleared no CUF dropped 102 differences 0
+claude streaming original dropped 0 differences 0
+claude streaming no CUF dropped 411 differences 9
+   row 11 want "✻ Cooked for 1s · done 12:16 PM" got "✻Cooked for 1s · done 12:16 PM"
+   row 18 want "" got "                                       ◐"
+   row 20 want "  Teach auto mode about your environment?" got " Teachautomodeaboutyourenvironment?"
+   row 22 want "  Auto mode works better when it knows your environment." got " Automodeworksbetterwhenitknowsyourenvironment."
+codex prompt original dropped 0 differences 0
+codex prompt no CUF dropped 45 differences 0
+shell prompt original dropped 0 differences 0
+shell prompt no CUF dropped 0 differences 0
+
+# Mutant 2 (eris, macOS, the tree of b6a9654, Results/screen-check-mutants.swift through swift test, exit 0): SwiftTermCore
+# fed each recording up to each mark as recorded, without every ESC [ C, and without every ESC [ <digits> C. Each mark
+# first counts its cursor-forwards by parameter. Where removing ESC [ C alone changes no row, every longer
+# cursor-forward follows, with its byte offset and the text after it up to the next escape or 24 bytes.
+claude prompt: 21 cursor-forwards: ESC[C x16, ESC[2C x1, ESC[3C x3, ESC[33C x1
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 16 sequences, 48 bytes; 5 rows differ
+    row 0 want " ▐▛███▛█   Claude Code v2.1.336" got " ▐▛███▛█   ClaudeCodev2.1.336"
+    row 1 want "▝▜██████▀  Haiku 5.5 · Claude Ultra" got "▝▜██████▀  Haiku5.5·ClaudeUltra"
+    row 6 want "❯ Try "edit link.tsx to…"" got "❯ Try"editlink.tsxto…""
+    row 8 want "  ⏵⏵ auto mode on (shift+tab to cycle)            0 tokens" got "  ⏵⏵automodeon    (shift+tab to cycle)         0tokens"
+    row 9 want "                                        ◐ medium · /effort" got "                                        ◐medium·/effort"
+  no ESC[<digits>C: dropped 21 sequences, 69 bytes; 6 rows differ
+    row 0 want " ▐▛███▛█   Claude Code v2.1.336" got " ▐▛███▛█ClaudeCodev2.1.336"
+    row 1 want "▝▜██████▀  Haiku 5.5 · Claude Ultra" got "▝▜██████▀Haiku5.5·ClaudeUltra"
+    row 2 want " ▝▝   ▝▝   ~/…/iterm-agents-sidebar/.cs/local/e2e-live" got " ▝▝▝▝~/…/iterm-agents-sidebar/.cs/local/e2e-live"
+    row 6 want "❯ Try "edit link.tsx to…"" got "❯ Try"editlink.tsxto…""
+    row 8 want "  ⏵⏵ auto mode on (shift+tab to cycle)            0 tokens" got "  ⏵⏵automodeon0to (shift+tab to cycle)"
+    row 9 want "                                        ◐ medium · /effort" got "                                        ◐medium·/effort"
+claude menu: 32 cursor-forwards: ESC[C x17, ESC[2C x1, ESC[3C x3, ESC[12C x2, ESC[13C x2, ESC[14C x1, ESC[15C x1, ESC[16C x2, ESC[17C x1, ESC[19C x1, ESC[33C x1
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 17 sequences, 51 bytes; 3 rows differ
+    row 0 want " ▐▛███▛█   Claude Code v2.1.336" got " ▐▛███▛█   ClaudeCodev2.1.336"
+    row 1 want "▝▜██████▀  Haiku 5.5 · Claude Ultra" got "▝▜██████▀  Haiku5.5·ClaudeUltra"
+    row 9 want "                            without changing behavior" got "                           without changing behavior"
+  no ESC[<digits>C: dropped 32 sequences, 122 bytes; 14 rows differ
+    row 0 want " ▐▛███▛█   Claude Code v2.1.336" got " ▐▛███▛█ClaudeCodev2.1.336"
+    row 1 want "▝▜██████▀  Haiku 5.5 · Claude Ultra" got "▝▜██████▀Haiku5.5·ClaudeUltra"
+    row 2 want " ▝▝   ▝▝   ~/…/iterm-agents-sidebar/.cs/local/e2e-live" got " ▝▝▝▝~/…/iterm-agents-sidebar/.cs/local/e2e-live"
+    row 8 want "  ❯ /simplify               Clean up the changed code" got "  ❯ /simplifyClean up the changed code"
+    row 9 want "                            without changing behavior" got "                           without changing behavior"
+    row 11 want "    /loop                   Repeat a prompt or command on…" got "    /loopRepeat a prompt or command on…"
+    row 12 want "    /code-review            Review the current diff or a …" got "    /code-reviewReview the current diff or a …"
+    row 14 want "    /access                 View the verification program…" got "    /accessView the verification program…"
+    row 15 want "    /add-dir                Add a working directory" got "    /add-dirAdd a working directory"
+    row 16 want "    /advisor                Let Claude consult a stronger…" got "    /advisorLet Claude consult a stronger…"
+    row 17 want "    /artifacts              Browse your published and sha…" got "    /artifactsBrowse your published and sha…"
+    row 19 want "    /autocompact            Set how full the context gets…" got "    /autocompactSet how full the context gets…"
+    row 20 want "    /autofix-pr             Monitor and autofix any issue…" got "    /autofix-prMonitor and autofix any issue…"
+    row 21 want "    /background             Send this session to the back…" got "    /backgroundSend this session to the back…"
+claude multiline: 52 cursor-forwards: ESC[C x34, ESC[2C x2, ESC[3C x3, ESC[12C x4, ESC[13C x2, ESC[14C x1, ESC[15C x1, ESC[16C x2, ESC[17C x1, ESC[19C x1, ESC[33C x1
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 34 sequences, 102 bytes; 4 rows differ
+    row 6 want "❯ first line of a multiline edit" got "❯ first line of a multilineedit"
+    row 7 want "  EDITED second line" got "  EDITEDsecondline"
+    row 8 want "  third line" got "  thirdline"
+    row 12 want "                                 ctrl+g to edit in VS Code" got "                                 ctrl+gtoeditinVSCode"
+  no ESC[<digits>C: dropped 52 sequences, 187 bytes; 4 rows differ
+    row 6 want "❯ first line of a multiline edit" got "❯ first line of a multilineedit"
+    row 7 want "  EDITED second line" got "  EDITEDsecondline"
+    row 8 want "  third line" got "  thirdline"
+    row 12 want "                                 ctrl+g to edit in VS Code" got "                                 ctrl+gtoeditinVSCode"
+claude cleared: 53 cursor-forwards: ESC[C x34, ESC[2C x2, ESC[3C x3, ESC[12C x4, ESC[13C x2, ESC[14C x1, ESC[15C x1, ESC[16C x2, ESC[17C x1, ESC[19C x1, ESC[22C x1, ESC[33C x1
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 34 sequences, 102 bytes; 0 rows differ
+  no ESC[<digits>C: dropped 53 sequences, 192 bytes; 1 rows differ
+    row 8 want "  ⏵⏵ auto mode on (shift+tab to cycle)            0 tokens" got "  ⏵⏵ auto mode on (shift+tab to cycle)"
+    at 988: ESC[3C then ""
+    at 1102: ESC[2C then ""
+    at 1170: ESC[3C then "▝▝"
+    at 1180: ESC[3C then ""
+    at 1729: ESC[33C then ""
+    at 1936: ESC[15C then "Clean up the changed cod"
+    at 2286: ESC[19C then "Repeat"
+    at 2465: ESC[12C then "Review"
+    at 2820: ESC[17C then "View"
+    at 2963: ESC[16C then "Add"
+    at 3104: ESC[16C then "Let"
+    at 3265: ESC[14C then "Browse"
+    at 3609: ESC[12C then "Set"
+    at 3787: ESC[13C then "Monitor"
+    at 3949: ESC[13C then "Send"
+    at 5549: ESC[12C then "0 tokens"
+    at 6117: ESC[2C then ""
+    at 6498: ESC[12C then ""
+    at 6962: ESC[22C then "0 tokens
+"
+claude streaming: 179 cursor-forwards: ESC[C x137, ESC[2C x13, ESC[3C x4, ESC[4C x1, ESC[5C x1, ESC[7C x1, ESC[8C x2, ESC[12C x4, ESC[13C x2, ESC[14C x1, ESC[15C x1, ESC[16C x2, ESC[17C x1, ESC[19C x1, ESC[22C x1, ESC[33C x1, ESC[36C x2, ESC[40C x2, ESC[46C x1, ESC[47C x1
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 137 sequences, 411 bytes; 9 rows differ
+    row 11 want "✻ Cooked for 1s · done 12:16 PM" got "✻Cooked for 1s · done 12:16 PM"
+    row 18 want "" got "                                       ◐"
+    row 20 want "  Teach auto mode about your environment?" got " Teachautomodeaboutyourenvironment?"
+    row 22 want "  Auto mode works better when it knows your environment." got " Automodeworksbetterwhenitknowsyourenvironment."
+    row 23 want "  Takes about a minute." got " Takesaboutaminute."
+    row 25 want "  ❯ 1. Yes" got "  ❯ 1.Yes"
+    row 26 want "    2. Not now" got "   2.Notnow"
+    row 27 want "    3. Don't show again" got "   3.Don'tshowagain"
+    row 29 want "  Enter to confirm · Esc to cancel" got " Entertoconfirm·     Esctocancel"
+  no ESC[<digits>C: dropped 179 sequences, 599 bytes; 9 rows differ
+    row 11 want "✻ Cooked for 1s · done 12:16 PM" got "✻Cooked for 1s · done 12:16 PM"
+    row 18 want "" got "                                       ◐"
+    row 20 want "  Teach auto mode about your environment?" got " Teachautomodeaboutyourenvironment?"
+    row 22 want "  Auto mode works better when it knows your environment." got " Automodeworksbetterwhenitknowsyourenvironment."
+    row 23 want "  Takes about a minute." got " Takesaboutaminute."
+    row 25 want "  ❯ 1. Yes" got "❯   1.Yes"
+    row 26 want "    2. Not now" got "   2.Notnow"
+    row 27 want "    3. Don't show again" got "   3.Don'tshowagain"
+    row 29 want "  Enter to confirm · Esc to cancel" got " Entertoconfirm·     Esctocancel"
+codex prompt: 15 cursor-forwards: ESC[C x15
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 15 sequences, 45 bytes; 0 rows differ
+  no ESC[<digits>C: dropped 15 sequences, 45 bytes; 0 rows differ
+shell prompt: 0 cursor-forwards: 
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[<digits>C: dropped 0 sequences, 0 bytes; 0 rows differ
+shell heavy: 2 cursor-forwards: ESC[2C x2
+  original: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[C: dropped 0 sequences, 0 bytes; 0 rows differ
+  no ESC[<digits>C: dropped 2 sequences, 8 bytes; 0 rows differ
+    at 1507906: ESC[2C then "993
+58994"
+    at 2037732: ESC[2C then "675
+95676"

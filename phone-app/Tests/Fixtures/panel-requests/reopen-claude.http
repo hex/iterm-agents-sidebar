@@ -1,0 +1,7 @@
+POST /reopen HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 98
+Connection: close
+
+{"conversation":"0c4d1e2f-0000-4000-8000-000000000001","kind":"claude","path":"/tmp/work/project"}

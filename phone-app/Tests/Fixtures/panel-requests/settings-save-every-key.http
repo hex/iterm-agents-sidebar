@@ -1,0 +1,7 @@
+POST /settings HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 951
+Connection: close
+
+{"activity_cache":true,"auto_switch":true,"card_anatomy":"name","card_style":"air","codex_memory_note":true,"commit_heatmap":true,"context_threshold":55,"cpu_threshold":250,"expand_shells":true,"finished_first":false,"finished_wash":false,"focus_blocked":true,"follow_terminal":false,"hand_order":["api","web"],"history_tab":"activity","limits_folded":true,"links":true,"mark_badge":false,"memory_threshold":4.5,"notify":false,"notify_blocked":false,"notify_done":false,"offer_statusline":false,"offer_tab_status":false,"order":"attention","provider_mark":"corner","return_after_blocked":false,"sheet_folds":["limits"],"shell_font":"mono","show_agents":false,"show_branch":false,"show_model":false,"show_shells":false,"show_task":false,"show_task_activity":false,"show_task_age":false,"show_task_bar":false,"show_task_list":false,"sound":false,"sound_blocked":false,"sound_done":false,"tab_colour":false,"tab_status":false,"ui_scale":1.3,"volume":0.7}

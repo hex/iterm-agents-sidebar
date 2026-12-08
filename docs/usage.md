@@ -1,0 +1,1776 @@
+# Using the panel
+
+The reference for what each part of a card means. The README covers the parts
+you need on day one.
+
+The install starts the panel when iTerm2 is running. If it already runs,
+the install prints a restart command and leaves it running. Open it through
+View > Toolbelt > Agents. With iTerm2 closed during install, start it from
+Scripts > AutoLaunch > `agents_sidebar` after opening iTerm2.
+
+## Which group a session lands in
+
+A session running Claude Code, Codex or omp goes in `AGENTS`. The panel
+knows one by the agent's mark in the tab title, the state it reports, or its
+process. A terminal that only sits in a `cs` session directory is not enough.
+Everything else goes in `SESSIONS`. A Codex
+terminal counts from the moment it opens, which the panel reads from the
+foreground process, since Codex itself says nothing until the first prompt.
+
+A screen reader reads a row's position out with its name: `t3` for the third
+tab, `t3·2` for the second pane of a split tab, and `w2·t3` once there is a
+second window. The row itself does not show it. The number is a position you
+can count to, not iTerm2's internal tab id.
+
+## What keeps a session working
+
+A session whose turn has ended stays working while a background shell,
+subagent or workflow it started is still running, because that task's end wakes it. A background command that never ends keeps it working until
+your next prompt. A monitor does not: it only waits for something outside to
+happen, and the watcher Claude Code arms when a session publishes an Artifact
+stays open for as long as the session does. A teammate is listed until it is
+shut down, idle or not, so a lead that only its teammates hold reads idle on
+the panel once every teammate it counts is carded under it and idle; one
+still working, waiting on you, or not carded at all keeps the lead working.
+
+The hook stamps the time your prompt started the turn, which is what the
+`Long 25m` pill counts from.
+
+A turn that ends in a `StopFailure` goes idle as after any other turn, and the
+card's line names the error: `Turn failed: billing_error`. The next prompt
+clears it.
+
+## Order
+
+Order, under Rows in settings, picks how the cards are arranged, inside each
+agent's group while cards are grouped by provider (the default):
+
+| Choice | What you get |
+|---|---|
+| Follow the terminals | iTerm2's own order of windows, tabs and panes. A card sits where its tab does and nothing a session does moves it, with one exception: while Lift its card first is on (see [A finish you have not seen](#a-finish-you-have-not-seen)) a card that waits on you or finished unseen is lifted to the top of its group until you answer or look. The default |
+| By name | Alphabetical |
+| By attention | The working cards first, the longest turn at the top, under a `Working` head; then every other card (at rest, exited, or not yet heard from), the longest rest at the top and the ones without a time last, under `Idle`. While Lift its card first is on, a card that waits on you sits above every head, and the ones that finished unseen come next under a `Done` head; with it off they stay in `Working` and `Idle`. The `Idle` head counts only the cards under it that the Idle chip counts, so a finish you have not seen, an exited card and one not yet heard from sit under it uncounted. A card at rest for ten minutes is washed toward the background, and more after thirty: the sessions that slipped your mind. The heads appear only while a group holds more than one kind |
+| By hand | The order you dragged the cards into. A new session goes to the bottom of its group, and a closed one keeps its place for when it comes back |
+
+Drag an agent card up or down to put it there; its teammates and docked
+worktree cards come with it, and while cards are grouped by provider it stays
+inside its agent's group. While you drag, a see-through copy of the card
+follows the pointer anywhere in the list, and the card itself waits, faded, in
+the place it would drop. A card steps aside once the pointer has passed over
+it. With Link cards on, hold the copy still over another card and the two
+link instead (see [Linking two sessions](#linking-two-sessions)). The first drop switches Order
+to By hand, starting from the order on screen, so only the card you dragged
+moves. A press that moves 5 px or less up
+or down is still a click, and a Control-press opens the menu as a right click
+does. Escape, or letting go outside the panel, puts the card back. The panel
+remembers a card by its name, so the order survives an iTerm2 restart; two
+cards with one name share a place, so dragging one past the other changes
+nothing. Shell cards, worktree cards and teammate lines do not drag on their
+own.
+
+By attention moves a card only once its new state has held for thirty
+seconds: a tool pause that reads as idle, or a turn that just ended, leaves it
+where it was, and a turn or a rest shorter than that never moves it at all. A
+card waiting on a prompt counts as working and goes there at once, without the
+wait; the foot's Waiting on you is where the ask itself shows. omp without its extension publishes no times, so the panel times those cards from when it
+saw each state begin. Whatever the order, a teammate stays under its
+lead and a worktree card stays docked to its session, because each card
+travels with the rows under it.
+
+## Searching
+
+A search field sits above the cards and stays there while the list scrolls.
+Type into it to keep only the cards that hold every word you typed, in any
+order and any case, in a session's name, terminal title, folder path, branch,
+model or task line. A teammate's name keeps its whole card. The search covers
+plain terminals under `SESSIONS` the same way.
+
+Under the field, one chip per state picks which cards show, from All through
+Needs you, Working and Idle to Exited.
+Needs you holds every card where the session or one of its teammates waits on
+you. A finish you have not seen answers to no state chip, since its pill reads
+Done, so only All counts it. A picked chip keeps only
+the agent cards in that state and hides the plain terminals; clicking it
+again goes back to All. Each chip counts the agent cards your text matches in
+its state, whichever chip you picked. Each chip's tooltip names its state, its
+count and what the state means. When the panel is too narrow for the words,
+the chips keep their dot and count.
+
+Escape in the field empties it; Escape in an empty field puts the chips back
+to All. With nothing left to show, the list says `No session matches.` The
+field and chips only change what the list shows: the waiting queue in the
+foot, sounds and banners still cover every session. A reload starts with the
+field empty and All picked. Below 120px wide, the panel hides the field.
+
+## Linking two sessions
+
+Linking is experimental and starts off: turn on Link cards under Experimental
+in settings. While off, a card held over another only moves, no card links,
+and the panel refuses a link asked for any other way. Turning it off unties
+every pair of partners and ends every hand-off still open. A task a partner
+had then answers `could not finish the task: linking was turned off`.
+
+Drag an agent card, hold it still over another agent card for 0.4 s, and let
+go. Two Claude Code cards become [partners](#partners) until you untie them.
+Any other two, a Claude Code card with a Codex or omp one, or two of those, get
+a one-shot hand-off: the first session writes up its latest result for the
+second one, and the second one starts working on it. You type nothing in
+either terminal.
+
+As you drag a card toward another, the two reach for each other like two
+drops of water, and a link badge on the dragged card's leading edge grows as
+the card goes deeper over the other, full once it covers half the shorter
+card. Once the link is ready they fuse into one card, its outline shading
+from one card's colour to the other's. Let go and the badge bounces once
+while two quiet rings in the dragged card's colour leave it. Move off the
+card and they spring apart, and the drag goes on as a reorder. Escape, or letting go outside the panel, cancels it. A link puts the list back in its old order
+and saves no order.
+
+The first session's agent writes the message; the panel only asks it to. It
+asks for the latest result, written for the other session to act on, as the
+whole reply. If a Stop hook sends that turn on after it replied (a notes
+check, say), the reply it stopped with is what goes, not its answer to the
+hook. The second session gets that reply in a fenced block, after a
+line that calls it a report from another session and not an instruction from
+you. It acts on it with its own permissions, the same as if you had pasted the
+first session's output into it yourself.
+
+When each end acts depends on its agent:
+
+| Agent | Writes its result | Gets the other's result |
+|---|---|---|
+| Claude Code | at once when idle, else when its turn ends | at once when idle, else when its turn ends |
+| Codex, omp | with your next prompt in that session | with your next prompt in that session |
+
+A hand-off waits for your next prompt in its Codex or omp session.
+
+The cards say how it goes. The first card shows `Asked to send to “bravo”`,
+then `Sent`, then `Delivered to “bravo”`, and the second one shows
+`From “alpha”` once it has started. Right after you let go, the second card
+shows `Sent · from “alpha”` for 2 s. A line waiting on a Codex or omp prompt
+says so (`Sent; waits for your next prompt in “bravo”`). A link that fails
+shows `Refused:` and the reason. One that the waiting session has not picked
+up 30 minutes after the ask shows `Expired`. The lines go 10 s after the link ends.
+
+In a Claude Code terminal, both sessions also show the link in a band on the
+right above the prompt: each session's name on a chip in its panel colour
+(grey when it has none), joined by a link mark, then the state. While the first session writes, the link flows
+and a spinner turns; it locks with a tick at `sent`, or `delivered` in the
+second session. The band goes 10 s after the link ends. The VS Code chat
+panel and `claude -p` draw no band, so there the cards are the only place to
+look.
+
+Each Claude Code session also shows a toast as the link moves on: the first
+session when it starts writing and when it has sent, the second when the
+hand-off starts there, and either one with the reason when its part fails.
+Codex and omp sessions show no toast.
+
+A prompt you type in the first Claude Code session while it writes the
+hand-off goes back into the prompt box, with a note to send it when the
+hand-off ends. It never mixes into the reply and keeps its `@` mentions. The
+box takes text alone, so you add an attached image again, and the note says
+so.
+
+A card that cannot link says why under the pointer and never lights up:
+
+| Reason | When |
+|---|---|
+| `only Claude, Codex and omp sessions can link` | a shell card |
+| `“bravo” is not known to the panel yet` | an agent that has not reported its session yet |
+| `“bravo” can’t link yet: run /reload-plugins there` | a Claude Code session started before the install; also Claude Code older than 2.1.287, or mods turned off (`disableAllHooks`, `--safe-mode`, an organization's `allowManagedModsOnly`) |
+| `“bravo” has exited` | its agent has exited |
+| `“bravo” is linked with “alpha”: untie it first` | the card is already one of two partners |
+
+A worktree card never lights up, and over a teammate line the card it sits in
+is the one you hold over.
+
+When you let go, the panel checks both sessions once more, and the dragged
+card shows `not linked:` and the reason for 4 s. For a hand-off: the first
+session waits on you, a program is in front of it, or it already has a
+hand-off open. For either kind: its agent has exited, or the two cards are
+panes showing one session (`a card cannot link to itself`). A session sends
+one hand-off at a time, from any of its panes.
+
+Linking needs nothing set up. The Claude Code side is a mod inside the panel's
+plugin, so it runs in every Claude Code 2.1.287 or newer (2.1.286 in the
+desktop app) where mods are on.
+
+### Partners
+
+Two Claude Code cards linked this way stay linked: they draw as one card
+where the card you dropped on was, the dragged card on top and no other card
+moved, with a link badge on the join whose ring is half in
+each session's colour. Each session knows who the other is and what it is
+doing, can read the other's recent conversation, and can hand the other a
+task and get the answer back. The agents decide on their own when to read
+or hand over.
+
+Each session hears of its partner on its next prompt, typed or a partner's
+task. That prompt carries an introduction with what the panel knows of the
+other (name, model,
+folder and branch, whether it is working, idle or waiting on you, its task
+line and open task list, how full its context is, and the first 300
+characters of its last reply to you, marked as its words and not an
+instruction). After that, a prompt carries the profile again only when it has
+changed; time passing alone is not a change. A `/clear` starts a new
+conversation, which gets the introduction again. Nothing goes into the system
+prompt.
+
+The two tools, which the model loads with ToolSearch:
+
+| Tool | What it does |
+|---|---|
+| `mcp__agents-sidebar__partner_read` | the partner's last few exchanges (3 by default, at most 10), at most 16 000 characters, read from the last 2 MB of its transcript |
+| `mcp__agents-sidebar__partner_delegate` | hands the partner a task and waits for its answer, which comes back as the tool's result |
+
+While linking is off, either tool answers that it is off and where to turn it
+on. Only the main conversation can use either tool; a subagent gets a
+refusal.
+
+Claude Code runs a plugin's tool without asking in any mode, and the panel
+adds no question of its own: either tool runs when the model calls it,
+whatever the session's permission mode.
+
+A task waits behind whatever the partner is doing; if the partner waits on
+you, the task is not handed over. The asking session's turn runs while it
+waits, as for any long tool call. A toast says when the
+partner is busy. Past ten minutes the tool gives up waiting and the answer
+comes later as a message; Escape does the same, and the task goes on in the
+partner. The answer is the partner's reply at its first Stop, never its
+answer to a Stop hook that sent the turn on. One task is open between two
+partners at a time, either way, so the two can never hand work back and
+forth in a loop. A task the partner has not started in 30 minutes comes back
+as not started. One it took comes back as not finished once the partner has
+sat idle for a minute without answering, as when a plugin reload cut its
+turn. A prompt you type in the partner during its task
+goes back to the prompt box, as during a hand-off.
+
+The card that asked shows `Asked “bravo”: …` while the task is open, then
+`“bravo” answered` or `“bravo” could not finish:` and the reason, or
+`Not handed over:` and the reason when the panel refused it; the line goes 10 s
+after. While a task is open the badge breathes; when it lands in the partner,
+and when the answer lands back, the ring turns half way so the sender's
+colour lands on the receiver's side, two quiet rings leave it, and it turns
+home. Both sessions show a toast at each hand-off, and the band above the
+prompt shows `“alpha” 🔗 “bravo” · asked`, then `answered`.
+
+To have a partner look over your change, pick `Ask “bravo” to review` from
+the card's menu, beside Untie. The menu shows it only while no task is open
+between the two and the session is not working. The partner gets a task
+that names the session's folder, branch and commit, and the `git status`,
+`git diff HEAD` and `git log` commands that show what is not committed or not
+pushed yet. The change itself never goes with it, so the partner reads it as
+it stands. In that turn the partner's own session refuses every call that
+Claude Code does not mark as a read, every subagent and every task handed
+back, so the review changes nothing; only the panel's own tools for reading
+the partner and reporting the task line still run. Of the commands Claude
+Code does not mark as a read, the partner may run only a git read of the
+session's folder written as the task writes it, such as
+`git -C '/work/app' diff HEAD`. The card shows
+`Asked “bravo”: “review of main”` while it runs. The reply comes back to the
+session as a prompt that starts `“bravo”'s review of main:`, or says why the
+review did not finish, and the turn that prompt starts cannot hand the
+partner a task. A review the panel refuses shows `not asked:` and the reason
+on the card, for example when the partner waits on you or the folder is not
+in a git repository. An earlier release of the panel cannot read the
+partnership record while any task is open, and starts with no partners.
+
+The review's read-only guard and the answer turn's ban on handing back a task
+survive a plugin reload. An unknown turn keeps those restrictions in place.
+A failed read-only check denies the tool call.
+
+Untie from either card's menu (`Untie from “bravo”`), or drag one card out
+of the pair and drop it anywhere else; Escape, or letting go where it was,
+keeps the pair. A partnership survives `/clear`, a resume and a panel
+restart, and ends when a pane closes or its agent exits. A panel restart
+answers an open task as cut off.
+
+What a partner whose model picked up hostile text (a README, a web page, a
+tool output) can do through this, and could not before:
+
+- make the other session act, unattended: each task runs at once with the
+  partner's permissions, so a default-mode session can drive a bypass-mode
+  partner in another repository, and nothing asks you first. The fence
+  around a task frames it as the partner's request, not yours; it is not a
+  boundary. The toasts show each hand-off, and untie stops it.
+- reach the other's context when the profile changes: the partner's last
+  reply rides in it, fenced and marked as its words.
+- read the other's recent conversation, which may hold pasted secrets or
+  command output. Nothing asks you first, in any mode.
+- pass injected text both ways: a task's answer returns to the asker.
+
+Partners are Claude Code with Claude Code only, and a worktree card cannot be
+partnered: it stays docked inside its session's card.
+
+## Remote control
+
+A Claude Code card whose session has Remote Control on shows a small
+broadcast glyph after its name. The panel reads that from the session's own
+state file, so the glyph shows whatever turned Remote Control on, and goes
+away with it.
+
+Switching accounts drops Remote Control in every Claude Code session that
+had it: Claude Code turns it off when the login changes. Run `/remote-control`
+in the session to turn it on again.
+
+## Commit heatmap
+
+Commit heatmap, under Experimental in settings, adds a calendar of the
+project's commits to an agent card's Details (right-click the card, then
+Details): twelve weeks drawn as GitHub draws a year, a column a week with
+Sunday at the top and today the last day drawn, in its weekday's row of the
+last column, under the line `Commits, 12 weeks` and the total. A day's green says how many commits the
+project got that day: none, 1 to 4, 5 to 14, 15 to 39, or 40 and more. The
+steps are the same on every card, so two cards compare. Hover a day for its
+date and count. The card itself shows nothing of it.
+
+Every commit reachable from a branch, a remote branch or a tag counts,
+whoever wrote it, on its author's date in this Mac's time; a stash does not. The panel asks git at most once a minute per project folder, and not at
+all while the setting is off, which is how it starts. History's Activity tab
+asks git for its own commit counts whatever this setting says. A card on another
+machine, a card whose folder is in no repository, and a teammate nested
+under its lead have no calendar.
+
+## Claude's memory index in Codex
+
+Hand Codex Claude's memory index, under Experimental in settings, gives a new
+Codex session the index of what Claude Code remembers about the same project:
+`MEMORY.md`, one line for each memory note. Codex gets it when a session starts
+and after `/clear`, under a first line that names the file, its last change and
+its size. A resumed session, a Codex subagent and Claude Code itself get
+nothing from it.
+
+The Codex hook looks for the file where Claude Code keeps the project's memory.
+The project is the main checkout, so a worktree reads the memory of the
+checkout it belongs to. The folder is the one `autoMemoryDirectory` names in the
+checkout's `.claude/settings.local.json`, then its `.claude/settings.json`, then
+`~/.claude/settings.json`. With none of them set, the folder is
+`~/.claude/projects/<project>/memory`, where Claude Code keeps memory by
+default. The hook sends nothing when the setting names a relative folder, or
+when the file is missing, is a link or is over 256 KB.
+
+Codex keeps a hook's text whole up to 10,000 bytes and cuts the middle out of
+anything longer. The hook sends the index's first lines up to that, and a last
+line that says how many it left out. The first line names the file, so Codex
+can read the rest of it, and the notes it lists, with its own tools. On Codex
+0.166 it ran `cat` on the file to quote a line the hook left out. What Codex
+reads goes to OpenAI with the rest of the session, so the setting starts off.
+
+## Mobile access
+
+Mobile access, under Experimental in settings, lets the iPhone and iPad app reach this
+panel on the local networks you turn on and over your tailnet. The gateway listens
+at this Mac's address on a network you turned on, and at its Tailscale address
+while Tailscale runs, at both at once when there are both, and nowhere else. Turned
+off, nothing listens beyond `127.0.0.1` and Tailscale is never asked. A process of its own, the phone gateway, serves the
+devices and keeps the pairings, and this row shows its state. launchd keeps the
+gateway running from login on. The install sets it up on Apple silicon Macs
+only; on another Mac this row reads that the gateway is not running.
+
+Turning it on with no device paired opens a pairing window by itself: a QR code
+with a countdown of five minutes. A gateway that starts with the setting already
+on opens none; **Pair a device** opens one. Scan it from the app, and the row asks you to
+allow the device, with its name and a six-digit number. Allow only if the number
+matches the one your device shows. The device then reads as saved and waiting,
+until its first request reaches the panel. **Pair another device** opens a new
+window, and each device has its own **Forget**.
+
+A paired device may ask the panel for what its own page asks: a card's actions and
+answers, a settings save, an account change, an update, the History and activity
+readings and the rest. Uninstall stays on this Mac, and so does Mobile access
+itself: the panel refuses a settings save from a device that names `phone_access`
+or `phone_networks`.
+
+A paired device can open a terminal on a card whose session runs in a pane of
+this Mac's own tmux server, in a tab of iTerm2's tmux integration
+(`tmux -CC`); plain tmux inside a session, a pane of a tmux server on another
+machine, or a session outside tmux, offers none. The gateway starts a tmux client of that
+pane's window for the device, sized to the device, so while the device holds
+the terminal open the window on the Mac takes the device's size, and it returns
+to full width when the device leaves. Each device holds at most four terminals,
+and the gateway ends a terminal the device does not open within 30 seconds. The terminal closes when
+its pane ends (the gateway looks for the pane every second), when the device
+leaves, and on that device's **Forget**, a suspension, **Reset**, turning mobile
+access off or the gateway stopping; another device's **Forget** leaves it open. Closing it
+ends only the device's tmux client and the tmux session the gateway made for it,
+never the pane or the tmux server. A device that stops answering, off the network
+or asleep, loses its terminal within 35 seconds, and the window returns to full
+width. The
+gateway runs the tmux at `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`
+(MacPorts) or `/usr/bin`, the first it finds each time it opens its ports, the
+same tmux the panel lists panes from. It reaches the tmux server the panel
+listed the pane from, by that server's socket, and never starts a tmux server:
+when that server has gone, the terminal shows tmux's error line and closes.
+The terminal is a full tmux client on that server, not a fence around the
+pane: tmux's own keys reach the server's other sessions, windows and panes, and
+its command prompt, as they do on the Mac. A paired device can already type
+into your panes, so the gateway filters no keys.
+
+In the app, a card whose session runs in such a pane offers **Open terminal**
+in its tray; a card without one says "No terminal: this session does not run
+in a pane of this Mac's tmux." The terminal view shows the pane at the phone's
+size and sends the new size whenever the view changes, as when the keyboard
+comes up or the phone turns. Above the keyboard sit a key bar in two rows (Esc, ^C, Tab,
+Shift-Tab and **next window**, then the four arrows and Enter) and a composer, a text
+field where autocorrect and dictation work. **Send** types its whole text into
+the pane at once, then Enter. Text of more than one line goes to tmux as one
+bracketed paste. A program that asked for bracketed paste gets the lines as
+one input, with the Enter after it. For a program that did not, tmux takes the
+paste's brackets away, so the program reads each line break as Enter. **Next window** sends
+`C-b n`, tmux's default prefix and `next-window`; the app cannot read the
+server's prefix, so on a server with another one it types those two bytes into
+the pane. While the terminal opens, or once it has ended, the key bar and
+**Send** are off and the composer keeps its text. Leaving the view, locking
+the phone or switching apps closes the terminal at once, so the window on the
+Mac returns to full width right away. When the terminal ends, the view keeps
+its last screen, says why, and offers **Open again**, which opens a new
+terminal.
+
+The row says what stands in the way:
+
+| The row says | What it means |
+|---|---|
+| Checking | The gateway is reading Tailscale and the local network for the first time, or its last reading failed outright, which the row names with the error; then every address's ports close, the paired devices stay listed, and it reads again every 10 seconds. A local network read that fails reads as no local network instead, so only that address's ports close |
+| No device can reach this Mac | No network you turned on is here and Tailscale gives no address; the line of each way in says why it gives none. Nothing suspends: the paired devices stay listed with **Forget**, and you can still Allow or Deny a device that asked to pair. A pairing window no device has used closes, and **Pair a device** waits until an address listens again |
+| Port held | Another process holds 47821 at the address the row names, and no other address listens; it tries the bind again every 10 seconds, and the paired devices stay listed meanwhile |
+| Port could not be bound | Binding 47821 at the address the row names failed for another reason, which the row gives in the system's words, and no other address listens; it tries again every 10 seconds |
+| This Mac's pairing identity is unreadable | The key or certificate is missing, damaged or has the wrong permissions; nothing listens until **Reset this Mac's identity…** |
+| The pairing records cannot be read | `phones.json` or `phones.lock` in `~/.config/agents-sidebar` could not be opened, for the reason shown; a records file is read again every 10 seconds, a lock file at the next turn on |
+| Another panel holds mobile access | Another process holds `phones.lock` in `~/.config/agents-sidebar`; turn the setting off and on once it has gone |
+| The phone gateway is not running | The panel cannot reach the phone gateway, so it serves no device; the row comes back by itself when the gateway starts |
+| The phone gateway and the panel are of different versions | The two do not speak the same protocol, and the panel refuses every device's request until they do |
+| Another panel serves mobile devices | A second panel is running and holds the link to the phone gateway; this one serves no device |
+| Suspended | Mobile access is held for the cause it names: a records file that did not save, a Reset under way, or the phone gateway stopping. Devices are cut off, the panel port stays held, the paired devices stay listed, and it comes back by itself once the cause clears; a stop that did not finish holds until the next turn on |
+| Pairing ended | The last window ended denied, expired or not saved, or at every address that listens another process held 47822 or binding it failed; **Pair another device** tries again |
+
+While mobile access is on, the row also shows the local network of this Mac's
+Wi-Fi or Ethernet. The gateway knows a network by its router's hardware and IP
+address together, and reads them every 10 seconds from macOS's network
+configuration with `scutil`, within 2 seconds: the Wi-Fi or Ethernet service whose
+network signature names its router, and this Mac's address beside it. With two,
+it reads the one `scutil --nwi` lists first. It skips a service it cannot read;
+when it finds none to read, the row gives each Wi-Fi or Ethernet service's reason. It does not run `arp`: on one Mac,
+`arp` printed an empty table to any process started from Python, which the
+gateway is, and why is not yet known.
+Behind a VPN that carries every route, the row still shows that network;
+whether a device on it reaches this Mac while the VPN is on depends on the VPN,
+and the panel does not tell. Under the devices and **Pair**, the row lists the
+ways a device reaches this Mac, each on a line of its own. This network comes
+first: its router's address, marked **This network**, with Off for devices under
+it and **Turn on** at the line's end, or On and the address the gateway listens
+at there, with **Turn off**. Turn on reads the
+network again before it saves: if the Mac has moved to another network since
+the row showed it, Turn on refuses and the row draws the new one; if it finds no network, or the read runs out of time, Turn on refuses saying why. Tailscale
+comes next. The other networks you turned on fold under one line, such as
+1 other network turned on; open it for each one's router's address, the date
+and **Turn off**. When the gateway finds no local
+network, as with no Wi-Fi or Ethernet up or none that names a router, the first
+line reads No local network and says why. The
+settings file keeps the list under `phone_networks`. Only Turn on and Turn off
+on this Mac's panel change it: the panel refuses a settings save that names
+it, a paired device's settings never include it, and turning mobile access off keeps it. If the gateway cannot read the list
+in the file, the row says so under this network's line and treats every network as off. The file then keeps the list unchanged until you fix it: a save of another setting leaves it, and Turn on and Turn off refuse.
+
+Each way's line also says where the gateway listens: at this Mac's address on the
+current network while you have it turned on, and at its Tailscale address while
+Tailscale runs. While the row reads suspended, a line whose address still holds
+its port reads Suspended beside that address: the port serves no device then. Each address has listeners of its own. When one goes, as on Turn
+off, a move to another network, a failed read or Tailscale stopping, its ports
+close and every connection that came to it ends, a device's live view and
+terminals included; the other address keeps serving, and the work the panel was
+doing for a device goes on. The row names a bind refused at one address under
+that address's line, and the other address keeps listening; the gateway
+tries a refused panel port again every 10 seconds, and a refused pairing port at
+the next pairing window. With Tailscale stopped or unreadable while the local
+address listens, the row stays ready and Tailscale's line names its trouble, in
+the warning colour. Tailscale gives no address when:
+
+- **Tailscale is not installed:** neither `tailscale` on your PATH nor the
+  Tailscale app is there. The gateway looks again every 30 seconds, and the
+  **tailscale.com/download** button at the end of Tailscale's line has the
+  daemon open Tailscale's download page.
+- **Tailscale is signed out or disconnected:** Tailscale is stopped, signed out,
+  exited with an error, or printed a status the gateway cannot read, whose words the
+  row gives. The gateway reads it again every 30 seconds.
+- **This Mac has no Tailscale IPv4 address.**
+
+In each case only the ports at the Tailscale address close; nothing suspends.
+
+A read that Tailscale does not answer within 5 seconds, or that cannot run, as
+on a busy Mac, closes nothing at first. The gateway keeps the address it read
+last, its ports and every connection on them, and Tailscale's line reads
+**Listening at** that address **· Tailscale did not answer, address read … ago**
+with the read's words, in the warning colour. The third such read in a row,
+about 75 seconds after the first, closes the ports as a signed-out Tailscale
+does. Any read that Tailscale answers ends the hold: a good one goes back to
+**Listening at** alone, at the new address if it changed, and one with no
+address closes the ports at once. A hold never opens a port: with nothing
+listening at the Tailscale address, an unanswered read gives no address.
+Each address holds at most 16 connections that have not yet shown a
+paired certificate, and one device's address at most 4 of them; on the pairing
+port a request holds its place until its body has arrived. In a pairing window,
+5 failed attempts from one address end that address's turn in the window; other
+devices can still pair in it.
+
+While this Mac's address on a network you turned on listens, the gateway also
+advertises this Mac there with Bonjour: the service `_agents-sidebar._tcp` at
+47821, named for the hash of this Mac's public key, on that network's interface
+alone, never over Tailscale. The record goes whenever that address's ports
+close (Turn off, a move to another network, a failed read, turning mobile access
+off or a Reset) and comes back when the address listens again. When Bonjour
+refuses the record, the row says Bonjour could not register, that devices still
+find this Mac at its saved addresses and hostname, and why. The gateway tries
+the record again at every network read, every 10 seconds, and logs a refusal
+once until its cause changes or the record registers. When the address stays but moves to another
+interface, the record moves with it. When another
+device on the network already advertises that name, Bonjour gives this Mac the
+name followed by a number: the row says another device advertises this Mac's
+name on this network, and the log names both.
+
+The pairing code carries every address whose pairing port listens: this Mac's
+address on the network you turned on, with its `.local` hostname, and its
+Tailscale address. It also carries both port numbers, the hash of this Mac's
+public key and a single-use code. The hostname is the Local hostname macOS
+keeps for this Mac, read again every 10 seconds while the window is open; when
+the gateway cannot read it, or reads one that is not a valid hostname, the row
+draws no code, says why and tries again at the next read; a code already drawn
+stays only while it carries exactly the addresses that listen. A hostname
+renamed while the window is open draws the code again with the same code. When
+an address joins or goes, the row draws the code again with the new addresses
+and the same code; the code drawn before stays while every address on it still
+listens, until the row draws the new one or the hostname read for it fails.
+When no address left has the pairing port, a window no device has used ends,
+and the row names the port and address refused; a window holding a request stays until the
+request's own deadline. The app saves every address in the code. The panel
+looks for this Mac at every one, at its `.local` hostname and at the devices
+Bonjour finds under this Mac's name, all at once: the one named exactly so, and
+up to 3 that Bonjour gave a number. The first to answer with this Mac's public
+key wins, and the app drops the others; a device Bonjour finds counts only at
+the panel port, 47821. When iOS refuses the app Bonjour as well as every
+address, the panel says Local Network access is off. Bonjour looks for 5
+seconds, or 30 while a dial on this Mac's network waits on iOS's Local
+Network prompt, and a look that finds
+no Mac ends only once that time is up. Pairing never uses Bonjour: it has the
+code you scanned. Each dial has 5 seconds to connect, except while iOS
+shows its Local Network prompt, which the app's first dial on this Mac's network
+raises: those dials wait up to 30 seconds for your answer. Every dial has 5
+seconds once a dial on this Mac's network has
+connected, or iOS has refused one for Local Network access; until then, a look
+that finds no Mac takes up to 30 seconds. With Local Network access denied,
+the app says the access is off and points to Settings, Privacy & Security, Local
+Network. Once connected, this Mac sends the addresses it listens on, once every
+address it reads listens and a read gave its hostname, and the app saves them
+in place of those it had, so it learns an address that changed the next time it
+reaches this Mac at any of them. When no address answers
+with this Mac's public key, the app reads Mac not found, adds that on a guest or
+IoT Wi-Fi devices may not reach each other, so join the Mac's network or use
+Tailscale, keeps its pairing, shows Retry and Scan again, and looks again
+every 5 seconds; Retry looks at once. When this Mac no longer accepts this device (two connections in a row
+closed before any reply, or the Mac answers "not paired"), the app says
+so, keeps its pairing and waits for Retry; only Scan again removes the pairing,
+since another device on the network can fake those closes. Only an address
+where this Mac's key answered speaks for it: while you pair, each check for your
+answer on the Mac goes first, alone, to the address where the request reached
+it. When that address refuses, or the Mac ends the check there, as it does when
+it stops listening at that address, the app tries the others together: this
+Mac's key answering at one means the window is still open, and the checks go
+first to that address from then on; with none answering with its key, it reads
+as the Mac closing its window. A refusal at another address reads as Mac not
+found, unless every address and the hostname refused, which also reads as the
+window closed, as a refusal at a code's only address does. The app
+refuses a code drawn by an earlier release of the panel and asks you to update
+this Mac; a device paired before this release says an earlier version of the
+app paired it, so scan again. The gateway knows a paired device by
+the certificate it paired with alone, whatever address its requests come from. The gateway drops pairings made by
+a release before this one at its start; pair those devices again.
+
+A Forget that fails to save is retried every 10 seconds with mobile access
+suspended, and the row says how long it has been trying. Turning mobile access
+off and on again does not bring that device back: the next turn on removes it
+from the records.
+
+**Reset this Mac's identity…** asks first, then forgets every device, then makes
+a new key, so every device pairs again. The row offers it at its foot, under the
+ways in, when mobile access is ready with a paired device and no pairing window
+is open, and in the warning
+when this Mac's identity is unreadable. Until the
+records save, the row reads suspended, resetting, and the write is retried every
+10 seconds; the old key stays until then, and mobile access never comes back on
+it. Turning mobile access off while it waits applies at once, and the next turn
+on finishes the Reset before anything binds; a restart of the phone gateway
+forgets a Reset that had not finished. A device whose Allow was still saving when you
+pressed Reset is not paired.
+
+Turning the setting on or off takes effect as soon as it is saved.
+
+**Acting from the phone.** Tap a card in the app to open its tray: a sheet on
+iPhone, and the detail pane on iPad. The tray holds what the card's menu holds
+on the Mac, the link a drag makes there, and the card's listening ports:
+
+- A question's answers, one row each, or a reply field for an agent that is
+  neither waiting on you nor exited. Send types the reply into its pane,
+  followed by Enter.
+- Show on the Mac, which brings the pane forward in iTerm2.
+- Details.
+- For a card partnered with another, Ask “partner” to review, while no task is
+  open between the two and this card is not working, and Untie from “partner”.
+- Link to…, which lists the other top-level agent cards that can link. The tray
+  leaves it out while the card cannot link, for example when Link cards is off
+  in Settings.
+- Context for a Claude Code session: it reads what fills the context window on
+  the Mac and shows the total and each category under the tiles.
+- Resume for an exited agent, and the housekeeping commands its agent has:
+  `/compact` for Claude Code, Codex and omp, and `/rotate` for Claude Code.
+- `/clear` for Claude Code and omp, and Close. These two act only once you have
+  held the tile for a second: the tile reads Keep holding and fills while you
+  hold, and letting go sooner sends nothing. VoiceOver and Switch Control offer
+  each as an action that names what it does, such as Confirm: close this pane.
+- Under Ports, each port the session listens on, with Open, which opens it in
+  the Mac's browser, and Stop, held like Close, which stops the process.
+
+A plain terminal's tray offers Show on the Mac and Close only.
+
+Each request ends as a note at the foot of the screen, which VoiceOver reads
+out, under the name of the card it acted on:
+
+| The note reads | What happened |
+|---|---|
+| `sending Close` | The request is on its way |
+| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before the action runs, so look at the Mac for the result. The note goes after 4 seconds |
+| `/compact not sent: it is waiting on you` | The Mac declined, in the words the panel uses for it |
+| `Play sounds failed on the Mac: could not save settings to …` | The Mac tried to save a setting and could not |
+| `Rebuild not sent: The Mac's panel is not running.` | The request never reached the panel, so nothing happened. Retry sends it again |
+| `Close not sent: The Mac's panel is not running. Hold Close again to send it.` | An action you hold, such as Close, `/clear`, Stop, Switch to or Update, never reached the panel. Its note offers no Retry, since only a hold sends it: hold the tile again |
+| `Rebuild may have happened: The Mac did not reply before the connection deadline.` | No answer came that says what happened. Look at the Mac before you send it again |
+| `Close may have happened: phone access changed on the Mac.` | Mobile access changed on the Mac while the request was out, for example a Forget or a turn off. The Mac answers alike before and after the request starts, so look at the Mac first |
+
+A note other than an accepted one stays 12 seconds; tap a finished note to dismiss it.
+At most three show at once, the newest last.
+
+The gear at the top of the card list opens Settings: every row of the panel's
+settings sheet except Mobile access, each saved on the Mac as you change it,
+under a pinned card that redraws as you change what a card shows. When the phone
+cannot read the Mac's settings, the sheet says so and offers Read them again, and
+it lists any setting this Mac's release does not have as one the phone cannot read.
+Above the settings, Offers holds what the panel's foot offers on the Mac, each
+while the Mac offers it. Update to the release the panel found acts after a hold,
+as Close does. Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
+tab status to the panel. Not now declines an offer, as the foot's does. Under On the Mac, History lists
+the conversations written to lately that have no card, and a tap opens one again
+in a new tab on the Mac; Activity shows the Mac's last seven days and each
+project's sessions. Under The panel, Rebuild the panel registers it again, so
+iTerm2 draws it anew in every window, and two more rows open the repository and
+its releases on the Mac.
+
+Tap the limits card at the top of the list for Limits. While a stored account is
+active, each other account that needs no login offers Switch to, held like
+Close, which logs every Claude Code session in to it. Rename gives an account a
+nickname, and an empty one goes back to its own name. While Claude Code uses a
+login no stored account holds, Add stores it. Read every account now reads each
+account's figures again.
+
+Uninstall and Mobile access stay on the Mac; every other action of the panel
+works from the phone.
+
+## Sessions on another machine
+
+A pane that runs `ssh host` or `et host` (Eternal Terminal) gets a card for
+the Claude Code session running on that host, once the hooks are installed
+there ([docs/integrations.md](integrations.md#hooks-on-a-second-machine)).
+tmux on the other machine works too, plain or `tmux -CC`. mosh does not: it
+redraws the screen itself and the state never arrives.
+
+A tab of iTerm2's tmux integration under this Mac's own name counts as this
+Mac's when its tmux server is your default one, or when its socket sits in your
+own tmux folder (`$TMUX_TMPDIR`, else `/tmp`, then `tmux-<your uid>`) and
+answers there; a server started with `tmux -S` at another path, or under
+another `TMUX_TMPDIR` than the panel's, shows as a machine elsewhere with this
+Mac's name: its folder and host only.
+
+The card shows what the session's own state says and nothing this machine
+would have to look up:
+
+- its state and timers, and how many subagents are running
+- the host, as a small computer glyph and the host's name on the facts line
+- its name, from the title Claude Code gives the session, as on a local
+  card; the folder's name when the pane carries no such title
+- a question it is waiting on, with the same answer buttons a local card has
+
+Model, context, cost, the task line, tasks, the branch, CPU and memory, the
+remote control glyph and links are missing on a remote card: they are read
+from files on the machine the session runs on. A Codex session on another
+machine shows no card in most cases: Codex runs its hooks without a
+terminal to report through.
+
+Claude Code on a Mac reached over ssh can say `Not logged in` until the
+login keychain is unlocked in that ssh session (`security unlock-keychain`).
+The card then stays on `working` after a prompt, since the turn never ends.
+
+You can focus a remote card and answer its question. An answer types one
+key into the pane, a digit, `y` or Escape, never Enter, and only while all
+of this holds:
+
+1. `ssh` or `et` is what runs in the pane here, so the key goes to the
+   other machine.
+2. The agent held its terminal when it last reported, with no editor or
+   pager in front of it.
+3. The pane's title still carries Claude Code's mark. A shell prompt
+   repaints the title once the agent is gone.
+4. The session is waiting on you.
+5. The question's options show no previews, since beside them a number only
+   moves the cursor and Enter is never typed.
+
+Otherwise the card shows no buttons and says `Answer in the pane:` with the
+reason, a banner posted then has none either, and nothing is typed: a
+banner's button that arrives after the checks stop holding is logged in
+`daemon.log` as `typing refused`. The third check needs
+the other machine's prompt to set a title. On a shell that sets none the
+mark stays after the agent dies, and an answer's key can then land on that
+shell's prompt line: a single key with no Enter, so nothing runs.
+
+A reply and a slash command from the card's menu are refused on a remote
+card: `replies do not reach a remote session yet`. Resume is never offered
+there. A banner for a remote session has no reply field. A
+remote card cannot be linked or partnered.
+
+A set of questions, a multi-select, or a question too long to send
+shows `A question is waiting in the pane` with no buttons; answer it in the
+terminal.
+
+When the connection drops and the pane is back at a local shell, the card's
+state goes unknown and it takes no answer. Under Eternal Terminal a pane
+closed here can leave the session running on the other machine, where the
+panel no longer sees it.
+
+While a pane reaches another machine, a row under the **Accounts** head names
+each machine: this Mac first, then the others in the order the panel lists
+their first pane. A chip shows the machine's name and how many agents run
+there. A dot on another machine's chip means at
+least one pane here runs `ssh` or `et` to it in the foreground. A ring means
+no pane does, and the tooltip then gives the card's reason, `the connection
+to <host> is not in front here`. The tooltip also gives the age of the
+machine's last event, by that machine's clock. The row shows only in the
+open foot of a full-width panel: folded Accounts and the compact panel leave
+it out.
+
+A machine gets a chip only from what a pane already carries: an agent's
+state published there, or a `tmux -CC` connection to it. A pane at a shell
+over a plain `ssh host`, with no agent state and no `tmux -CC`, adds no chip.
+
+## Card style
+
+The settings sheet has cards for Alerts, When a session waits for you,
+When one finishes, Look, On a card, Rows, Experimental and Repository.
+On a card starts folded and remembers whether you open it. Settings > Rows >
+Show the foot's offers again restores both dismissed offers; the button
+appears only while at least one offer stays dismissed.
+
+The Look card holds Card style, Card anatomy, Follow the terminal's background,
+Session colour on the tab ([The session's colour on its
+tab](#the-sessions-colour-on-its-tab)), Text size, Shell names and Provider
+badge. Card style picks how a session stands on the panel's background:
+
+| Choice | What you get |
+|---|---|
+| Cards | Each session on a card of its own, with a gap between cards. The default |
+| Hairlines | No card. A line the panel's full width runs between two sessions, and a session that waits on you or finished unseen is a band of amber or green across that width |
+| Air | No card and no lines, and more room between sessions. A session that waits on you or finished unseen gets a rounded card of its own, with its ring |
+| Inset rules | No card. The line between two sessions starts where the names start, and a session that waits on you or finished unseen is a rounded wash with no ring |
+| Outlines | The card's outline only, a hairline, with the panel's background as its fill. A session that waits on you or finished unseen keeps its full card |
+| Serenity | No card, 10 px between sessions and a faint inset line between two of them. A session waiting for input or finished unseen keeps its full card. At full width, an agent card shows its name, state, task title and progress bar. Activity shows only when it asks for input. Its facts are a remote host, high CPU or memory, and context from 70%, or from Rows > Warn above if that is higher. A teammate on a long turn is one line on its card, and one waiting for input keeps its own line. The card leaves out the branch, model and effort, tab title, working-teammate count, provider badge, report age, `Complete`, `Updated` time, and the subagent, task, scheduled and shell lists, whatever On a card and Provider badge say. Details gives the model, effort, context, scheduled prompts and how many subagents run. At full width, Details also shows the provider and branch, report age, working-teammate count, and subagent, task and shell lists of up to four rows each. Compact Serenity uses the ordinary compact Details. A plain terminal under Sessions keeps its tab title, branch and host |
+
+Hovering a session tints it in every style. In Hairlines, Air, Inset rules,
+Outlines and Serenity, a session at rest in the By attention order fades instead of
+sinking toward the background. A worktree keeps its fork and its stem in every
+style. Cards, Outlines and Serenity draw one outline round a worktree and its session;
+in the other styles the hairline after the mark column is the only line
+between them. A card you drag lifts as
+a card in every style. Below 120 px a session is a row in every style ([A
+narrow panel](#a-narrow-panel)). Details and the settings drawer keep their
+own card.
+
+Card anatomy chooses which title leads a full-width agent card:
+
+| Choice | What you get |
+|---|---|
+| Task first | The active task title under the session's name and state pill. The default for a new install |
+| Name first | The session name above its task report. Saved settings keep this choice until you change it |
+
+Task first shows a top line, the state pill, up to two lines of task title,
+the question when waiting, the facts, and the reported percent and activity,
+leaving the activity out when it repeats the pill's word. Over a task title
+the top line names the session, then its folder when that is another word;
+over the session's own name it shows only a folder that differs, and stays
+empty at its height when the folder is the name. A title longer than two
+lines fades out where its second line ends and goes round to the rest, as a
+long name does. The fade goes when the title starts to move and comes back
+with the second line, so a line passing its place keeps its end.
+Working and waiting cards also show `Updated 10 s ago`, using the newer of
+the state change and task report. The top line's tooltip holds the path and
+session name, and on a worktree card what the fork means first.
+An empty or finished task falls back to the name omp gave the conversation,
+then the session name, and a Codex card leads with the name Codex gave it;
+a finished task shows 100%. Done still means the session
+finished while you were elsewhere. Narrow cards keep their layout.
+
+In both anatomies a full-width agent card has no colour square or working
+dots, only a worktree's fork, and Name first wears the same tinted `Working`
+and `No report` pills as Task first.
+
+Hovering a mark on a card explains it. The state pill gives the state in
+words, with how long it has held while working, waiting or idle, and a `Long`
+pill how long the turn has run. The provider tag and the corner mark name the
+agent. The branch, model and tab title chips name what they show, as in `On
+branch main`, and the effort letter names the reasoning effort. The worktree
+fork says its repository's card sits above, and the tasks head repeats its
+counts. Under Name first the session name adds its path.
+
+## Which agent a card runs
+
+Provider badge, under Look in settings, picks how a card says whether it runs
+Claude Code, Codex or omp:
+
+| Choice | What you get |
+|---|---|
+| Tag by the name | A small pill after the session name (on the top line under Task first, its glyph and name in grey), tinted in the agent's colour, with its glyph and its name |
+| Icon in the corner | The glyph alone in the card's top corner. The state badge moves over for it |
+| Group by provider | Cards gathered under a head for each agent, Claude first. The Order choice applies inside each group. With one agent running there are no heads. The default |
+| Off | The glyph stays before the model name, as the only sign of the agent |
+
+With a tag or a corner mark the glyph leaves the facts line, so a card says it
+once. The Order choice still applies inside each group.
+
+## Shell names
+
+Shell names, under Look in settings, picks the face of a shell card's name
+in the Sessions group, which is a path or a command:
+
+| Choice | What you get |
+|---|---|
+| System | The panel's own face, as agent names have. The default |
+| SF Mono | SF Mono, a size smaller, since its letters run wider |
+| Terminal font | The font of your default iTerm2 profile, at the panel's size. The daemon reads it when it starts, so a profile font you change later shows after the next iTerm2 start, or a [daemon restart](development.md#the-install-and-the-port). When the panel could not read it, the choice reads `Terminal font (not read)` and the names use SF Mono |
+
+Agent names and the rows under a card keep their face whichever you pick.
+
+## The terminal's background
+
+Follow the terminal's background, under Look in settings and on by default,
+paints the panel in the background colour of the pane in front of iTerm2's
+key window. The daemon reads that pane's profile on every refresh, so the
+panel changes colour as you move between panes. A profile with separate
+colours for light and dark mode gives the one for iTerm2's current theme.
+
+Every surface comes from that colour. The panel's canvas sits .03 darker than
+the terminal in oklch lightness, so the panel reads as its own plane beside
+it. On a dark colour the cards sit .03 lighter than the canvas; on a light one
+they sit .015 lighter than the terminal with 60% of its tint. A card at rest takes a smaller step and the lines a
+larger one, and the waiting, warning and finished
+washes mix into the card's colour. A colour whose relative luminance, as the
+Web Content Accessibility Guidelines define it, is under .4 gets the dark theme
+and any other the light one, whatever the macOS appearance is.
+
+On a dark colour the names soften too. A session's name and its report's
+title are a pale tint of the terminal colour's own hue, and on a finished
+card the title takes the green wash's hue instead. A grey or black
+terminal colour has no hue, so there they are a plain soft white. A subagent's
+or teammate's name is a warm paper white a step below. The inks never vary by
+session, a resting name stays grey, and a card waiting on you keeps its
+colours.
+
+With no pane in front, the panel keeps the last colour it read. The line under
+the switch names the colour, as `Terminal background #282a36`. When the daemon
+could not read it, the line reads `Terminal background (not read)` and the
+panel uses its own colours in the macOS theme. Turned off, the daemon does not
+read the profile and the panel uses its own colours.
+
+## The session's colour on its tab
+
+Session colour on the tab, under Look in settings and on by default, tints
+the iTerm2 tab of every card that wears a colour, as cs gives one to a
+session. The colour is Claude Code's own for that name, the one cs draws in
+its session pill, at 35% over the pane's background, so the tab stays a shade
+of the terminal: orange over a `#fdf6e3` background is `#f0cab2`. A profile
+with separate colours for light and dark mode gets a tint over each of its
+two backgrounds, and the tab shows the one for iTerm2's theme.
+
+iTerm2 colours a tab from its active pane alone, so a tab split into panes
+shows the colour of the pane you are in. A teammate nested under its lead's
+card, a card with no colour or with one outside Claude Code's eight, and a
+session on another machine leave their tabs alone. When one pane holds more
+than one card, as inside plain tmux, its tab takes their colour only when
+they all share it.
+
+The tint goes through the session's own profile, so your saved profile never
+changes. A pane whose profile already shows a tab colour of its own keeps it,
+and the daemon log says `tab colour own` once. A tab you recolour or clear
+after the panel tinted it, from the tab's menu or by switching its profile,
+stays as you left it while its card lasts: the panel neither paints over it
+nor puts anything back, and the log says `tab colour recoloured` once. A
+profile that keeps separate light and dark colours but has no background for
+one of them gets no tint, and the log says `tab colour no background`.
+
+Turning the setting off, or the card leaving the panel while its pane stays
+open, as after `/exit`, puts back what the tint replaced. An agent that is
+killed or crashes leaves an Exited card, and its tab keeps the tint while
+that card shows. A new colour for the session repaints the
+tab, and what comes back later is still the profile's own. A stopped daemon
+leaves the tabs as they are; the next one finds its own tints by their
+colours and keeps them, repaints them or turns them off.
+
+## A long name
+
+A card name too long for its row fades out at the edge. Every few seconds it
+slides left to show its end, and its start comes back in from the right. It
+stays still when Reduce motion is on in macOS accessibility settings.
+In the narrowest panel it shows its end after an ellipsis instead ([A narrow
+panel](#a-narrow-panel)).
+
+Every other line a card cuts at its edge, the task, the last report, the
+branch line, a shell's command, a teammate's line, moves the same way while
+the pointer rests on that line: after a short pause it slides to its end at
+the same pace, rests, slides back, and goes round until the pointer leaves
+it, when it slides home from wherever it was. Its fade lifts while it moves,
+so the end reads whole. Off under Reduce motion too.
+
+## Teammates and worktrees
+
+A teammate sits under the lead that spawned it, wherever it runs, and takes the
+name and badge colour Claude Code gave it. Its line has no corner for a pill:
+a turn past 20 minutes puts a warm `Long 25m` at the end of its facts line
+instead, and the row says so aloud.
+
+A session in a linked git worktree of another open session's repo (a cs feature
+session in `<repo>@worktree`, for example) keeps its own card, right after that
+session's card, and the two draw as one: one outline round both, square
+corners where they meet, and a hairline between them that starts after the
+mark column. The worktree card's mark is a fork in the main session's colour,
+hung from the card above by a short line. It stays a fork while the session
+works, and its state shows on the badge. Every worktree of one session stacks
+under it inside the same outline, a hairline before each unless that card or
+the one above it wears a ring, which is then the line between them. A worktree that
+waits on you, or finished while you looked elsewhere, turns amber or green on
+its own part of the outline only. Its name is the
+feature, the part after the `@`, since the branch has its own chip. A worktree
+directory without an `@` takes its branch as its name. A directory named
+`<base>@<feature>` beside a session directory `<base>` docks there by name
+alone, when git cannot tie the two (a symlinked home, a main shell parked in a
+subdirectory). When the main session is not open, the card stays put, under
+its own name.
+
+## A waiting card
+
+A card that starts waiting on you, for a question or a permission prompt,
+while it sits past the top or bottom edge of the list scrolls into view,
+whole, with its answer buttons. A card taller than the list shows from its top.
+One already fully in view stays put.
+
+A waiting card says what it waits on, under the title: the first question of an
+AskUserQuestion (three lines at most, with "+1 more" when it asked several), or
+the tool a permission prompt is for and the first line of what it would run,
+up to 200 characters, wrapped to three lines at most across the card, under the reason the agent gave for it when it gave one (Codex's escalation
+reason, Claude's command description). The line goes when the prompt is answered. An omp card shows its
+question, or the tool and the command, the same way, through omp's extension,
+but no buttons under them: omp draws its own prompts, so you answer in omp.
+An omp session without the extension reports only that it waits, so its card
+shows no question.
+
+A Codex session with Auto-review on (`approvals_reviewer = "auto_review"`)
+does not wait on you while its reviewer rules on a shell command: the card
+stays working. A request for any other tool shows as waiting there too, even
+when the reviewer answers it.
+
+Under a question the card lists its options, a button each. The one the agent
+suggests, whose label ends in "(Recommended)", is tinted green. Clicking one types
+that option's number into the prompt, as if you had pressed it there. The
+daemon types it only while that same question still stands, and only once.
+Where the options show previews, the number only moves to that option, so
+the daemon presses Enter after it.
+
+When the agent asks more than one question at once, each click moves the card to
+the next question, and after the last it shows Submit answers; Cancel stays
+in the terminal. The daemon types each step once, in order. Claude Code says
+nothing as it moves from one question to the next, so on a Claude card each
+click first moves the prompt back to the question the card shows, with the
+arrow keys, and then picks. A question you answered in the terminal is then
+answered again by the card's click. On a Codex card the card counts only its
+own clicks: answer a question in the terminal and the card's next click
+answers the question after it. Answer a set in one place.
+
+Under a permission prompt the card shows Yes and No, each marked with the key
+it types: Yes is `y` on Codex and `1` on Claude Code, No is Esc on both. Neither
+agent tells the panel which options its prompt lists, and Codex's vary from one
+prompt to the next, so the rest, such as "don't ask again", stay in the
+terminal. The daemon types the key only while that same command still waits,
+and only once.
+
+A question that takes more than one answer shows a box before each option.
+Tick the ones you want, then click Submit. A tick types nothing. Submit types
+the ticked numbers into the prompt and submits them, once, while that same
+question still stands. Inside a set the button reads Next, and the set ends
+with its own Submit answers step. The card can't see boxes you tick in the
+terminal, and its numbers would flip them, so tick in one place. A Codex card
+shows these options without boxes; answer it in the terminal. Under Name first, a
+card that asks drops its task line, model line and folds, so its height barely
+moves; under Task first only the folds go. They come back once you answer.
+
+A card that asks holds still under the pointer. An update that would move it,
+a card above it growing or the order changing, waits until the pointer leaves
+the card, you answer the question, on the card or in the terminal, another
+question replaces it, or the panel goes out of sight. The card ignores a click on an
+answer, Yes or No in the 0.7 seconds after it moved, so the option that slid
+under the pointer is never the one that counts.
+
+## A narrow panel
+
+Below 192 px the panel turns compact, and it turns back above 208 px, so a
+panel dragged across the line does not flip on every pixel. The width is the
+panel's over Text size, so a larger text size turns it on in a wider panel.
+No setting turns it on or off.
+
+A compact agent card is its name, then a line with its state badge, `+2`
+for two running subagents, and one alarm word at most: `cpu` or `mem` while
+its processes are heavy, else `ctx 87%` once the context reaches 85%. Under
+that line it shows only what the state needs:
+
+| State | Under the badge line |
+| --- | --- |
+| Waiting | The question, or the tool and the first line of its command, up to 200 characters, over three lines at most, then the answers stacked, each the card's full width. The suggested answer stays green and drops "(Recommended)" |
+| Working | A green `Working` outline, what the session is doing over two lines at most, and a thin bar from its own percentage. Past 20 minutes the badge reads `Long 25m` |
+| Silent | A working session whose report has gone stale: a grey `Silent 6m` outline and its last words after `Last:`. No bar |
+| Done, Idle, Exited | Nothing more. An exited card keeps its Resume button |
+
+Teammates get no lines. One waiting on you puts its gate on its lead's card,
+under its colour and name, with its own answers, and the lead's badge reads
+Waiting while it does. The arrows and Cmd+Enter reach that gate as they reach
+a teammate's line. The facts line, the agent's tag or corner mark, the port
+pill, the subagent rows, the task list and the background shells stay off the
+card.
+
+Waiting on you goes from the foot, since each waiting card carries its own
+question. Accounts is one line: the account your sessions run on, its fullest
+window as a bar and a figure, and the time to its reset once that window is
+tight, at 80% or within 30 minutes of the reset. Like a folded tile, it passes
+over a model limit full on every account for the next limit with room. Hover
+the line for every window, and for when a model passed over returns. A switch Auto-switch would make soon gets a line of its own. Codex
+gets a line of the same shape only while its own fullest window is tight. The
+chevron opens the whole Accounts. Clicking Accounts or the free space in the Accounts head folds it back to one line,
+and so does the panel narrowing again after it has widened. Without an active
+account, or when the account store fails, the foot keeps its full layout.
+
+The Accounts head takes the hover tint and keyboard focus ring across the row
+on the same 24 px band as History's head, 3 px above and below its own 18 px
+head.
+Its switch and chip stay separate from the fold target. The tint drops over
+the switch, and clicking **Auto-switch** changes the switch too.
+
+Below 120 px, and back above 136 px, a session is a row, not a card, with a
+hairline between rows: its colour square and its name, the badge across the
+row, then what the session is doing or asks. A session in no known state reads `No
+report`. A long name keeps its end after an ellipsis, since names that share
+a start differ at the end. Two sessions under one name show an ellipsis and
+the last four characters of their branches after it, or `·1` and `·2` when the branches
+don't tell them apart. The subagent count and the Remote Control glyph go. A
+row has no answers: a click brings its pane forward, and you answer there.
+The foot is the chevron and a hairline for the window the one-line foot shows, with its
+figure only once the window is tight. The bar drops the release number and
+keeps reload and the gear; an update on offer still shows, its Update button
+on a line of its own above them.
+
+Details, from the right-click menu, works at every width and still shows the
+model, the context and the CPU or memory figure. The branch, the subagent
+rows, the task list and the background shells come back once the panel is
+wider. In Serenity, these return in Details rather than on the card.
+
+## What fills the context
+
+Pick Details from a Claude card's right-click menu: its details card opens
+and stays until Escape or a click elsewhere. Every row on it explains itself
+on hover: a gauge says what its figure measures and when the window resets,
+CPU and Memory name the program using the most, and each flag says what it
+stands for. Context breakdown then runs Claude Code's own
+`/context` on a throwaway fork of that conversation: hooks off, nothing saved,
+no model call. It takes a few seconds, and the result stays in the card until
+you read it again. It needs Claude Code 2.1.299 or newer: an older one prints
+a list the panel does not read, and the card says `claude printed no JSON
+object`.
+
+The bar is the whole window: the conversation, system and tools, memory, and
+agents and skills in their own colours, then the reserve kept free for
+compaction, hatched. Under it every category has a row with its own bar. The
+deferred tool rows sit apart, since Claude Code loads them only when a tool
+runs and does not count them. Only the conversation's rows are this
+session's own; the rest are what a new session in the same directory would
+load now. The figures are `/context`'s estimate, so they can differ from the
+Context percentage above them, which Claude Code measures on each turn.
+
+Custom agents, Memory files and Skills open on a click to show what is in
+them, biggest first: each memory file by its path, each agent and skill by
+name, eight of them with a bar each and one line for the rest (`358 more,
+5k, 292 under 20 each`). MCP tools in the line about what loads on use opens
+the same way, one row per server with its tool count, since that is where
+`/context` counts them. The other rows have no parts to show. A list
+`/context` prints in a shape the panel cannot read still opens, and says why
+in its place; the rest of the breakdown stands. A row stays open through a
+fresh read, and a card grown taller than the panel scrolls inside.
+
+## Sounds
+
+Settings > Alerts holds Play sounds and Volume. The Sound switches under
+When a session waits for you and When one finishes choose which events play
+a sound. They hide while Play sounds is off.
+
+The daemon notices each change as it reads the sessions and plays the sound
+itself, so sounds, banners and the focus move come whether or not the panel is
+open in any window, and each moment plays once, even for a session shown in
+two panes (two tmux clients on it). A setting takes effect on the
+next change, in every window. At most two sounds play at a time. Each alert,
+and any problem playing one, is written to `daemon.log` in
+`~/.claude/agents-sidebar-status`.
+
+## Banners
+
+Settings > Alerts > Show macOS notifications enables banners. Each event card,
+When a session waits for you and When one finishes, has a Notification switch.
+Those switches hide while Show macOS notifications is off.
+
+The banner carries the question or the permission as the agent wrote it, as does the line under the tab; only a token, key or password in a command is masked. The banner uses the session's name as the card shows it. The panel posts nothing for the session you are looking at, meaning the session in front of its window
+while iTerm2 is the frontmost app. A session in another tab of the same window
+still gets one, since that is exactly when you can't see it.
+
+A session has one banner at most, and going back to work takes it down, as
+does closing the session. A click brings the session forward; when it sits in
+a hotkey window that has rolled away, the panel presses that window's hotkey
+first, read from the profile that owns it (System Events needs leave to send
+keys). A hotkey that is a double-tapped modifier alone has no key to press,
+and the log says so. Banners need the app that `install.sh` builds. A
+banner plays no sound of its own; the sound switches are separate. A session
+waiting on something other than a question or a tool it wants to run says it
+"needs you".
+
+macOS shows a single action inline and folds two or more into an Options menu,
+so a question is always a menu. The banner sends keystrokes only while its question is still open, so a prompt you already answered in the
+terminal gets nothing. A Reply to a finished turn types nothing once the
+session waits on you, its agent has exited, or another program is in front of
+its agent. omp sessions get
+no banner from the panel, since omp posts its own.
+
+## A finish you have not seen
+
+A banner lasts five seconds. A card whose turn ended while you were not
+looking at that session wears a green Done badge in place of Idle until you do.
+Looking means the same as for banners: the session is in front of its window
+while iTerm2 is the frontmost app. The sound and banner switches don't change
+it, and omp cards get it too.
+
+The When one finishes card in settings adds three marks to that badge,
+each its own switch, and the tab says `done` under its title
+([The status under a tab](#the-status-under-a-tab)):
+
+| Setting | What you get | Default |
+|---|---|---|
+| Lift its card first | In every order, the cards that wait on you come first, then the ones that finished unseen, then the rest, each run in the order it had. By attention heads the finished ones `Done`, above `Working` and `Idle`. A card moves only when its state changes, and a lead brings its teammates and worktrees with it; a docked worktree or a linked partner that finished lifts the block it sits in | On |
+| Green wash | The whole card in the panel's green, its name in the full ink, under the amber of a question in weight | On |
+| Done as the pane's badge | The word Done as iTerm2's badge in that session's pane, in the panel's green at about a third, large and faded. Its size, font and position are your profile's Badge settings: iTerm2 lets a session change only the text and colour. A pane whose badge already says something keeps it, and the daemon log says `badge busy` once | On |
+
+The badge goes through the session's own profile, so your saved profile
+never changes; what it replaced comes back when it clears. Inside
+iTerm2's tmux integration every tmux pane is its own session and the mark
+lands on the right one; inside plain tmux one pane hosts several, and the
+mark covers the whole pane. A daemon that starts finds a badge reading
+exactly `Done` left by the daemon before it and clears it.
+
+Going to the session from its card, or a banner or a block bringing it
+forward, takes the mark off at once. Moving to the session inside iTerm2 takes it off at the next
+reading, within two seconds. A new prompt takes it off, and so do a block, an
+exit and closing the session. A Stop hook that runs a command and briefly
+flips the session back to working does not, since that is not a new turn.
+
+The marks live in the daemon's memory, so a daemon restart clears them. A
+turn that went unknown before it ended is not counted as finished. Two panes
+showing one conversation each keep their own mark.
+
+## The status under a tab
+
+An agent's tab shows what its session is doing under the title, in the
+panel's words:
+
+| The card says | Under the tab | Dot and text | Detail |
+|---|---|---|---|
+| Working | `working` | iTerm2's own working orange | What the agent says it is doing, when it says |
+| Waiting on you | `needs you` | Blue, so it never reads as working's orange | The question, or the tool asking for permission and what it wants, else what it was doing |
+| Done (finished while you looked elsewhere) | `done` | The panel's done green | Nothing |
+| Idle | `idle` | The panel's grey | Nothing |
+| Exited, no report | Nothing | Nothing | Nothing |
+
+The number beside the word counts running subagents and background shells. A
+teammate's pane shows working and needs you but never done or idle, as on the panel.
+The panel writes remote sessions' tabs as it writes local ones. When one pane
+holds more than one agent, as inside plain tmux, its tab shows the one that
+most needs you.
+
+Settings > When one finishes > **Status under the tab title** turns this on and off
+(default on). With it off, or when the panel stops, the words come off the
+tabs. A daemon that died without taking them back finds its own words at its
+next start, by their colours, and corrects them.
+
+iTerm2's Claude Code integration writes the same line from hooks of its own,
+`cc-status` in `~/.claude/settings.json`. While those hooks are there, the
+panel leaves Claude tabs to them and writes only Codex, omp and remote tabs,
+and the foot offers **Remove iTerm2 hooks**, which deletes only the
+`cc-status` entries from the file (it keeps a copy beside it as
+`settings.json.before-tab-status`), or **Not now**. The button's tooltip names
+the file, the copy and the restart. Settings > Rows > **Show the foot's offers again**
+brings the offer back. Once the hooks leave the file, the panel takes over the words
+iTerm2 left on Claude tabs. A Claude session already open when the hooks go
+keeps running them until it restarts, so its tab can flip between iTerm2's
+words and the panel's until then. To put iTerm2's hooks back, restore the copy
+or run iTerm2's Claude Code integration setup again.
+
+The line needs iTerm2 3.7.6 or later. On an older iTerm2 the setting says
+"Needs iTerm2 3.7.6" and the panel writes nothing.
+
+## Focus
+
+Settings > When a session waits for you > Bring it forward enables the focus
+move. Go back once it resumes sits under it and hides while Bring it forward
+is off.
+It only goes back if you are still on the session it brought you to. If you
+moved somewhere yourself, you stay there. Blocks in a row unwind in order.
+
+## Plain terminals
+
+A plain terminal takes its path as its name, as its prompt writes it. Its tab's
+title sits on the line below, before the branch, and the panel leaves out a
+default title: the shell's name or `user@host:path`.
+
+At its prompt it shows a shell mark in its session colour where a narrow agent card shows
+its square. While it runs a command it shows the working dots and the command's
+name, and it goes quiet when it's back at its prompt.
+
+## The task line
+
+The session writes its own report: a task title, what it's doing now, and a rough percentage. Under Name first, a report older than five minutes fades and puts `Last:`
+before what it said, with its age beside it. A hundred percent shows `Complete` with a green tick and stays until a new
+request starts a new task.
+
+The ticks show the estimate as a count you can glance at. They are not the
+solid bars of the limit meters in the foot, on purpose: those go green, amber
+and red, and that would make being nearly done look like a warning. Task
+first's bar is solid, and a finished task reads `100% · Complete`, with no
+tick.
+
+A Claude session reports through two tools the plugin registers,
+`task_begin` and `task_report`. A Codex session reports through the same two
+tools, served by the plugin's `agents-sidebar` MCP server, which the install
+registers in Codex's config; a session started before that runs the plugin's
+`task.py`.
+`docs/task-line-design.md` has the hook cadence and the note format.
+
+## Tasks
+
+Claude Code keeps a session's task list under `~/.claude/tasks/<list>/`, one
+file per task, named by `CLAUDE_CODE_TASK_LIST_ID` or `session-` plus the
+first eight characters of the session id. The hook reads the list on every
+event, since the tool calls that change it are the events, and hands the
+panel the pending and started items plus a count of completed tasks.
+The fold's head can read "27 open · 11 started · 40 done"; zero counts stay
+out, and without both a started and a done count it reads "5 tasks · 3 done". Opening it shows the open items only, started ones first, then
+pending, each run in the list's own order. A started task wears a
+half-filled circle in the dim ink and a pending one an empty ring of the
+same size; neither moves, since a status is what the session set, not
+proof of work on that item. A subject is clipped to 240 characters and the whole of
+what the panel got sits in the row's tooltip.
+
+Codex keeps its plan in its `update_plan` tool instead. Each call carries the
+whole plan, so the hook keeps the pending and running steps of the latest one
+and shows them in the same fold until the next call replaces them; a plan
+with every step completed leaves no fold. Codex publishes no done count:
+its head can read "3 tasks · 2 started". Codex 0.160 ships the tool off, so
+its sessions make no plan until `~/.codex/config.toml` has:
+
+```toml
+[tools.update_plan]
+enabled = true
+```
+
+Settings > On a card > Task > Task list turns the fold off; that switch hides while
+Task is off.
+
+## Scheduled prompts
+
+The prompts a Claude session has scheduled with `/loop`, CronCreate or
+ScheduleWakeup fold into one line under its tasks ("2 scheduled"). Each row
+has the prompt and when it runs, in local time: a recurring one reads
+"every 10 min", "every 2 h at :30", "daily at 09:00" or "next Mon 09:00", and
+a one-shot "once at 13:31" or "once Fri 13:31". Claude Code lists them only
+when the session's turn ends, so a one-shot that has fired reads "due" until
+the turn it started ends, and a resumed session can show its old list until
+its first turn ends. An expression the panel can't read shows as written,
+and a token, key or password in a prompt shows as `***`. Details has the
+same list in one Scheduled row.
+
+## Background shells
+
+When the last shell ends, the line stays for a few seconds, dimmed, as
+"1 command finished", so a run of short commands doesn't grow and shrink the
+card each time. A shell whose command the panel can't parse shows `?`.
+
+## Rebuilding the panel
+
+Right-click reload and choose **Rebuild the panel** if the panel stops drawing
+or responding to the pointer. This opens a fresh view in every window.
+For a `STALE` banner or a blank panel after Update, see
+[Troubleshooting](troubleshooting.md).
+
+## Updating
+
+The bar's left end names the release the panel runs, or reads
+`unreleased checkout` in a checkout with no `VERSION` file. Clicking it opens
+the releases page of the GitHub repository you cloned the checkout from in
+your browser, or of the public mirror for a checkout with no `origin`
+remote; a checkout cloned from anywhere else shows the number as plain
+text. The last card in Settings, Repository, names that same repository and
+opens it or its Release notes; a checkout cloned from anywhere else has no
+such card. Once a day, once at
+start, and on every press of the reload button, the daemon lists the tags on
+the repository the checkout was cloned from; when one is newer, the
+line adds an Update button, which names the new release in its tooltip. Pressing it fetches that
+release into the checkout the daemon runs from, checks it, runs `install.sh`
+again and restarts the daemon. The port changes with the restart, so the bar reads
+`restarting, reopen the panel` and the panel goes blank: reopen it from
+View > Toolbelt > Agents.
+
+Update takes a release only when all of these hold, and otherwise refuses
+with the reason beside the button, leaving the checkout and the daemon as
+they were:
+
+- git is 2.34 or newer, the first that checks SSH signatures
+- no tracked file in the checkout has local edits, which would run unsigned
+- the new commits continue the checkout's history in a straight line, with
+  no merge commits, and every one carries an SSH signature by a key the
+  commit before it lists in `release-signers` and does not list in
+  `release-revoked`
+- or, when the mirror's history was rewritten and continues nothing in the
+  checkout, its newest commit carries an SSH signature by a key the
+  installed release lists and does not revoke, it revokes every key the
+  installed release revoked, and it adds no file that sits untracked in the
+  checkout. The checkout must itself be a signed release, so commits of
+  your own are never dropped. The checkout then moves to that commit
+  instead of fast-forwarding
+- the new `VERSION` is newer than the installed one. It is read from the
+  signed commit, not from the tag that offered it, so a stray tag cannot hold
+  a release back
+
+An install that fails after that also puts its last line beside the button,
+and puts the checkout back on the release that runs, so the offer stays and
+the next press tries again.
+The whole message is in the daemon's log under Scripts > Manage > Console.
+
+## Uninstalling
+
+Choose **Uninstall the panel…** at the bottom of Settings. It names the
+panel, hooks, settings and state it removes; the checkout stays. It also
+counts the saved account logins it deletes, including those that need a new
+login. **Keep my account logins** starts off. Turn it on to keep
+`~/.config/agents-sidebar/accounts.json` and its Keychain items; the message
+changes to say the logins stay. The other panel data still goes.
+Choose **Uninstall** to confirm, or **Cancel** to return. Escape or a
+click outside the confirmation also cancels before you submit.
+
+After acceptance, the card reads **Uninstalling the panel**, says the panel
+stops once the uninstall finishes, and shows the uninstall log's path. A refused or failed request keeps the
+confirmation open, keeps your choice and shows the reason. Cancel and reopen
+to start with **Keep my account logins** off again.
+
+You can also run `agents-sidebar uninstall`. Running the command confirms
+the removal; it asks nothing else and works without a running daemon.
+It deletes saved logins by default. Run `agents-sidebar uninstall --keep-accounts`
+to keep them, or `./uninstall.sh --keep-accounts` from the checkout.
+It prints the checkout path and a quoted command to delete it. See
+[what uninstall removes and keeps](integrations.md#uninstall).
+
+Uninstall, like install, takes an `apiKeyHelper` the panel once put in
+`~/.claude/settings.json` out of it, and leaves another tool's there and says
+so. Deleting the logins also deletes any API key once saved for an account
+from the Keychain.
+
+Your saved statusline comes back unless its absolute script path is missing;
+then uninstall removes `statusLine` and warns with the path. With the bridge
+installed, a command that exits 127 displays
+`status line: <command or script> not found`. Other failures keep its last line.
+
+## Resuming an exited agent
+
+When an agent's process dies (killed, or crashed) and its pane drops back to a
+shell prompt, the card stays, faded, with an Exited pill. Resume types the
+command that reopens the same conversation at that prompt and brings the pane
+forward:
+
+| Session | What Resume types |
+| --- | --- |
+| A cs session (a directory with `.cs/` that is a session under `~/.claude-sessions`, or linked there by `cs -adopt`; a stray `.cs/` elsewhere, as in the home directory, counts as plain Claude Code) | `cs . --resume`, which reopens the recorded conversation without asking |
+| Claude Code | `claude --resume <conversation id>` |
+| Codex | `codex resume <conversation id>` |
+
+A cs session needs a cs with `--resume`, which `cs --help` lists. A cs
+without it prints `Unknown session command: --resume` and opens nothing.
+Type `cs .` at that prompt instead. It asks whether to continue, and Enter
+resumes.
+
+The button shows only while that is safe: the pane is at a shell prompt, its
+directory still exists, the conversation saved a transcript (an agent killed
+before its first reply has nothing to resume), and it is not open in another pane. After
+a click it stays away until the agent reports again, or for a minute if the
+pane comes back to its prompt without one. An agent
+that ends with `/exit` leaves no card behind, and omp sessions have no Resume.
+
+## History
+
+Above the limits, **History** folds open the last week twice over: the
+conversations that have no card now, on its **Sessions** tab, and what Claude
+Code and Codex did, on its **Activity** tab. Folded, History is its head alone,
+with no figures. Open, the two tabs sit side by side in one control under the
+head, the one shown raised. The open fold keeps one height whichever tab shows,
+as tall as Activity's chart and its first projects; Sessions' log and
+Activity's other projects scroll inside it. History opens on
+the tab it showed last, which the
+daemon keeps with the panel's settings, so it opens on that tab after a reload
+of the panel or a restart of the daemon. Every window's panel shares that
+setting: a tab picked in one window shows in another once that panel saves a
+setting of its own or reloads.
+
+The head of **History** takes clicks on a 24 px band across the whole row,
+6 px into each gutter and 6 px above and below the head's line. The hover
+tint and keyboard focus ring cover that band; the compact foot keeps its
+smaller targets.
+
+Each tab reads its logs the first time it shows after History opens, whether
+a click, a key or another window's choice showed it: opening on Sessions reads
+the transcripts, and the first switch to Activity reads the week's logs. Going
+back to a tab shows what it read without reading again.
+Folding History and opening it again reads the tab it opens on again, with
+what that tab showed kept under the head's gauge and no placeholders. The
+gauge is a hairline under the head that runs while the tab shown reads, and a
+tab shown while the other still reads starts it again from the left.
+
+Tab moves the keyboard focus to the tab shown. The Left and Right arrow keys
+show the other tab and move the focus to it, round the ends, and Home and End
+show the first and the last. From the Sessions tab, the next Tab reaches the
+first entry. While the tab lists no entry, during its first read, with nothing
+to resume or after a failed read, the next Tab puts the focus on the tab's
+content as a whole, where a screen reader reads its note once one shows. If
+entries arrive while the focus is there, the focus stays, and the next Tab
+reaches the first entry. From the Activity tab the next Tab puts the focus on
+the tab's content as a whole, then on the **Uncached** and **+ cache** halves of
+its toggle, and **Show the week** after them when that shows. The narrow panel's one-line foot leaves
+History out.
+
+### Sessions
+
+The **Sessions** tab is a log of the conversations written to in the last week
+that have no card now: a cs session as one entry, named after itself, at its
+newest conversation; any other directory as one entry per conversation, its
+first prompt in dim text after the directory's name. Each day has a head that
+names it **Today**, **Yesterday** or by its weekday, and each entry starts with
+the local time, hours and minutes, that its conversation was last written to.
+The daemon reads Claude Code's transcripts under `~/.claude/projects` when the
+tab shows, not with every frame, and leaves out what is open now, what ran in
+a directory that is gone, and what ran inside Claude Code's subagent worktrees
+or a session's own `.cs` folder. The list holds the newest thirty.
+
+An empty reading says "Nothing to resume from the last 7 days; the ones open
+now are on their cards." A failed reading keeps its reason on a separate line.
+
+On the first read, space for a day head and six 24 px entries is present at
+once. The placeholder rows fade in after 180 ms and stay still. The hairline
+under the head fills from the left to 88% once over 1.6 seconds, then waits.
+The rows replace the placeholders when the reading arrives. With reduced
+motion, the placeholders appear after the same delay without a fade or gauge.
+
+The whole entry is the button that resumes it, and **Resume** shows over its
+right end while the pointer or the keyboard focus is on it. While the tab opens, the
+entry reads "opening…" and takes no click for fifteen seconds, or until the
+daemon refuses; a refusal shows on its own line under the entry.
+
+Resume opens a new tab in the entry's directory and, once its shell is up, types
+`cs . --resume` for a cs session or `claude --resume <conversation id>` for
+anything else. `cs . --resume` reopens the session's recorded conversation
+without asking, and needs a cs with the flag, as on a card (see [Resuming an
+exited agent](#resuming-an-exited-agent)).
+A shell that takes more than ten seconds to appear gets nothing typed,
+and the daemon's log says so. Codex and omp conversations are not listed.
+
+### Activity
+
+The **Activity** tab shows what Claude Code and Codex did on this Mac over the
+last seven days, read from their own logs. Its first line gives the days, the
+prompts and the tokens: a prompt is one typed into Claude Code or a Codex turn,
+and the tokens are both programs' together. When both worked in the span, one
+bar under that line splits the tokens between them, the larger part from the
+left, with each program's name and figure at its own end. A bar a day follows,
+oldest first, as tall as that day's tokens against the busiest day's, with the
+day's total and its weekday under it; today's bar is in the text colour. Then
+come the ten projects with the most tokens, each with its folder's own name
+and its total on one line and what it did on a second, dimmer line, with a
+dotted rule between one project and the next. Where two of the week's projects end in the same folder name,
+case aside, each name starts with the parent folders that tell them apart, in
+grey, as in `kiln/repo` and `moss/repo`, even when only one of them has a row.
+A cs session's `@variant` follows the name in grey. A name too long for the
+row loses its parent folders first, and never its variant. The whole path is
+in the row's label for assistive tech, with every figure of its second line;
+the tab shows no tooltip. **+N more
+projects** counts the rest, with their tokens, and does not expand. A project
+in or under `/tmp`, `/private/tmp`, `/var/folders` or `/private/var/folders`
+is a scratch dir: it gets no row, and one grey line, **N scratch dirs**,
+counts them with their tokens; the first line, the split and the day bars
+still count them. With **Uncached**, a project whose week was cache reads
+alone has no tokens, so the tab leaves it out of the rows and both lines, as a picked day
+leaves out a project with none that day; the first line still counts its
+prompts. Work in a worktree under `.claude/worktrees/` counts to the checkout
+it came from. Click a day's bar, figure or name and the tab shows that day
+alone: the first line names the day with its prompts and tokens, its bar takes
+the ink and its name an underline, and the rows are the projects that worked
+that day, by that day's tokens, each named as in the week, with that day's
+figures on its second line. Click it again for the week.
+
+A project's second line gives these figures, each after its icon:
+
+- **N sessions**, always: the Claude Code conversations and Codex rollouts
+  that worked in the project. Over the week, a conversation that ran on
+  more than one day counts once, and a subagent's work counts to its
+  conversation. On a picked day, it counts that day's conversations and
+  rollouts.
+- **N commits**: the commits on the repository's local branches whose author
+  is the repository's `user.email`, on the day of their author time. Remote
+  branches, tags, merge commits and other authors do not count. A project shows a count only
+  when its folder is the top level of a git checkout and the repository has a
+  `user.email`, and a checkout with none in the span shows **0 commits**. A
+  folder inside a checkout, a folder in no repository, a folder that no longer exists,
+  a bare repository, a `.git` folder and a repository with no `user.email` show
+  none. A repository's `log.showSignature` setting changes nothing, and its
+  signing program is not run. When two or more projects are
+  checkouts of one repository, such as a checkout and its linked worktree, a
+  commit counts once: to a linked worktree whose `HEAD` reaches it while the
+  main checkout's `HEAD` does not, else to the main checkout. A checkout
+  or linked worktree on a branch with no commit yet reaches none. A linked worktree that is not a
+  project takes none. When git fails or takes over 10 seconds,
+  the project shows no count and the daemon's log names the folder and git's
+  error.
+- **+A −R**, when either is above zero: the lines that Claude Code's Edit and
+  Write tools added, in green, and removed, in red, read from the tool results
+  in its transcripts, subagents' included. A file Write creates adds all its
+  lines once over the week: when Claude creates the same file again, in the
+  same conversation or another, only its latest creation counts, with the lines it
+  had then, on that creation's day and in its project. Edits count every time,
+  edits to a created file included. Files a shell command changed are not
+  counted, as Claude Code does not count them either.
+- **N PRs**, when above zero: the pull requests the project's conversations
+  linked. Claude Code writes a link again and again, on later days and in
+  other conversations, so each pull request counts once: at its earliest
+  link, on that day and in that link's project. A pull request
+  first linked before the week counts nowhere. The tab reads only the
+  conversations Claude Code wrote to during the week, so it does not see a
+  link in a conversation untouched since before the week. Claude Code links a pull request a
+  conversation opened and also one it only reviewed, so these are pull
+  requests linked, not necessarily opened.
+
+Codex's logs hold no edited lines or pull request links, so a Codex rollout
+counts in sessions alone.
+
+The **Uncached** and **+ cache** toggle at the right end of the first line sets
+what every token figure counts: the first line, the split, the day bars and
+figures, the rows, and the **+N more projects** and scratch lines. With
+**Uncached**, which is the default, the figures leave out cache reads; with
+**+ cache**, they include them. The daemon saves the choice as `activity_cache` in
+`~/.claude/agents-sidebar-settings.json`, so every panel shows the same
+figures and the tab opens on the same choice. When the first line and the
+toggle do not fit side by side, the toggle moves under the first line, at
+the right.
+
+If the whole week has no prompts or tokens, the tab says **No prompts or
+tokens in `~/.claude/projects` or `~/.codex/sessions` over the last 7 days.**
+A warning about logs it could not count in full stays below that note. Picking
+an empty day keeps the week's chart and shows **Nothing on Tuesday · Show the
+week** below it. The weekday is the one you picked. **Show the week** returns
+to the week's figures without reading the logs again and puts the keyboard
+focus on the Activity tab.
+
+While the first read runs, the tab holds space for its first line, split,
+seven weekday slots and three project rows. After 180 ms the still
+placeholders fade in, and the hairline under the head fills to 88% over seven
+seconds and stays there until the read ends. Later reads keep the previous
+report visible while the hairline runs. If a later read fails, its reason
+appears below the kept report. With reduced motion, the placeholders appear
+after the same delay, with no fade or hairline.
+
+The daemon reads the logs when the tab shows, never on a timer: the first
+time it shows after History opens. The first read covers every log written in
+the week, which took about nine seconds of CPU on one machine; later reads
+cover only the logs written since. Every read also asks git for the commits,
+up to eight git commands at a time: on one machine, the 109 projects of a
+week took 1 to 3 seconds. The daemon keeps what it read of each log in
+a small file, `~/.claude/agents-sidebar-status/activity.json`, so the tab
+reads fast after a restart too. An update that changes how the daemon reads
+the logs, a move to another time zone or a damaged file makes the daemon read
+every log again the next time.
+
+With **Uncached**, Claude's tokens are its input, output and cache-write
+counts, and Codex's are its total less its cached input. That leaves out
+cache reads, each program reading the conversation so far again: on one
+machine's week they were about 98% of all tokens. With **+ cache**, Claude's
+cache reads count too, and Codex's tokens are its whole total. The tab shows
+no dollars. Claude Code's logs carry
+a conversation's cost as one running figure, on lines with no time, so they
+hold no cost for a day, and Codex's logs carry token counts and no cost at
+all. A log the report could not read in full shows as **N logs not counted in
+full**, in the warning colour; its label for assistive tech gives each file
+and the reason.
+
+## Ports
+
+A card whose sessions listen on a TCP port shows the port as a pill,
+such as **:5173**, at the right end of its report line, after what the card
+reports there. On a card that reports nothing, the pill ends the facts line. One port
+shows; more fold into one **+N** pill beside it, at every width. The pill takes
+no row of its own: the words on its line stop short of it. A card with
+neither line is the one exception, and gets a line made for the pill. A teammate's ports
+join its card's pill. A listener no card holds is not shown. The compact
+panel's cards are a name and a state, so they show no pill ([A narrow
+panel](#a-narrow-panel)). Nor does a card that asks you a question, which shows
+only its name, the question and the answers: its pill comes back once you
+answer, and a popover open when the question came closes. The focus goes to
+the card if the panel had the keyboard, and stays in the pane you type in if not.
+A question that lands in the moment right after you switch to the pane comes
+before the panel learns it lost the keyboard, so the card can still take it.
+
+A port's pill takes the colour of the language its server runs: violet for
+JavaScript (`node`, `bun` or `deno`), blue for Python and red for Ruby. Any
+other program, such as a Go server or a database, keeps the grey pill. The
+card's pill takes the colour of the port it shows, and the **+N** pill stays
+grey, since it stands for the rest of the ports. The daemon reads the language off the name
+the kernel gives the listening process. For a script, that name is the
+interpreter's, so `python3 serve.py` is Python and `node server.js` is
+JavaScript. A compiled server's kernel name is its own name, so it stays grey.
+
+The pill is a button, the next stop for Tab after its card's row, with the
+panel's focus ring. A click or Enter opens the card's listeners under it, in
+the menu's slab, and puts the focus on the first **Open**. Each entry is the
+port, the program, how long it has run and where it listens (`all interfaces`
+for `*`, or an address such as `127.0.0.1`), then **Open**, with an arrow out
+of a box, and **Stop**, with a square. An amber globe before the address marks
+a server the network can reach: one on all interfaces, or on an address other
+than loopback. `127.0.0.1` and `[::1]` stay plain. A screen reader hears
+"reachable from the network" in that entry's name instead of the globe.
+**Open** opens `http://localhost:<port>` in your default browser. Escape
+closes the popover and gives the focus back to the pill; a click anywhere
+else closes it too. When the last of a card's listeners goes, its pill goes
+with it, and the focus moves to the card's row.
+
+The daemon reads the listening ports with `lsof` at most every 5 seconds, and
+again a second after a Stop. Between readings, a listener whose process exits
+leaves its card at the next frame. When a reading fails, no card shows a port
+until one works, and `daemon.log` says why once
+([troubleshooting](troubleshooting.md)).
+
+A listener's card is the one whose process tree holds it: the card's agent
+and everything below it, and any Codex job that card's Claude session started
+through the codex plugin, which runs outside that tree. A server an agent
+leaves running with `nohup … &` leaves the tree at once, since launchd takes
+it over, but it keeps the environment it started with. Claude Code puts its
+own pid in that environment as `CLAUDE_PID`, so a listener outside every tree
+goes to the card whose agent that names, if the agent started no later than
+the server did. The daemon reads that one variable from the kernel's copy of
+the process's environment, past its command line, so an argument that reads
+`CLAUDE_PID=…` names no agent; the daemon keeps nothing else from it. Only
+Claude Code sets the variable, so a server a Codex or omp session left running
+shows on no card. Neither does one that is a macOS system program, such as
+`nc`: macOS gives no environment for those. A listener whose environment the
+daemon cannot read shows on no card either, and the daemon log says so once
+([troubleshooting](troubleshooting.md)); the other cards keep their ports. An entry names a program an
+interpreter runs by its script, so `python3 serve.py` reads `serve.py`; one Python
+runs as a module reads the module, so `python3 -m http.server` reads `http.server`.
+
+Some listeners never show. The agents' own ports stay off the cards, since
+Claude Code and Codex each listen on a loopback port of their own and stopping
+one ends its session. The panel's own server stays off them too. `lsof` run as you
+cannot see a process run as root or as another user, so their listeners never
+show either.
+
+**Stop** asks once, in its entry, showing **Stop <program>?** with **Stop**
+and **Cancel**, and puts the focus on that **Stop**. Then it sends `SIGTERM` to the
+listener's process after four checks that the process is the one the card
+showed: the listener is in the daemon's last reading, its process has not
+become a card's agent since, it still listens on that port, and it started at
+the second the reading gave, since another program can take over a freed pid.
+The daemon refuses anything else, and refuses a second Stop of the same
+listener until it has read the ports again. A refusal of a Stop or an Open
+shows under its entry, in the daemon's words. Stop sends `SIGTERM` alone, to
+that one process: it never follows with `SIGKILL` and never signals the
+process group. A program that ignores `SIGTERM` stays on its card, and its
+**Stopping…** turns back into **Stop** after 15 seconds. The daemon's log
+records each Stop it sends.
+
+In a panel under about 300 px wide, an entry's **Open** and **Stop** show only
+their icon, so the address beside them keeps its room. Each keeps its word as
+its tooltip. A screen reader hears the fuller name each has at every width,
+`open localhost:<port> in the browser` or `stop <program> on port <port>`.
+The words come back above 316 px. **Stop <program>?** with its **Stop** and **Cancel**, and
+**Stopping…**, keep their words at every width. As for the compact panel, the
+width is the panel's over Text size.
+
+## From a script
+
+`install.sh` links the `agents-sidebar` command into `~/.local/bin`. Its
+`status` and `wait` commands read from the daemon, so the panel has to be running.
+`uninstall` runs the removal script from the command's checkout without a daemon.
+
+```sh
+agents-sidebar status                 # one line per agent
+agents-sidebar status --json          # the rows as the panel has them
+agents-sidebar wait atlas             # until atlas waits on you or is idle
+agents-sidebar wait current --until done --timeout 600
+```
+
+`status` prints each agent as its session id, label, provider and state,
+separated by tabs. A Claude agent's provider is `claude`, and an agent whose
+state the panel cannot read shows `unknown`. When the daemon says its reading
+is stale (the panel's `STALE` banner), `status` still prints the rows, says on
+stderr that they may be out of date, and exits 1.
+
+`wait` returns once the session is in one of the states you ask for and prints
+its row as JSON. `--until` takes `working`, `blocked`, `idle`, `done`,
+`unknown` or `exited`, once or more; without it the wait is for `blocked` or
+`idle`. `done` is a turn that ended while you were not looking at that
+session, the card's unseen mark. `idle` matches it too.
+
+The target says which session:
+
+| Target | Which session |
+| --- | --- |
+| An iTerm2 session id | That one, as `status` prints it |
+| A label | The one agent with that label. Two tabs on the same repo share one, so when two agents carry it the command lists both and stops |
+| `current` | The pane the command runs in, found by its terminal |
+
+`current` goes by the terminal, not by `$ITERM_SESSION_ID`. Inside tmux that
+variable comes from whichever pane started the tmux server. Codex runs its
+hooks in one process shared by every Codex pane, and there it names the pane
+that started that process. Either way it can name another pane that is still
+open, so a command with no terminal anywhere above it stops with exit 1
+rather than wait on the wrong agent. A command an agent runs has no terminal
+of its own, so the terminal of the nearest process above it counts, which is
+the agent's pane. Two agents on that one terminal stop it the way a shared
+label does.
+
+A state that already holds returns at once. While the daemon says its reading
+is stale (the panel's `STALE` banner), nothing matches until the reading is
+fresh again, and that holds from the moment the wait connects. If the daemon restarts, for an update say, the wait connects to
+the new one when it answers within 10 s and carries on. The wait settles on a
+session at the start, so a label that later moves to another pane does not
+move the wait.
+
+| Exit | When |
+| --- | --- |
+| 0 | The session is in a state asked for |
+| 1 | The timeout passed, the session closed, nothing answers to the target, the daemon is not running, or `status` printed a stale reading; stderr says which |
+| 2 | An argument it cannot use, a label more than one agent carries, or two agents on the terminal `current` names |

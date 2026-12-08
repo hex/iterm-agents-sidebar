@@ -1,0 +1,19 @@
+# eris job at 8ef9297: an unsigned Release iPhone build (CODE_SIGNING_ALLOWED=NO, coverage off) and its sizes,
+# then xcodebuild test of UITests/HardwareKeyTests.swift on a fresh Simulator. The test step printed nothing from 20:19
+# to 20:33, when the run was stopped (wh stop); the job's trap deleted the Simulator. This log keeps none of that
+# step's xcodebuild output, so it does not show whether the tests' build ended.
+[20:17:27] commit 8ef9297
+[20:17:27] load average: { 4.21 12.62 20.90 }
+[20:18:24] unsigned device build exit 0
+iPhone app binary, unsigned: 7352712 bytes
+iPhone app bundle, unsigned, sum of its files: 8355815 bytes
+iPhone app binary __profc_ symbols: 0
+iPhone app binary ___llvm_profile symbols: 0
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 3670016
+Segment __DATA_CONST: 163840
+Segment __DATA: 294912
+Segment __LINKEDIT: 3293184
+[20:18:24] load average: { 3.50 10.87 19.68 }
+[20:18:56] Simulator 3D001108-1B24-4CFF-A370-497A28728CB3: iPhone 18 Pro, com.apple.CoreSimulator.SimRuntime.iOS-27-2
+[20:33:57] Simulators named termbench left: 0
