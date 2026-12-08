@@ -10,7 +10,13 @@ set -euo pipefail
 }
 [ -n "${CI_TEAM_ID:-}" ] || { echo "ci_post_clone.sh: CI_TEAM_ID is not set" >&2; exit 1; }
 [[ "$CI_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || {
-  echo "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits)" >&2
+  # The counts say what the value holds instead, without printing it.
+  capitals="${CI_TEAM_ID//[^[:upper:][:digit:]]/}"
+  lowercase="${CI_TEAM_ID//[^[:lower:]]/}"
+  spaces="${CI_TEAM_ID//[^[:space:]]/}"
+  others=$(( ${#CI_TEAM_ID} - ${#capitals} - ${#lowercase} - ${#spaces} ))
+  echo "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits); its ${#CI_TEAM_ID} characters are" \
+    "${#capitals} capital letters or digits, ${#lowercase} lowercase letters, ${#spaces} spaces or line ends and $others others" >&2
   exit 1
 }
 

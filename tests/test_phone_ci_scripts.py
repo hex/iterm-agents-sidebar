@@ -54,8 +54,12 @@ def test_on_xcode_cloud_it_trusts_the_plugin_and_names_the_team(phone_app):
     ({"CI_XCODE_CLOUD": "TRUE"}, "ci_post_clone.sh: CI_TEAM_ID is not set\n"),
     ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": ""}, "ci_post_clone.sh: CI_TEAM_ID is not set\n"),
     ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": "ABCDE12345\nCODE_SIGN_STYLE = Manual"},
-     "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits)\n"),
-], ids=["not on Xcode Cloud", "no team", "empty team", "a team carrying another setting"])
+     "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits); its 35 characters are"
+     " 24 capital letters or digits, 5 lowercase letters, 3 spaces or line ends and 3 others\n"),
+    ({"CI_XCODE_CLOUD": "TRUE", "CI_TEAM_ID": "abcde12345"},
+     "ci_post_clone.sh: CI_TEAM_ID is not a team id (10 capital letters and digits); its 10 characters are"
+     " 5 capital letters or digits, 5 lowercase letters, 0 spaces or line ends and 0 others\n"),
+], ids=["not on Xcode Cloud", "no team", "empty team", "a team carrying another setting", "a team in lowercase"])
 def test_it_refuses_before_changing_anything(phone_app, env, error):
     ran = run(phone_app, **env)
     assert (ran.returncode, ran.stderr) == (1, error)
