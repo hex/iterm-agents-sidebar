@@ -16,6 +16,7 @@ PLUGIN_DEFAULT = "write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValida
 def phone_app(tmp_path):
     folder = tmp_path / "phone-app"
     (folder / "ci_scripts").mkdir(parents=True)
+    (tmp_path / "VERSION").write_text("2026.11.10\n")
     shutil.copy2(SCRIPT, folder / "ci_scripts" / "ci_post_clone.sh")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -46,8 +47,26 @@ def test_the_script_is_committed_executable():
 def test_on_xcode_cloud_it_trusts_the_plugin_and_names_the_team(phone_app):
     ran = run(phone_app, CI_XCODE_CLOUD="TRUE", DEVELOPMENT_TEAM_ID="ABCDE12345")
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", "")
-    assert (phone_app / "Local.xcconfig").read_text() == "DEVELOPMENT_TEAM = ABCDE12345\n"
+    assert (phone_app / "Local.xcconfig").read_text() == "DEVELOPMENT_TEAM = ABCDE12345\nMARKETING_VERSION = 2026.11.10\n"
     assert defaults_calls(phone_app) == PLUGIN_DEFAULT
+
+
+@pytest.mark.parametrize("version, error", [
+    (None, "ci_post_clone.sh: the repository has no VERSION file\n"),
+    ("v2026.11.10\n", "ci_post_clone.sh: VERSION is not a sidebar version (year.month.number): v2026.11.10\n"),
+    ("2026.11.10\nCODE_SIGN_STYLE = Manual\n",
+     "ci_post_clone.sh: VERSION is not a sidebar version (year.month.number): 2026.11.10 CODE_SIGN_STYLE = Manual\n"),
+], ids=["no VERSION", "a tag name", "a version carrying another setting"])
+def test_it_refuses_a_version_that_is_not_the_sidebars(phone_app, version, error):
+    version_file = phone_app.parent / "VERSION"
+    if version is None:
+        version_file.unlink()
+    else:
+        version_file.write_text(version)
+    ran = run(phone_app, CI_XCODE_CLOUD="TRUE", DEVELOPMENT_TEAM_ID="ABCDE12345")
+    assert (ran.returncode, ran.stderr) == (1, error)
+    assert not (phone_app / "Local.xcconfig").exists()
+    assert defaults_calls(phone_app) == ""
 
 
 @pytest.mark.parametrize("env, error", [

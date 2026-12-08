@@ -139,8 +139,8 @@ The app sends the panel's requests through `PanelRequest` in `phone-app/Sources/
 
 ## Releases
 
-The version sits in `VERSION`, in the plugin manifest, at the left of the bar
-and on a `v` tag. `update.py` compares that file with the tags on the
+The version sits in `VERSION`, in the plugin manifest, at the left of the bar,
+on a `v` tag and in the phone app. `update.py` compares that file with the tags on the
 checkout's `origin` once a day and, on request, fetches, verifies and
 fast-forwards the checkout and re-execs the daemon. It follows a mirror whose
 history was rewritten with a hard reset instead, when a key the installed
@@ -311,8 +311,14 @@ git-ignored `phone-app/Local.xcconfig` with `DEVELOPMENT_TEAM` from
 App Store Connect under Xcode Cloud → the workflow → Environment. Xcode
 Cloud's `CI_TEAM_ID` holds a UUID rather than the 10-character team id.
 The script stops when `DEVELOPMENT_TEAM_ID` is missing or is not 10
-capital letters and digits. Xcode Cloud numbers each build, and App
-Store Connect gives a build that number in TestFlight. `phone-app/Info.plist`
+capital letters and digits. The same file gets `MARKETING_VERSION` from
+the repository's `VERSION`, so the app carries the version of the main
+behind its build; the script stops when `VERSION` is missing or is not a
+year, a month and a number. The project sets no version of its own, so a
+local build takes `MARKETING_VERSION` from its own `Local.xcconfig`, as
+`phone-app/Local.example.xcconfig` shows. Xcode Cloud numbers each build,
+and App Store Connect gives a build that number in TestFlight, after the
+version: 2026.11.10 (5). `phone-app/Info.plist`
 sets `ITSAppUsesNonExemptEncryption` to false, since the app's only
 encryption is TLS and swift-crypto, which fall under the exemption for
 standard encryption, so App Store Connect does not hold each build for
@@ -383,7 +389,7 @@ the export compliance question.
 - `public-commit.sh`: the public tree, its check for personal words and its signed
   commit, sourced by `release.sh` and `phone-builds.sh`.
 - `phone-app/ci_scripts/ci_post_clone.sh`: what Xcode Cloud runs after its clone:
-  the build plugin's default and `Local.xcconfig`'s signing team.
+  the build plugin's default and `Local.xcconfig`'s signing team and version.
 - `assets/`: the README figures and their scripts, and the notifier's source
   (`notifier.swift`) and icon.
 - `tests/`: the test suite; `tests/live/` holds manual scripts that are not

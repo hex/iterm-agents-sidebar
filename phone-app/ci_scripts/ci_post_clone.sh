@@ -20,10 +20,20 @@ set -euo pipefail
   exit 1
 }
 
+# The app carries the sidebar's version, read from the repository's VERSION.
+phone_app="$(cd "$(dirname "$0")/.." && pwd)"
+[ -f "$phone_app/../VERSION" ] || { echo "ci_post_clone.sh: the repository has no VERSION file" >&2; exit 1; }
+version="$(cat "$phone_app/../VERSION")"
+[[ "$version" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || {
+  echo "ci_post_clone.sh: VERSION is not a sidebar version (year.month.number): ${version//$'\n'/ }" >&2
+  exit 1
+}
+
 # SwiftTerm runs a build-tool plugin, which Xcode runs on a build machine only
 # with this set; a command-line build passes -skipPackagePluginValidation
 # instead. The key is spelled as Xcode spells it.
 defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
 
-# App.xcconfig includes the git-ignored Local.xcconfig for the signing team.
-echo "DEVELOPMENT_TEAM = $DEVELOPMENT_TEAM_ID" > "$(cd "$(dirname "$0")/.." && pwd)/Local.xcconfig"
+# App.xcconfig includes the git-ignored Local.xcconfig for the signing team
+# and the version.
+printf 'DEVELOPMENT_TEAM = %s\nMARKETING_VERSION = %s\n' "$DEVELOPMENT_TEAM_ID" "$version" > "$phone_app/Local.xcconfig"
