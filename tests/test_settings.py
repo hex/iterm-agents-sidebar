@@ -351,10 +351,10 @@ def test_a_way_of_marking_the_agent_that_is_not_one_of_them_is_refused():
         assert sidebar._clean({"provider_mark": junk})["provider_mark"] == "groups"
 
 
-def test_project_commands_show_in_the_menu_and_on_the_card_with_a_confirming_click_until_changed(tmp_path):
+def test_project_commands_show_in_the_menu_and_on_the_card_until_changed(tmp_path):
     """One of four: off, where no project is read, the card's menu, chips on the card, or both."""
     store = tmp_path / "settings.json"
-    assert (DEFAULT_SETTINGS["project_commands"], DEFAULT_SETTINGS["project_commands_confirm"]) == ("both", True)
+    assert DEFAULT_SETTINGS["project_commands"] == "both"
     for choice in ("off", "menu", "card", "both"):
         assert save_settings({"project_commands": choice}, store)["project_commands"] == choice
         assert load_settings(store)["project_commands"] == choice

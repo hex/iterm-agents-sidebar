@@ -288,7 +288,11 @@ The banner can answer for you, so a session in another tab doesn't wait.
 | A question's option button | Sends that option's number into the prompt, and Enter after it when the options show previews. A question that takes more than one answer gets no buttons and no Other |
 | Other | Picks that option, then types your text. A question whose options show previews has no Other, so its banner has no reply field |
 | Allow, on a permission gate | Answers Yes. It shows the command's first line and approves the whole command, so No stays in the terminal |
-| Reply, on a finished turn | Your text becomes the session's next prompt. The panel types nothing if the session has closed or no agent runs in it, it has since started waiting on you, its agent has exited, another program is in front of its agent, its prompt is in vim `NORMAL` mode, it runs on another machine, or tmux would copy the keys to the other panes of its window (`synchronize-panes`) or the panel cannot read that option |
+| Reply, on a finished turn | Your text becomes the session's next prompt. The panel types nothing if the session has closed or no agent runs in it, it has since started waiting on you, its agent has exited, another program is in front of its agent, its prompt is in vim `NORMAL` mode, it runs on another machine, its Claude Code prompt holds text you have not sent, or tmux would copy the keys to the other panes of its window (`synchronize-panes`) or the panel cannot read that option |
+
+While a Claude Code prompt holds text you have not sent, an option button,
+Other, Allow and Reply type nothing. The pane comes forward, and a banner
+without buttons says why, unless you are looking at that session.
 
 ### Restoring closed windows
 
@@ -318,7 +322,7 @@ an offer stays dismissed.
 | Look | Card style, Card anatomy, Follow the terminal's background, Session colour on the tab, Text size, Shell names, Provider badge: see [Card style](docs/usage.md#card-style) and [The session's colour on its tab](docs/usage.md#the-sessions-colour-on-its-tab) |
 | On a card | Branch, Task (under it What it is doing, How old the report is (Name first), Progress bar, Task list), Model, Subagents, Background shells (under it Start expanded) |
 | Rows | Warn above, CPU heavy at, Memory heavy at, Order, Show the foot's offers again (while an offer stays dismissed) |
-| Experimental | Link cards, Commit heatmap, Hand Codex Claude's memory index and Mobile access, each off until you turn it on; Project commands, Menu and card until you pick another place or Off, and under it Confirm before sending, on: see [Linking two sessions](docs/usage.md#linking-two-sessions), [Commit heatmap](docs/usage.md#commit-heatmap), [Claude's memory index in Codex](docs/usage.md#claudes-memory-index-in-codex), [Mobile access](docs/usage.md#mobile-access) and [Project commands](docs/usage.md#project-commands) |
+| Experimental | Link cards, Commit heatmap, Hand Codex Claude's memory index and Mobile access, each off until you turn it on; Project commands, Menu and card until you pick another place or Off: see [Linking two sessions](docs/usage.md#linking-two-sessions), [Commit heatmap](docs/usage.md#commit-heatmap), [Claude's memory index in Codex](docs/usage.md#claudes-memory-index-in-codex), [Mobile access](docs/usage.md#mobile-access) and [Project commands](docs/usage.md#project-commands) |
 | Repository | Nothing to set: the GitHub repository the install updates from, and Release notes, each opening its page in your browser |
 
 Some have limits the picture doesn't show:
@@ -383,17 +387,19 @@ arrive or leave, and scrolling the list closes it. A Codex row gets Details, `/c
 row gets Close alone. A command is not typed while the session waits on you,
 since the prompt would take it as your answer, after its agent has exited,
 while another program (an editor, or the shell of a suspended agent) is in
-front of the agent, while its prompt is in vim `NORMAL` mode, or when the session
-runs on another machine. The card says why for a few seconds. Nor is it typed
+front of the agent, while its prompt is in vim `NORMAL` mode, while a Claude
+Code prompt holds text you have not sent, or when the session runs on another
+machine. The card says why for a few seconds, and for unsent text the pane
+comes forward. Nor is it typed
 while tmux would copy the keys to the other panes of its window
 (`synchronize-panes`), or when the panel cannot read that option; the card
 then says nothing, and `daemon.log` gets `typing refused` and the reason.
 
 A Claude Code card also offers the slash commands its own project defines in
-`.claude/commands` and `.claude/skills`: in its menu under `/rotate`, and as
-chips under an idle card. A click arms the command and a second click types
-it; for one that takes an argument, the panel types it without Return and
-brings its pane forward. Project commands, under Experimental in settings, picks the
+`.claude/commands` and `.claude/skills`, most used first: in its menu under
+`/rotate`, and as chips under an idle card. A click types the command; for one
+that takes an argument, the panel types it without Return and brings its pane
+forward. Project commands, under Experimental in settings, picks the
 places or turns it off. See
 [docs/usage.md](docs/usage.md#project-commands).
 
@@ -418,7 +424,9 @@ there. See [docs/usage.md](docs/usage.md#linking-two-sessions).
 
 On a paired phone, open a local Claude Code card's tray and tap **Camera**.
 Take a shot, draw on it or add text, then tap **Put in prompt**. The camera
-stays open. Tap **Send** when Claude is idle to submit the whole prompt.
+stays open. Send the prompt at the Mac or in the phone's terminal. The panel
+refuses the camera's **Send** while the prompt holds the shot's path, which
+counts as unsent text.
 The reply appears over the live view. Tap **Open photo** to see where
 Claude pointed. See [Mobile access](docs/usage.md#mobile-access).
 
@@ -457,6 +465,11 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
 - For the camera, each local Claude Code session's readiness and shot states.
   When the phone asks for an answer, the daemon reads the reply and marks
   from that conversation's files under `~/.claude/agents-sidebar-links`.
+- Right before it types an answer, keys or a prompt into a local Claude Code
+  session, whether its prompt box holds text you have not sent: a true or false
+  that the plugin's mod files as `draft.json` in that conversation's folder
+  under `~/.claude/agents-sidebar-links` whenever the box gains or loses text,
+  never the text itself.
 - The first 64 KB of each transcript under `~/.claude/projects`, for
   History's **Sessions** tab: the directory and the first prompt, nothing after.
 - `ps`, for each session's process tree, and each session's `.git/HEAD`, read
@@ -466,6 +479,11 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
 - While Project commands is on, each local Claude Code card's
   `.claude/commands` and `.claude/skills` folders, at most once a minute per
   project, for the commands its card and menu offer.
+- While Project commands is on, Claude Code's prompt history,
+  `~/.claude/history.jsonl`, to count each command by the folder its session
+  ran in. The daemon reads the whole file once, then at every refresh only the
+  lines added since, and the whole file again when another file takes its place
+  or it shrinks. It keeps those counts and nothing of the prompts.
 - `tmux list-panes` on this Mac's default tmux server, for each pane's
   terminal and directory and the server's pid and socket. For a tab of iTerm2's
   tmux integration under this Mac's name whose server is another, `tmux

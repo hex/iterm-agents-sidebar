@@ -57,6 +57,12 @@ class Command:
     takes_argument: bool
 
 
+def has_command_shape(parts):
+    """Whether a name made of `parts`, joined by colons, is one a card may type: each part a NAME_PART and the whole at
+    most NAME_LIMIT characters."""
+    return all(NAME_PART.fullmatch(part) for part in parts) and len(":".join(parts)) <= NAME_LIMIT
+
+
 def _inside(path, project):
     """Whether `path`, its links followed, is in `project` (itself resolved)."""
     return os.path.realpath(path).startswith(project + os.sep)
@@ -209,7 +215,7 @@ def scan(project):
                                + [(parts, path, False) for parts, path
                                   in _command_files(os.path.join(claude, "commands"), project)]):
         name = ":".join(parts)
-        if not all(NAME_PART.fullmatch(part) for part in parts) or len(name) > NAME_LIMIT:
+        if not has_command_shape(parts):
             continue
         # Claude Code compares names in any letter case (the skills reference, as above).
         folded = name.lower()

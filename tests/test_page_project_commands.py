@@ -22,6 +22,15 @@ MIGRATE = {"name": "db:migrate", "description": "Run the migrations", "takes_arg
 NOTES = {"name": "release-notes", "description": "Draft the release notes", "takes_argument": False}
 PREVIEW = {"name": "deploy-preview", "description": None, "takes_argument": False}
 MANY = [{"name": f"task-{n}", "description": f"Task {n}", "takes_argument": False} for n in range(1, 9)]
+#: Eight commands for the list's filter, in the order a frame gives them: most used first, as the daemon orders them.
+FILTERED = [{"name": "lint", "description": "Check the style", "takes_argument": False},
+            {"name": "deploy", "description": "Ship a PREVIEW build", "takes_argument": False},
+            {"name": "test", "description": None, "takes_argument": False},
+            {"name": "preview-docs", "description": "Serve the docs", "takes_argument": False},
+            {"name": "db:seed", "description": "Fill the database", "takes_argument": True},
+            {"name": "bump", "description": "Raise the version", "takes_argument": False},
+            {"name": "Preview", "description": "Open the app", "takes_argument": False},
+            {"name": "audit", "description": "Read the logs", "takes_argument": False}]
 
 
 def frame(**rows):
@@ -55,8 +64,17 @@ SCRIPT = """(async () => {
     return document.querySelector(".menu.floating");
   };
   const words = menu => [...menu.querySelectorAll(":scope > *, :scope > .cmd-scroll > *")]
-    .filter(el => !el.classList.contains("cmd-scroll")).map(el => el.classList.contains("sep") ? "---" : el.textContent);
+    .filter(el => !el.classList.contains("cmd-scroll"))
+    .map(el => el.classList.contains("sep") ? "---" : el.tagName === "INPUT" ? `[${el.placeholder}]` : el.textContent);
   const item = (menu, text) => [...menu.querySelectorAll("button")].find(b => b.textContent === text);
+  const field = menu => menu.querySelector("input");
+  const typeInto = (menu, text) => {
+    field(menu).value = text;
+    field(menu).dispatchEvent(new Event("input", {bubbles: true}));
+  };
+  const press = (el, key) => el.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+  const focusName = () => document.activeElement.tagName === "INPUT"
+    ? document.activeElement.getAttribute("aria-label") : document.activeElement.textContent;
   const refusal = sid => li(sid).querySelector(":scope > .refusal")?.textContent ?? null;
   try {
     await until("the first paint", () => SETTINGS && li("a1"));
@@ -77,12 +95,17 @@ def drive(probe_path, folder, body, settings=None, payload=None, failing=(), ren
     (folder / "settings.json").write_text(json.dumps(settings or {}))
     payload, acted, daemon = payload or frame(), [], []
 
+    async def typed():
+        """The typing an act starts, which here refuses nothing."""
+
     def act(session_id, verb, text, *_):
         acted.append([session_id, verb, text])
         if verb in failing:
             raise PhoneAccessChanged()
         if verb in renewing:
             daemon[0].token = "a-token-the-page-never-had"
+        # As the daemon's own action_fn hands its act to the loop: a prompt to a Claude card waits on it.
+        return asyncio.ensure_future(typed())
 
     async def run():
         sidebar = Sidebar(token=TOKEN, page_path=ROOT / "page.html", snapshot_fn=lambda: payload,
@@ -108,9 +131,6 @@ def drive(probe_path, folder, body, settings=None, payload=None, failing=(), ren
     return json.loads(readings[0]), acted
 
 
-ONE_CLICK = {"project_commands_confirm": False}
-
-
 def test_the_menu_lists_the_projects_commands_under_rotate_above_the_hairline_and_a_click_types_one(probe_path,
                                                                                                     tmp_path):
     seen, acted = drive(probe_path, tmp_path, """
@@ -120,7 +140,7 @@ def test_the_menu_lists_the_projects_commands_under_rotate_above_the_hairline_an
     await pause(300);
     seen.closed = !document.querySelector(".menu.floating");
     post(JSON.stringify(seen));
-    """, ONE_CLICK)
+    """)
     assert seen == {"menu": ["Details", "/compact", "/rotate", "---", "alpha", "/db:migrate\u2026", "/release-notes",
                              "/deploy-preview", "---", "/clear", "Close"],
                     "tip": "Draft the release notes. Runs /release-notes in alpha.",
@@ -133,7 +153,7 @@ def test_a_command_that_takes_an_argument_is_typed_without_return_and_its_pane_b
     item(openMenu("a1"), "/db:migrate\u2026").click();
     await pause(300);
     post(JSON.stringify({}));
-    """, ONE_CLICK)
+    """)
     assert acted == [["a1", "prompt", "/db:migrate "], ["a1", "focus", None]]
 
 
@@ -143,17 +163,17 @@ def test_past_six_commands_one_item_opens_them_as_a_list_in_the_menus_place(prob
     const seen = {menu: words(menu)};
     item(menu, "Commands8\u203a").click();
     seen.list = words(menu);
-    seen.focused = document.activeElement.textContent;
+    seen.focused = focusName();
     item(menu, "\u2039 delta commands").click();
     seen.back = words(menu);
     item(menu, "Commands8\u203a").click();
     item(menu, "/task-7").click();
     await pause(300);
     post(JSON.stringify(seen));
-    """, ONE_CLICK)
+    """)
     assert seen == {"menu": ["Details", "/compact", "/rotate", "---", "Commands8\u203a", "---", "/clear", "Close"],
-                    "list": ["\u2039 delta commands", *[f"/task-{n}" for n in range(1, 9)]],
-                    "focused": "\u2039 delta commands",
+                    "list": ["\u2039 delta commands", "[Filter]", *[f"/task-{n}" for n in range(1, 9)]],
+                    "focused": "Filter delta's commands",
                     "back": ["Details", "/compact", "/rotate", "---", "Commands8\u203a", "---", "/clear", "Close"]}
     assert acted == [["d1", "prompt", "/task-7\n"]]
 
@@ -164,7 +184,7 @@ def test_a_refused_command_says_why_on_its_card_and_brings_no_pane_forward(probe
     item(openMenu("a1"), "/db:migrate\u2026").click();
     await until("the refusal", () => refusal("a1"));
     post(JSON.stringify({refusal: refusal("a1")}));
-    """, ONE_CLICK, frame(alpha={"in_front": "vim"}))
+    """, payload=frame(alpha={"in_front": "vim"}))
     assert seen == {"refusal": "not sent: vim is in front"}
     assert acted == []
 
@@ -179,7 +199,7 @@ def test_a_command_the_daemon_does_not_take_brings_no_pane_forward(probe_path, t
     item(openMenu("a1"), "/db:migrate\u2026").click();
     await pause(300);
     post(JSON.stringify({logged, refusal: refusal("a1")}));
-    """, ONE_CLICK, failing={"prompt"})
+    """, failing={"prompt"})
     assert acted == [["a1", "prompt", "/db:migrate "]]
     assert seen == {"logged": ["sidebar: prompt failed Error: phone access changed"],
                     "refusal": "not sent: phone access changed"}
@@ -192,7 +212,7 @@ def test_a_command_the_daemon_does_not_take_brings_no_pane_forward(probe_path, t
     await until("the refusal", () => refusal("a1"));
     await pause(300);
     post(JSON.stringify({logged, refusal: refusal("a1")}));
-    """, ONE_CLICK, renewing={"prompt"})
+    """, renewing={"prompt"})
     assert acted == [["a1", "prompt", "/release-notes\n"]]
     assert seen == {"logged": ["sidebar: prompt failed Error: the daemon answered 403"],
                     "refusal": "not sent: the daemon answered 403"}
@@ -214,10 +234,10 @@ def test_a_chip_types_its_command_and_the_count_opens_the_rest_as_the_menus_list
     await pause(300);
     chip("d1", "+6").click();
     const menu = document.querySelector(".menu.floating");
-    post(JSON.stringify({list: words(menu), focused: document.activeElement.textContent}));
-    """, ONE_CLICK)
-    assert seen == {"list": ["\u2039 delta commands", *[f"/task-{n}" for n in range(1, 9)]],
-                    "focused": "\u2039 delta commands"}
+    post(JSON.stringify({list: words(menu), focused: focusName()}));
+    """)
+    assert seen == {"list": ["\u2039 delta commands", "[Filter]", *[f"/task-{n}" for n in range(1, 9)]],
+                    "focused": "Filter delta's commands"}
     assert acted == [["a1", "prompt", "/release-notes\n"], ["a1", "prompt", "/db:migrate "], ["a1", "focus", None]]
 
 
@@ -238,52 +258,105 @@ def test_the_setting_puts_the_commands_in_the_menu_on_the_card_both_or_neither(p
                     "card": {"chips": on_card, "menu": housekeeping}, "both": {"chips": on_card, "menu": section}}
 
 
-def test_a_chip_arms_on_its_first_click_types_on_its_second_and_disarms_after_four_seconds(probe_path, tmp_path):
+def test_a_chip_types_its_command_at_each_click_and_keeps_its_words(probe_path, tmp_path):
     seen, acted = drive(probe_path, tmp_path, """
     chip("a1", "/release-notes").click();
     await pause(100);
-    const seen = {armed: chips("a1")};
-    chip("a1", "/db:migrate\u2026").click();
-    await pause(100);
-    seen.moved = chips("a1");
-    await pause(4100);
-    seen.lapsed = chips("a1");
+    const seen = {after: chips("a1")};
     chip("a1", "/release-notes").click();
-    await pause(100);
-    chip("a1", "Run /release-notes").click();
     await pause(300);
-    seen.sent = chips("a1");
     post(JSON.stringify(seen));
     """)
-    assert seen == {"armed": ["/db:migrate\u2026", "Run /release-notes", "/deploy-preview"],
-                    "moved": ["Type /db:migrate\u2026", "/release-notes", "/deploy-preview"],
-                    "lapsed": ["/db:migrate\u2026", "/release-notes", "/deploy-preview"],
-                    "sent": ["/db:migrate\u2026", "/release-notes", "/deploy-preview"]}
-    assert acted == [["a1", "prompt", "/release-notes\n"]]
+    assert seen == {"after": ["/db:migrate\u2026", "/release-notes", "/deploy-preview"]}
+    assert acted == [["a1", "prompt", "/release-notes\n"], ["a1", "prompt", "/release-notes\n"]]
 
 
-def test_a_menu_item_arms_on_its_first_click_and_types_on_its_second(probe_path, tmp_path):
+def test_a_menu_item_types_its_command_at_its_first_click_and_closes_the_menu(probe_path, tmp_path):
     seen, acted = drive(probe_path, tmp_path, """
     const menu = openMenu("a1");
     item(menu, "/db:migrate\u2026").click();
-    const seen = {armed: words(menu).slice(4, 8), open: menu.isConnected};
-    item(menu, "Type /db:migrate\u2026").click();
     await pause(300);
-    seen.closed = !menu.isConnected;
-    post(JSON.stringify(seen));
+    post(JSON.stringify({closed: !menu.isConnected}));
     """)
-    assert seen == {"armed": ["alpha", "Type /db:migrate\u2026", "/release-notes", "/deploy-preview"], "open": True,
-                    "closed": True}
+    assert seen == {"closed": True}
     assert acted == [["a1", "prompt", "/db:migrate "], ["a1", "focus", None]]
 
 
-CONFIRM_ROW = """
-settingsBody();
-const row = [...document.querySelectorAll("#settings label.set")].find(l => l.firstChild.textContent === "Confirm before sending");
-post(JSON.stringify({folded: row.closest(".set-kids").classList.contains("off"), disabled: row.querySelector(".sw").disabled}));
-"""
+def test_the_chips_are_the_frames_first_commands_in_the_frames_order(probe_path, tmp_path):
+    """The daemon gives a card's commands most used first; the card shows them as the frame lists them."""
+    seen, _ = drive(probe_path, tmp_path, """
+    post(JSON.stringify(chips("d1")));
+    """, payload=frame(delta={"commands": [MANY[n] for n in (4, 0, 7, 1, 2, 3, 5, 6)]}))
+    assert seen == ["/task-5", "/task-1", "+6"]
 
 
-def test_the_confirm_switch_folds_away_while_project_commands_are_off(probe_path, tmp_path):
-    seen = {place: drive(probe_path, tmp_path, CONFIRM_ROW, {"project_commands": place})[0] for place in ("off", "menu")}
-    assert seen == {"off": {"folded": True, "disabled": True}, "menu": {"folded": False, "disabled": False}}
+def test_the_lists_filter_keeps_the_commands_whose_name_or_description_holds_its_text_in_the_frames_order(
+        probe_path, tmp_path):
+    """In any letter case; ArrowDown in the field goes to the first command it keeps."""
+    seen, acted = drive(probe_path, tmp_path, """
+    const menu = openMenu("d1");
+    item(menu, "Commands8\u203a").click();
+    const seen = {focused: focusName()};
+    typeInto(menu, "preVIEW");
+    seen.list = words(menu);
+    press(field(menu), "ArrowDown");
+    seen.down = focusName();
+    post(JSON.stringify(seen));
+    """, payload=frame(delta={"commands": FILTERED}))
+    assert seen == {"focused": "Filter delta's commands",
+                    "list": ["\u2039 delta commands", "[Filter]", "/deploy", "/preview-docs", "/Preview"],
+                    "down": "/deploy"}
+    assert acted == []
+
+
+def test_return_in_the_filter_types_the_first_command_it_keeps_and_closes_the_menu(probe_path, tmp_path):
+    """Return in the empty field types nothing and leaves the menu open."""
+    seen, acted = drive(probe_path, tmp_path, """
+    const menu = openMenu("d1");
+    item(menu, "Commands8\u203a").click();
+    press(field(menu), "Enter");
+    await pause(300);
+    const seen = {open: menu.isConnected};
+    typeInto(menu, "e");
+    press(field(menu), "Enter");
+    await pause(300);
+    seen.closed = !menu.isConnected;
+    post(JSON.stringify(seen));
+    """, payload=frame(delta={"commands": FILTERED}))
+    assert seen == {"open": True, "closed": True}
+    assert acted == [["d1", "prompt", "/lint\n"]]
+
+
+def test_a_filter_that_keeps_no_command_says_so_and_return_types_nothing(probe_path, tmp_path):
+    seen, acted = drive(probe_path, tmp_path, """
+    const menu = openMenu("d1");
+    item(menu, "Commands8\u203a").click();
+    typeInto(menu, "zzz");
+    const seen = {list: words(menu)};
+    press(field(menu), "Enter");
+    await pause(300);
+    seen.open = menu.isConnected;
+    post(JSON.stringify(seen));
+    """, payload=frame(delta={"commands": FILTERED}))
+    assert seen == {"list": ["\u2039 delta commands", "[Filter]", "No command matches"], "open": True}
+    assert acted == []
+
+
+def test_escape_in_the_filter_empties_it_first_and_closes_the_menu_only_once_it_is_empty(probe_path, tmp_path):
+    seen, acted = drive(probe_path, tmp_path, """
+    const menu = openMenu("d1");
+    item(menu, "Commands8\u203a").click();
+    typeInto(menu, "lint");
+    const seen = {narrowed: words(menu)};
+    press(field(menu), "Escape");
+    seen.emptied = {text: field(menu).value, list: words(menu), open: menu.isConnected};
+    press(field(menu), "Escape");
+    seen.closed = !menu.isConnected;
+    post(JSON.stringify(seen));
+    """, payload=frame(delta={"commands": FILTERED}))
+    every = ["\u2039 delta commands", "[Filter]", *[f"/{command['name']}" for command in FILTERED]]
+    every[every.index("/db:seed")] = "/db:seed\u2026"
+    assert seen == {"narrowed": ["\u2039 delta commands", "[Filter]", "/lint"],
+                    "emptied": {"text": "", "list": every, "open": True},
+                    "closed": True}
+    assert acted == []

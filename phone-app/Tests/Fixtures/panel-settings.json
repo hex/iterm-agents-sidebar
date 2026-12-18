@@ -90,8 +90,7 @@
     "tab_colour",
     "links",
     "commit_heatmap",
-    "codex_memory_note",
-    "project_commands_confirm"
+    "codex_memory_note"
   ],
   "whole_numbers" : {
     "context_threshold" : [

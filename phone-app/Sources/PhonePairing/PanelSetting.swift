@@ -36,7 +36,6 @@ public enum PanelToggle: String, CaseIterable, Sendable {
     case links
     case commitHeatmap = "commit_heatmap"
     case codexMemoryNote = "codex_memory_note"
-    case projectCommandsConfirm = "project_commands_confirm"
 }
 
 /// A setting that is a whole number, within the range the Mac clamps it to.

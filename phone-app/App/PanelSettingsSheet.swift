@@ -157,8 +157,6 @@ struct PanelSettingSection: Identifiable {
                     + "project defines in .claude/commands and .claude/skills, read from those folders once a minute. A "
                     + "click types the command into that session; one that takes an argument is typed without Return and "
                     + "its pane brought forward."),
-            .toggle(.projectCommandsConfirm, "Confirm before sending", needs: .projectCommandsNotOff,
-                    note: "The first click arms the command and says so in place; the second types it."),
         ]),
     ]
 }

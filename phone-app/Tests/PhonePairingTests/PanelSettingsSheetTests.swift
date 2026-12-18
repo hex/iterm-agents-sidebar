@@ -32,17 +32,11 @@ import Testing
     #expect(PanelGuide.guides(waits) == [.end, .end, nil, .end])
 }
 
-@Test func anOptionRowAppliesWhileTheSwitchItNeedsIsOnOrThePickItNeedsIsNotOff() {
-    let commands = PanelSettingNeed.projectCommandsNotOff
-    #expect(!commands.isMet(in: ["project_commands": .projectCommands(.off)]))
-    #expect(commands.isMet(in: ["project_commands": .projectCommands(.menu)]))
-    #expect(commands.isMet(in: ["project_commands": .projectCommands(.card)]))
-    #expect(commands.isMet(in: ["project_commands": .projectCommands(.both)]))
-    // A Mac whose answer lacks the setting: the row does not apply, as page.html reads a missing key.
-    #expect(!commands.isMet(in: [:]))
+@Test func anOptionRowAppliesWhileTheSwitchItNeedsIsOn() {
     let sound = PanelSettingNeed.switchOn(.sound)
     #expect(sound.isMet(in: ["sound": .toggle(.sound, true)]))
     #expect(!sound.isMet(in: ["sound": .toggle(.sound, false)]))
+    // A Mac whose answer lacks the setting: the row does not apply, as page.html reads a missing key.
     #expect(!sound.isMet(in: [:]))
 }
 

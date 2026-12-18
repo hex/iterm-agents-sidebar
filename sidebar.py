@@ -40,6 +40,7 @@ import accounts  # noqa: E402
 import activity  # noqa: E402
 import alerts  # noqa: E402
 import codex  # noqa: E402
+import command_use  # noqa: E402
 import context_usage  # noqa: E402
 from http_wire import (LIVE_CLOSE, LIVE_PING, LIVE_PONG, REQUEST_HEAD_LIMIT,  # noqa: E402
                        RequestClosed, RequestRefused, live_accept, live_message, read_live_frame,
@@ -265,8 +266,6 @@ DEFAULT_SETTINGS = {
     # .claude/commands and .claude/skills: in its menu, as chips on the card, both, or off, when no
     # project is read.
     "project_commands": "both",
-    # A command's first click arms it and the second types it; off, one click types it.
-    "project_commands_confirm": True,
     # Experimental: the owner's paired iPhone reaches this panel over the tailnet. Off, nothing listens
     # beyond 127.0.0.1 and Tailscale is never asked.
     "phone_access": False,
@@ -6011,6 +6010,10 @@ class Bridge:
         self.commits = {}
         #: Folder -> (when read, its commands as the frame carries them), for read_project_commands.
         self.project_commands = {}
+        #: How often each command was typed in each folder, read from Claude Code's prompt history, by which a card's
+        #: commands are ordered; and the last failure to read it that was logged, so each is said once.
+        self.command_use = command_use.CommandUse()
+        self._command_use_failure = None
         self.context_reads = context_usage.Reads()
         #: The open links between cards: one session handing its result to another.
         self.links = links.Book()
@@ -6455,7 +6458,8 @@ class Bridge:
             row["commits"] = known[2] if known else None
 
     async def read_project_commands(self, rows):
-        """Each local Claude Code agent's project's own slash commands, read once a minute.
+        """Each local Claude Code agent's project's own slash commands, read once a minute, most used in its folder
+        first; commands used as often keep their order by name.
 
         A remote agent's folder is that machine's, and Codex and omp invoke a
         project's commands in ways not verified, so nothing is read for them.
@@ -6475,9 +6479,25 @@ class Bridge:
                 raise commands
             readings[path] = (now, [asdict(command) for command in commands])
         self.project_commands = readings
+        try:
+            unread = await asyncio.to_thread(self.command_use.read)
+        except OSError as error:
+            # The cards keep the order the counts had; a failure that repeats every rebuild is said once.
+            line = f"command use not read from {self.command_use.path}: {error}"
+            if line != self._command_use_failure:
+                self.log(line)
+            self._command_use_failure = line
+        else:
+            self._command_use_failure = None
+            if unread:
+                self.log(f"{unread} lines of {self.command_use.path} not read")
         for row in rows:
             known = readings.get(row["path"]) if row["provider"] == "claude" and not row["host"] else None
-            row["commands"] = known[1] if known else None
+            if known:
+                uses = self.command_use.uses(row["path"])
+                row["commands"] = sorted(known[1], key=lambda command: -uses.get(command["name"], 0))
+            else:
+                row["commands"] = None
 
     def healthy(self):
         return rebuild_is_fresh(self.last_ok, time.monotonic())

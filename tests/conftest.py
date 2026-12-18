@@ -182,6 +182,17 @@ def settings_sheet_of_the_test(monkeypatch, folder_of_the_test):
 
 
 @pytest.fixture(autouse=True)
+def prompt_history_of_the_test(monkeypatch, folder_of_the_test):
+    """A daemon built in a test counts its commands' uses from a prompt history in the test's own folder, never this
+    machine's, which holds every prompt typed on it. -> that file's place, which no test finds written until it
+    writes it."""
+    import command_use
+    history = subfolder(folder_of_the_test, "claude") / "history.jsonl"
+    monkeypatch.setattr(command_use, "PROMPT_HISTORY", history)
+    return history
+
+
+@pytest.fixture(autouse=True)
 def partners_record_of_the_test(monkeypatch, folder_of_the_test):
     """A daemon built in a test keeps its partnerships in the test's own folder, never this machine's."""
     import partners

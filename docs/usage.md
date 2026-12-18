@@ -333,10 +333,11 @@ under its lead have no calendar.
 
 ## Project commands
 
-A Claude Code card offers the slash commands its project defines, and a click
-types one into that session. Project commands, under Experimental in settings,
-picks the places, Menu and card to start with, or In the card's menu, On the
-card, or Off. Off, the panel reads no project folder.
+A Claude Code card offers the slash commands its project defines, most used
+first, and a click types one into that session. Project commands, under
+Experimental in settings, picks the places, Menu and card to start with, or In
+the card's menu, On the card, or Off. Off, the panel reads no project folder and
+no prompt history.
 
 The commands are the project's own, read from the card's project folder:
 
@@ -350,21 +351,33 @@ A `name:` field in the file changes neither name, as in Claude Code. Your own
 commands in `~/.claude` and the commands of plugins are the same on every card,
 so no card lists them.
 
+The panel counts each command in Claude Code's prompt history,
+`~/.claude/history.jsonl`, and puts the ones used most in the card's folder
+first. A command you typed in the pane and one the panel typed count alike. A
+use counts for the folder its session runs in, so a session in another folder,
+a worktree included, counts apart. Commands used as often keep their order by
+name. The panel reads the whole history once, then at every refresh only what
+Claude Code added since, and keeps only the counts. It notes in `daemon.log`
+how many lines it could not read, never their text.
+
 In the card's menu the commands sit under `/rotate`, above the hairline that
 guards `/clear` and Close, under the card's name. Past six, one item, Commands
 and the count, stands for them all and opens them as a list in the menu's
-place; the list's first item goes back. On the card, an idle card shows them as
-chips under it: up to three, or the first two and a `+` count that opens the
-whole list. A working card shows none, since a command typed then waits behind
+place; the list's first item goes back, and a Filter field under it takes your
+typing. On the card, an idle card shows the first of them as chips under it: up
+to three, or the first two and a `+` count that opens the whole list. A working card shows none, since a command typed then waits behind
 the turn. Hover a command for its description.
 
-A click types `/<name>` and Return. A command whose front matter has an
+The Filter field keeps the commands whose name or description holds what you
+type, in any letter case and in their order, and says No command matches when
+none does. Return types the first command it keeps; in an empty field it types
+nothing. ArrowDown moves to that first command. Escape empties the field, and
+Escape in an empty field closes the menu.
+
+A click types `/<name>` and Return at once. A command whose front matter has an
 `argument-hint`, or whose text uses `$ARGUMENTS` or `$0` to `$9`, ends in an
 ellipsis: the click types `/<name> ` without Return and brings its pane
-forward, for you to add the rest and press Return. With Confirm before sending
-on, which is how it starts, the first click arms the command, which then reads
-Run or Type and its name, and the second click types it; an armed chip goes back
-after four seconds. Off, one click types it.
+forward, for you to add the rest and press Return.
 
 The daemon refuses a command as it refuses `/compact`: while the session waits on you, after
 its agent has exited, while another program is in front of the agent or its
@@ -389,7 +402,8 @@ loaded it; Claude Code then answers the click itself. It leaves out:
   and has its chip.
 - A file over 64 KB, one that is not UTF-8, one more than three folders down,
   and anything reached through a link that leads out of the project.
-- Past 64 commands, the rest. The list runs in alphabetical order.
+- Past 64 commands, the rest: the panel keeps the first 64 by name, then puts
+  them in order of use.
 
 Codex and omp cards, a card on another machine, a plain terminal and a teammate
 nested under its lead show no project commands.
@@ -444,7 +458,7 @@ window, and each device has its own **Forget**.
 
 On iPhone and iPad, the slim bar at the top of the list shows how many agent
 cards match your [search](#searching) and how many of those need you. From
-iOS 26 the cards blur as they scroll under it and under the bar at the foot. It counts
+iOS 26 the cards blur as they scroll under it. On every iOS they blur under the bar at the foot. The top bar counts
 before filtering by state and leaves out plain terminals.
 
 At the foot of the list, tap **Filter** to see counts for All, Needs you,
@@ -519,7 +533,7 @@ The row says what stands in the way:
 | `Another panel holds mobile access.` | Another process holds `phones.lock` in `~/.config/agents-sidebar`; turn the setting off and on once it has gone |
 | `The phone gateway is not running.` | The panel cannot reach the phone gateway, so it serves no device; the row comes back by itself when the gateway starts |
 | `The phone gateway and the panel are of different versions.` | The two do not speak the same protocol, and the panel refuses every device's request until they do |
-| `Another panel serves mobile devices.` | A second panel is running and holds the link to the phone gateway; this one serves no device |
+| `Another panel serves mobile devices.` | A second panel is running and holds the link to the phone gateway; this one serves no device. It tries to take the link over every second, and once the other panel exits it serves devices and the line clears by itself. If the takeover fails, `daemon.log` says why |
 | `Suspended: the pairing records were not saved.` | A write of the pairing records failed. No device gets through, but the panel port stays held and the paired devices stay listed; the gateway tries the write again every 10 seconds, the row says for how long, and mobile access comes back by itself once a write lands |
 | `Suspended: resetting this Mac's identity.` | A Reset is under way: it has closed every port and forgotten every paired device, and the row reads so until the records save; see **Reset this Mac's identity…** below |
 | `Suspended: the phone gateway is stopping.` | The phone gateway is stopping and closes its ports. A stop that did not finish holds this line, with no device listed, until the next turn on |
@@ -697,8 +711,9 @@ device, and it asks again when you come back. While the app is in front, iOS
 does not dim or lock the screen.
 
 The unlock button sits under the lock message in the middle of the screen.
-Behind it, the app blurs the last session list and covers it with a light
-veil. You cannot tap the cards or read them with VoiceOver. The app keeps
+Behind it, the app blurs the last session list and covers it with a faint
+veil of the list's background colour.
+You cannot tap the cards or read them with VoiceOver. The app keeps
 that snapshot in memory only. Before it has a list, it shows grey shapes.
 
 **Acting from the phone.** Tap a card to open its tray. On iPhone the sheet
@@ -760,9 +775,9 @@ Mac takes them, and leave one only when they fail:
 | The note reads | What happened |
 |---|---|
 | `sending Close` | The request is on its way |
-| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before most actions run, so look at the Mac for the result; an answer, such as Yes or an option, it confirms only once its keys are in the pane. The note goes after 4 seconds |
+| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before most actions run, so look at the Mac for the result. It confirms an answer, such as Yes or an option, and a reply or slash command to a Claude Code card only once their keys are in the pane. The note goes after 4 seconds |
 | `/compact not sent: it is waiting on you`, `Yes not sent: another permission prompt stands now` | The Mac declined, in the words the panel uses for it |
-| `Yes may have happened: the phone can't read the Mac's answer (HTTP 504, "the answer was still being typed after 5 s").` | The Mac was still typing the answer's keys after 5 seconds, and goes on typing them. Look at the Mac |
+| `Yes may have happened: the phone can't read the Mac's answer (HTTP 504, "the answer was still being typed after 5 s").` | The Mac was still typing the answer's keys after 5 seconds, and goes on typing them. For a reply or slash command the Mac's words are `the prompt was still being typed after 5 s`. Look at the Mac |
 | `Play sounds failed on the Mac: could not save settings to …` | The Mac tried to save a setting and could not |
 | `Rebuild not sent: The Mac's panel is not running.` | The request never reached the panel, so nothing happened. Retry sends it again |
 | `Close not sent: The Mac's panel is not running. Confirm Close again to send it.` | The request never reached the panel. Close and `/clear` require another confirmation in More. Stop, Switch to and Update require another hold. None offers Retry |
@@ -823,12 +838,19 @@ most 256 KiB the daemon types `@"<path>"` and a space into the session's
 prompt, and Claude Code reads the image when you send the prompt. For a larger
 photo it pastes the path alone, as one bracketed paste, and Claude Code shows
 the image as `[Image #1]` as soon as it arrives. Neither presses Enter: add
-your words and send it from the Mac or with **Reply**. The Mac takes only a baseline JPEG with no
+your words and send the prompt at the Mac, or in the card's terminal when the
+session runs in the Mac's tmux. The path counts as unsent text, so the Mac
+refuses the phone's **Reply** while the prompt holds it.
+The Mac takes only a baseline JPEG with no
 metadata but a colour profile of at most 64 KiB, up to 3 MiB and 2576 pixels a
 side, one at a time per device, and refuses a photo, in the words the note shows, for:
 
 - a photo folder that already holds 2000 photos, or one this photo would take
   past 1 GiB: `the Mac's photo folder is full`, until the oldest pass 7 days
+- a disk with no room left for the photo: `the Mac's disk is full`
+- a photo folder the Mac cannot open safely, such as one reached through a
+  link, not yours, or with a mode other than 0700: `the Mac's photo folder is
+  not safe to write`
 
 - a Codex or omp session, since no one has measured what `@` does there, or a
   session on another machine, which cannot read a file on this Mac
@@ -873,11 +895,15 @@ photo. **Draw** adds orange strokes. Tap **Text**, tap where the words
 go, type and tap **Done**. In **Text**, drag the words to move them or
 tap them to edit them. **Cancel** drops the edit. In **Draw**, a drag
 over the words draws a stroke unless you already have 12 text items.
-Then it moves the words. **Undo** removes the last stroke or text you
+Then it moves the words. The camera warns at its other limits: up to 80
+characters and 3 lines in a text item, up to 200 strokes, and a stroke of
+more than 2,000 points thinned to 2,000. **Undo** removes the last stroke or text you
 added. **Retake** drops the shot.
 
 **Put in prompt** sends the JPEG, with your marks drawn in, to the card
-named at that tap. If the card can no longer take a shot, the button dims
+named at that tap. The gateway keeps the shot in
+`~/Library/Application Support/agents-sidebar/phone-shots`, which it counts
+apart from `phone-photos`. If the card can no longer take a shot, the button dims
 and the camera says why. **Full size** works as for **Send photo** and
 turns off again after each upload starts. The live view comes back at once.
 The shutter still works during an upload. The phone sends
@@ -891,17 +917,20 @@ switch cards. **Terminal** opens that shot's session when the card has a
 tmux pane. On other cards use the terminal on the Mac.
 
 - **Sending** shows how much has gone. A refusal offers **Retake**.
-  The Mac refuses a shot with `the Mac's photo folder is full` if it
-  already holds 2,000 shots or the new shot would take them past 1 GiB.
+  The Mac refuses a shot with `the Mac's photo folder is full` if
+  `phone-shots` already holds 2,000 shots or the new shot would take them past 1 GiB.
   If the strip says the shot may be in the prompt, look in the terminal
   before trying again. **Send** stays dimmed while the Mac is unsure.
 - **In the prompt** means you still need to submit it. Add any words in
-  the terminal. Tap **Send** on the strip or press Enter at the Mac or
-  in the phone's terminal. **Send** presses Enter once. It submits
-  whatever the prompt holds, even if you changed or removed the shot.
+  the terminal, then press Enter at the Mac or in the phone's terminal.
+  **Send** presses Enter once, but the Mac refuses it while the prompt
+  holds text you have not sent, and the shot's path is such text. The
+  camera then says `Send not sent:` and the Mac's reason.
 - **Send** dims while Claude works, waits on
   you or has another program in front. It also dims in vim NORMAL mode
-  or when the Mac cannot tell whether Claude is working.
+  or when the Mac cannot tell whether Claude is working. It dims too once
+  the session stops reporting to the camera, and the strip then says
+  `In the prompt. The session stopped reporting; send it at the Mac or from the terminal`.
 - If you submit a shot while Claude works, it waits in Claude Code's
   queue. The strip says
   `Queued behind Claude's turn; it goes when the turn ends. If it does not, look at the terminal`.
@@ -917,12 +946,16 @@ tmux pane. On other cards use the terminal on the Mac.
   If the session stops reporting or the Mac loses track of the shot,
   follow the turn in the terminal.
 
-Once the Mac accepts **Send**, the key stays dimmed until the Mac reports
+The Mac accepts **Send** only when nothing says the prompt holds unsent
+text: the session's mod reports an empty box, or has filed no report, as in a
+session started before the install that has not run `/reload-plugins`.
+**Send** then submits whatever the prompt holds. Once the Mac accepts
+**Send**, the key stays dimmed until the Mac reports
 the shot or 10 seconds pass. Before typing Enter the Mac reads the pane
 again, just as it does before typing a photo's path. A question may have
 opened, or the Mac may be unable to read the terminal or the prompt's vim
-mode. It can refuse even where Enter at the Mac would land. By then the
-phone has its reply, so that refusal appears only in `daemon.log`. If the
+mode. It can refuse even where Enter at the Mac would land. The Mac still
+answers the phone that it took the Enter, so that refusal appears only in `daemon.log`. If the
 strip still says **In the prompt**, check the pane. **Reply** and the
 slash commands in **More** type without that extra read.
 
@@ -1315,6 +1348,7 @@ from a Claude card, from the phone or from a banner's button, nor for
 Cmd+Enter on the card. This also applies to the Mac card's `/compact`,
 `/rotate`, `/clear` and project slash commands, to a phone reply or command
 and to Reply on a finished turn's banner. None of them sends the draft.
+A phone's photo or camera shot still goes into that text.
 On the Mac, the pane comes forward when you answer from a card, press
 Cmd+Enter, choose a command or use a banner's button or Reply.
 On the phone, the card opens its terminal if the session runs in the Mac's
@@ -2085,8 +2119,7 @@ no row of its own: the words on its line stop short of it. A card with
 neither line is the one exception, and gets a line made for the pill. A teammate's ports
 join its card's pill. A listener no card holds is not shown. The compact
 panel's cards are a name and a state, so they show no pill ([A narrow
-panel](#a-narrow-panel)). Nor does a card that asks you a question, which shows
-only its name, the question and the answers: its pill comes back once you
+panel](#a-narrow-panel)). Nor does a card that asks you a question: its pill comes back once you
 answer, and a popover open when the question came closes. The focus goes to
 the card if the panel had the keyboard, and stays in the pane you type in if not.
 A question that lands in the moment right after you switch to the pane comes

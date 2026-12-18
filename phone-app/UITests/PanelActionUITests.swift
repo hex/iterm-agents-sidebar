@@ -241,14 +241,7 @@ final class PanelActionUITests: XCTestCase {
         try await until("the Order menu", upTo: .seconds(10)) { byName.exists && byName.isHittable }
         byName.tap()
         try await until("the Order menu to close", upTo: .seconds(10)) { !byName.isHittable }
-        // Project commands: Confirm before sending turned off while the commands show, then the commands turned off,
-        // which leaves Confirm before sending faint and out of reach.
-        let confirm = app.switches["Confirm before sending"]
-        scroll(list, until: confirm, in: app)
-        XCTAssertEqual(confirm.value as? String, "1")
-        XCTAssertTrue(confirm.isEnabled, "Confirm before sending is out of reach while the commands show")
-        try await touch(confirm.switches.firstMatch, in: app)
-        try await until("Confirm before sending to read off", upTo: .seconds(10)) { confirm.value as? String == "0" }
+        // Project commands turned off.
         let commands = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project commands")).firstMatch
         scroll(list, until: commands, in: app)
         XCTAssertEqual(commands.value as? String, "Menu and card")
@@ -258,7 +251,6 @@ final class PanelActionUITests: XCTestCase {
         commandsOff.tap()
         try await until("the Project commands menu to close", upTo: .seconds(10)) { !commandsOff.isHittable }
         try await until("Project commands to read Off", upTo: .seconds(10)) { commands.value as? String == "Off" }
-        try await until("Confirm before sending to be out of reach", upTo: .seconds(10)) { !confirm.isEnabled }
         let history = app.buttons["settings.history"]
         scroll(list, until: history, in: app)
         try await touch(history, in: app)

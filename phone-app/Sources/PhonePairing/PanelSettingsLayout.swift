@@ -50,19 +50,15 @@ public enum PanelGuide: Equatable, Sendable {
     }
 }
 
-/// What an option row needs before it applies, as page.html's settingOn reads it: a switch that is on, or a pick that is
-/// not "off". A setting the Mac's answer lacks is neither.
+/// What an option row needs before it applies, as page.html's settingOn reads it: a switch that is on. A setting the
+/// Mac's answer lacks is not.
 public enum PanelSettingNeed: Equatable, Sendable {
     case switchOn(PanelToggle)
-    /// project_commands at any place but off.
-    case projectCommandsNotOff
 
     public func isMet(in values: [String: PanelSetting]) -> Bool {
         switch self {
         case let .switchOn(toggle):
             if case let .toggle(_, on)? = values[toggle.rawValue] { return on }
-        case .projectCommandsNotOff:
-            if case let .projectCommands(place)? = values["project_commands"] { return place != .off }
         }
         return false
     }

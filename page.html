@@ -901,16 +901,29 @@
   }
   .menu button:hover :is(.cmd-go, .cmd-n) { color: inherit; opacity: .8; }
   .menu button.cmd-back { color: var(--dim); }
-  /* Armed by a first click: the second types it. */
-  .menu button.cmd-armed { background: var(--hot); color: var(--accent-ink); }
-  .menu button.cmd-armed .cmd-go { color: inherit; }
+  /* The list's filter: the menu's own type on a quiet fill like the search
+     field's, across the menu inside its padding without widening it. */
+  .menu .cmd-filter {
+    width: 0; min-width: 100%; height: 26px; margin: 2px 0 4px; padding: 0 9px;
+    border: 0; border-radius: 6px; outline: 0; background: var(--card); box-shadow: 0 0 0 1px var(--card-border);
+    color: var(--fg); font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: -.02em;
+    -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text;
+  }
+  .menu .cmd-filter:focus {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent), 0 0 0 3px color-mix(in srgb, var(--fg) 7%, transparent);
+  }
+  .menu .cmd-filter::placeholder { color: var(--dim); }
+  .menu .cmd-filter::-webkit-search-cancel-button { display: none; }
+  .menu .cmd-none { padding: 6px 9px; font: 400 12.5px/normal -apple-system, sans-serif; color: var(--dim); }
   /* The list fades at its foot, so a cut that falls between two items
-     still reads as more below. */
+     still reads as more below; a list that fits whole, as a filter can
+     leave it, does not fade. */
   .menu .cmd-scroll {
     display: flex; flex-direction: column; max-height: 196px; overflow-y: auto;
     -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
     mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
   }
+  .menu .cmd-scroll.whole { -webkit-mask-image: none; mask-image: none; }
   button.row {
     /* center, not baseline: an SVG's baseline is its bottom edge, so an
        icon aligned that way rides high against the text's optical centre,
@@ -1404,8 +1417,6 @@
   li.line.card > .cmd-chips {
     display: flex; gap: 5px; min-width: 0; margin: 0 10px 7px; padding-top: 6px;
     border-top: 1px dotted var(--card-border);
-    /* An armed chip keeps its words whole up to the row's width, which can push its neighbours past the edge. */
-    overflow: hidden;
   }
   li.line.card > .cmd-chips > .cmd-chip {
     flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1415,10 +1426,6 @@
   }
   li.line.card > .cmd-chips > .cmd-chip:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
   li.line.card > .cmd-chips > .cmd-chip .cmd-go { color: var(--dim); margin-left: 1px; }
-  li.line.card > .cmd-chips > .cmd-chip.armed {
-    flex: none; max-width: 100%; background: var(--hot); color: var(--accent-ink); font-weight: 600;
-  }
-  li.line.card > .cmd-chips > .cmd-chip.armed .cmd-go { color: inherit; }
   li.line.card > .cmd-chips > .cmd-chip.more { flex: none; color: var(--dim); font-family: -apple-system, sans-serif; }
   li.line.card > .resume:disabled { opacity: .5; }
   /* Why a command from the menu was not typed, under the card it was meant
@@ -3640,22 +3647,6 @@ function remoteRefusalLine(row) {
 // rest as the menu's list.
 const CARD_COMMANDS_MAX = 3;
 
-// The project command on a card that a first click armed, as "<session>\n<name>", until its second click types
-// it or COMMAND_ARMED_MS pass. Kept apart from the frame, which repaints the card every two seconds.
-let armedCommand = null;
-let commandDisarm = null;
-const COMMAND_ARMED_MS = 4000;
-
-// Whether a project command takes a second click, the first arming it in place.
-function commandsConfirm() {
-  return SETTINGS?.project_commands_confirm !== false;
-}
-
-// What an armed command's chip or item says it will do on the second click.
-function armedWords(command) {
-  return `${command.takes_argument ? "Type" : "Run"} /${command.name}`;
-}
-
 // An idle card's project commands as chips under it. A working card shows none: what a chip types would wait
 // behind its turn, and the row would come and go with every turn.
 function commandChips(row, group) {
@@ -3664,29 +3655,15 @@ function commandChips(row, group) {
   const box = Object.assign(document.createElement("div"), {className: "cmd-chips"});
   const shown = commands.length > CARD_COMMANDS_MAX ? commands.slice(0, CARD_COMMANDS_MAX - 1) : commands;
   for (const command of shown) {
-    const key = `${row.session_id}\n${command.name}`;
-    const armed = armedCommand === key;
-    const chip = Object.assign(document.createElement("button"), {
-      type: "button", className: armed ? "cmd-chip armed" : "cmd-chip",
-      textContent: armed ? armedWords(command) : `/${command.name}`});
+    const chip = Object.assign(document.createElement("button"),
+                               {type: "button", className: "cmd-chip", textContent: `/${command.name}`});
     if (command.takes_argument) {
       chip.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
     }
     chip.dataset.tip = commandTip(row, command);
     on(chip, "click", event => {
       event.stopPropagation();
-      clearTimeout(commandDisarm);
-      if (commandsConfirm() && armedCommand !== key) {
-        armedCommand = key;
-        commandDisarm = setTimeout(() => {
-          armedCommand = null;
-          render(LATEST, false, true);
-        }, COMMAND_ARMED_MS);
-      } else {
-        armedCommand = null;
-        sendCommand(row, command);
-      }
-      render(LATEST, false, true);
+      sendCommand(row, command);
     });
     box.append(chip);
   }
@@ -4499,32 +4476,19 @@ function menuFor(row, group, listOpen = false) {
   menu.setAttribute("role", "menu");
 
   // A project command's item: its name, an ellipsis when it takes an argument, and its description as the tip.
-  // With confirming on, the first click arms it, saying so in place, and the second types it.
+  // A click types it and closes the menu.
   const commandItem = command => {
     const item = document.createElement("button");
     item.type = "button";
     item.setAttribute("role", "menuitem");
     item.className = "cmd-item";
-    const words = armed => {
-      item.replaceChildren(Object.assign(document.createElement("span"),
-                                         {className: "cmd-m", textContent: armed ? armedWords(command) : `/${command.name}`}));
-      if (command.takes_argument) {
-        item.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
-      }
-    };
-    words(false);
+    item.append(Object.assign(document.createElement("span"), {className: "cmd-m", textContent: `/${command.name}`}));
+    if (command.takes_argument) {
+      item.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
+    }
     item.dataset.tip = commandTip(row, command);
     item.addEventListener("click", event => {
       event.stopPropagation();
-      if (commandsConfirm() && !item.classList.contains("cmd-armed")) {
-        item.classList.add("cmd-armed");
-        words(true);
-        setTimeout(() => {
-          item.classList.remove("cmd-armed");
-          words(false);
-        }, COMMAND_ARMED_MS);
-        return;
-      }
       sendCommand(row, command);
       closeMenu();
     });
@@ -4532,7 +4496,7 @@ function menuFor(row, group, listOpen = false) {
   };
 
   // The list in the menu's own place, as a 380 px panel has no room for a submenu beside it; its first
-  // item goes back.
+  // item goes back, and the field under it filters the list and has the keyboard.
   let main = null;
   const showList = () => {
     main = main || [...menu.childNodes];
@@ -4544,11 +4508,47 @@ function menuFor(row, group, listOpen = false) {
       menu.replaceChildren(...main);
       menu.querySelector("button").focus();
     });
+    const filter = Object.assign(document.createElement("input"),
+                                 {type: "search", className: "cmd-filter", placeholder: "Filter", autocomplete: "off",
+                                  spellcheck: false});
+    filter.setAttribute("aria-label", `Filter ${row.label}'s commands`);
     const list = Object.assign(document.createElement("div"), {className: "cmd-scroll"});
-    list.append(...(row.commands || []).map(commandItem));
-    menu.replaceChildren(back, list);
+    // Whether the list fits whole, read after each layout: the list grows and shrinks with the filter.
+    new ResizeObserver(() => list.classList.toggle("whole", list.scrollHeight <= list.clientHeight)).observe(list);
+    const commands = (row.commands || []).map(command => ({command, item: commandItem(command)}));
+    // The commands whose name or description holds the field's text, in any letter case, in the frame's order.
+    let kept = commands;
+    const narrow = () => {
+      const text = filter.value.toLowerCase();
+      kept = commands.filter(({command}) => command.name.toLowerCase().includes(text)
+                                            || (command.description || "").toLowerCase().includes(text));
+      list.replaceChildren(...(kept.length ? kept.map(({item}) => item)
+        : [Object.assign(document.createElement("div"), {className: "cmd-none", textContent: "No command matches"})]));
+      if (menu.isConnected) refitMenu(menu);
+    };
+    filter.addEventListener("input", narrow);
+    // Return types the first command kept once there is text to keep it by; ArrowDown goes to it. Escape empties
+    // the field, and only an empty field lets it on to the document, which closes the menu.
+    filter.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (!filter.value || !kept.length) return;
+        sendCommand(row, kept[0].command);
+        closeMenu();
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        kept[0]?.item.focus();
+      } else if (event.key === "Escape" && filter.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        filter.value = "";
+        narrow();
+      }
+    });
+    list.append(...commands.map(({item}) => item));
+    menu.replaceChildren(back, filter, list);
     if (menu.isConnected) refitMenu(menu);
-    back.focus();
+    filter.focus();
   };
 
   items.forEach(({label, hint, destructive, run, head, command, count, section: inSection}, i) => {
@@ -4711,7 +4711,8 @@ function openMenuAt(menu, li, event, key) {
   menu.style.transformOrigin = up ? "bottom left" : "";
   openMenu = menu;
   openMenuKey = key;
-  menu.querySelector("button").focus();
+  // A command list opens with its filter holding the keyboard, any other menu with its first item.
+  (menu.querySelector(".cmd-filter") || menu.querySelector("button")).focus();
 }
 
 // A floating menu that grew in place past the panel's foot moves up until its last item is in reach.
@@ -9639,8 +9640,6 @@ const SETTING_ROWS = [
   {k: "project_commands", label: "Project commands",
    choices: [["off", "Off"], ["menu", "In the card's menu"], ["card", "On the card"], ["both", "Menu and card"]],
    note: "A Claude Code card offers the slash commands its project defines in .claude/commands and .claude/skills, read from those folders once a minute. A click types the command into that session; one that takes an argument is typed without Return and its pane brought forward."},
-  {k: "project_commands_confirm", label: "Confirm before sending", needs: "project_commands",
-   note: "The first click arms the command and says so in place; the second types it."},
 ];
 
 // Whether a setting another row needs is on: a switch that is, or a pick that is not "off".

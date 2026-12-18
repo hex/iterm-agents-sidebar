@@ -18,7 +18,7 @@ gateway has none. The README has the short version.
 | `~/.claude/settings.json` | The statusline bridge, below |
 | `~/.codex/hooks.json` and `~/.codex/config.toml` | The Codex hooks and the task tools' MCP server, below |
 | `~/.omp/agent/extensions/agents-sidebar.ts` | The omp extension, below. A profile or a moved agent directory puts it elsewhere |
-| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per session for linked cards, below |
+| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per Claude Code session: the files of linked cards, below, and in every session the mod's report of whether its prompt box holds unsent text, and the camera's shot files |
 | `~/.local/share/agents-sidebar/python/<sha256>` | The phone gateway's Python, CPython 3.12.16 from python-build-standalone. When that Python is not there yet, the install downloads it, about 25 MB that unpack to 73 MB, from the address in `gateway-runtime.pin` and checks it against the sha256 there. A failed fetch or check stops the install before it changes anything else |
 | `~/.local/share/agents-sidebar/gateway/<digest>` | A copy of the gateway's files, and `current`, a link to the copy launchd runs |
 | `~/Library/LaunchAgents/com.hexul.agents-sidebar.gateway.plist` | The gateway's LaunchAgent, with `RunAtLoad` and `KeepAlive`: the install loads it, and launchd starts the gateway then, at each login, and again whenever it stops |
@@ -209,8 +209,10 @@ every open link and unties every partnership.
 Linking two cards (see `docs/usage.md`) goes through files, never through a
 terminal. Each agent session has its own folder,
 `~/.claude/agents-sidebar-links/<its session id>/`, open only to you. Every
-link file there is `0600`, except the mod's `ready`, which holds only the
-session id. The panel writes a link's ask or delivery there as
+link file there is `0600`, except three the mod writes. `ready` holds only the
+session id. `task-tools.json` and `shot-tools.json` hold the session id and
+the names of the mod's tools, or the error that refused them. The panel
+writes a link's ask or delivery there as
 `ask-<link>.json`. The agent's side takes it by renaming it to
 `taken-<link>.json`, so it runs once, and never after its `expires` time, 30
 minutes after the ask. The panel refuses a session id that is not a plain
@@ -342,11 +344,11 @@ Uninstall first boots the phone gateway's LaunchAgent out and waits, up to
 the gateway's Python and copies, and the link folder under
 `~/.local/share/agents-sidebar`, and the whole
 `~/Library/Application Support/agents-sidebar`, which holds the photos
-paired devices sent. When that folder, `~/Library` or
+paired devices sent and their camera shots, in `phone-shots`. When `agents-sidebar`, `~/Library` or
 `~/Library/Application Support` is a link, not a folder, or not yours,
 uninstall leaves it, and the `photos` line says so. A gateway still loaded
-after the 10 seconds keeps its files, the photos, the paired devices, this
-Mac's phone key and `gateway.log`, and the `gateway` line names them; the
+after the 10 seconds keeps its files, the photos and camera shots, the paired devices, this
+Mac's phone key and `gateway.log`, and the `gateway` line names all but the shots; the
 uninstall runs its other steps and exits with status 1, and running
 `./uninstall.sh` from the checkout once more tries again. Started from
 Settings, it writes that line to its log, and the card does not change.

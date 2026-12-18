@@ -714,7 +714,6 @@ def check(env, done, received, calls):
         ("/settings", {"sheet_folds": []}, 200),
         ("/settings", {"context_threshold": 60}, 200),
         ("/settings", {"order": "name"}, 200),
-        ("/settings", {"project_commands_confirm": False}, 200),
         ("/settings", {"project_commands": "off"}, 200),
         ("/reopen", {"kind": "claude", "path": "/Users/example/notes", "conversation": REOPENED}, 200),
         ("/github", {"page": "repository"}, 200),
@@ -765,7 +764,7 @@ def check(env, done, received, calls):
     assert (saved["sound"], saved["order"]) == (False, "name"), env.settings.read_text()
     assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, [], 60), \
         env.settings.read_text()
-    assert (saved["project_commands"], saved["project_commands_confirm"]) == ("off", False), env.settings.read_text()
+    assert saved["project_commands"] == "off", env.settings.read_text()
     assert env.taken == list(STEPS), env.taken
 
 

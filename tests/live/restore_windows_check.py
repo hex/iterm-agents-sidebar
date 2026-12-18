@@ -14,7 +14,7 @@ should any other offer stand. Then it compares each restored window's split tree
 pane's directory with the saved ones, and checks that a second Restore is refused. It closes only the windows whose
 ids the restore answer names, the ones Restore made; any other new window stays open and is printed. It removes its
 scratch folder, and exits non-zero when a check fails, when it stops before restoring, or when it crashes. The windows
-open in the default profile, so a default profile whose command attaches tmux raises iTerm2's dialog in each.
+open in the default profile with its command turned off, so each pane starts a login shell even when that command attaches tmux.
 """
 import asyncio
 import json

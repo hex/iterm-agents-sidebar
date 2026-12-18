@@ -2224,9 +2224,11 @@ def test_a_claude_card_carries_its_projects_own_commands(monkeypatch, tmp_path):
 
 
 def test_with_project_commands_off_no_project_is_read_and_no_card_carries_any(monkeypatch, tmp_path):
+    """Nor is the prompt history read."""
     sidebar.SETTINGS_FILE.write_text(json.dumps({"project_commands": "off"}))
     read = []
     monkeypatch.setattr(sidebar.project_commands, "scan", lambda path: read.append(path) or [])
+    monkeypatch.setattr(sidebar.command_use.CommandUse, "read", lambda use: read.append(use.path) or 0)
     b = bridge(monkeypatch, [])
     monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
     session = ClaudeInAProject()
@@ -2235,6 +2237,60 @@ def test_with_project_commands_off_no_project_is_read_and_no_card_carries_any(mo
     rows = asyncio.run(b.read_sessions())
     [card] = sidebar.snapshot(rows)["groups"][0]["rows"]
     assert (read, "commands" in card) == ([], False)
+
+
+def prompted(project, display):
+    """One line of Claude Code's prompt history, for a prompt typed in `project`."""
+    return json.dumps({"display": display, "pastedContents": {}, "project": project, "sessionId": "c9",
+                       "timestamp": 1789480900000}) + "\n"
+
+
+def command_names(b):
+    """The names of the commands the one card carries, in its order, after a reading."""
+    [card] = sidebar.snapshot(asyncio.run(b.read_sessions()))["groups"][0]["rows"]
+    return [command["name"] for command in card["commands"]]
+
+
+def test_a_cards_commands_come_most_used_in_its_folder_first(monkeypatch, tmp_path, prompt_history_of_the_test):
+    """Counted from Claude Code's prompt history: a use in another folder counts for nothing there, commands used as
+    often keep their order by name, and a command typed since the last reading moves up at the next."""
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    (tmp_path / "project" / ".claude" / "commands" / "build.md").write_text("---\ndescription: Build it\n---\n")
+    b.app = one_session(session)
+    prompt_history_of_the_test.write_text(prompted(session.path, "/draft-notes") * 2
+                                          + prompted(str(tmp_path / "elsewhere"), "/build") * 9
+                                          + prompted(session.path, "build the app"))
+    [card] = sidebar.snapshot(asyncio.run(b.read_sessions()))["groups"][0]["rows"]
+    assert card["commands"] == [
+        {"name": "draft-notes", "description": "Draft the release notes", "takes_argument": False},
+        {"name": "build", "description": "Build it", "takes_argument": False},
+        {"name": "db:migrate", "description": "Run migrations", "takes_argument": True}]
+    with open(prompt_history_of_the_test, "a", encoding="utf-8") as history:
+        history.write(prompted(session.path, "/db:migrate add-users") * 3)
+    assert command_names(b) == ["db:migrate", "draft-notes", "build"]
+
+
+def test_a_history_that_cannot_be_read_is_said_once_and_the_cards_keep_their_order(monkeypatch, tmp_path,
+                                                                                  prompt_history_of_the_test):
+    """Its lines that are not prompts are counted in daemon.log, never quoted."""
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    b.app = one_session(session)
+    prompt_history_of_the_test.write_text(prompted(session.path, "/draft-notes") + "a secret pasted alone\n")
+    assert command_names(b) == ["draft-notes", "db:migrate"]
+    prompt_history_of_the_test.unlink()
+    prompt_history_of_the_test.mkdir()
+    assert command_names(b) == ["draft-notes", "db:migrate"]
+    assert command_names(b) == ["draft-notes", "db:migrate"]
+    logged = [line.split(" ", 2)[2] for line in (tmp_path / "daemon.log").read_text().splitlines()]
+    assert logged == [f"1 lines of {prompt_history_of_the_test} not read",
+                      f"command use not read from {prompt_history_of_the_test}: "
+                      f"[Errno 21] Is a directory: '{prompt_history_of_the_test}'"]
 
 
 def test_a_projects_commands_are_read_once_a_minute(monkeypatch, tmp_path):
