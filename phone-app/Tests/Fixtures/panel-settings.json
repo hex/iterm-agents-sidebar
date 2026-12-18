@@ -22,6 +22,12 @@
       "attention",
       "hand"
     ],
+    "project_commands" : [
+      "off",
+      "menu",
+      "card",
+      "both"
+    ],
     "provider_mark" : [
       "tag",
       "corner",
@@ -84,7 +90,8 @@
     "tab_colour",
     "links",
     "commit_heatmap",
-    "codex_memory_note"
+    "codex_memory_note",
+    "project_commands_confirm"
   ],
   "whole_numbers" : {
     "context_threshold" : [

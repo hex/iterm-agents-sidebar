@@ -1,5 +1,7 @@
 # Remote Control Kept Across Switches Implementation Plan
 
+> The panel dropped Keep remote control on 2026-12-02: it no longer turns Remote Control back on after a switch. The mark on a card stays.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** After the panel switches accounts, Claude sessions that had Remote Control on get it back once idle (experimental setting, off by default), and every Claude card shows whether its session has Remote Control on.

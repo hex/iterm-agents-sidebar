@@ -37,14 +37,14 @@ private let fixtures: [(String, Sent)] = {
         ("update", bytes(.update)),
         ("statusline", bytes(.installStatusline)),
         ("tab-status", bytes(.handOverTabStatus)),
-        ("context", bytes(.context("w0t0p0:SESSION"))),
+        ("context", bytes(.context(session))),
         ("past", bytes(.past)),
         ("activity", bytes(.activity)),
         ("reopen-cs", bytes(.reopen(pastRows[0]))),
         ("reopen-claude", bytes(.reopen(pastRows[1]))),
         ("stop-port", bytes(.stopPort(listener))),
         ("open-port", bytes(.openPort(listener))),
-        ("link", bytes(.link(from: "w0t0p0:SESSION", to: "w0t1p0:OTHER"))),
+        ("link", bytes(.link(from: session, to: PanelSessionID("w0t1p0:OTHER")!))),
         ("untie", bytes(.untie(pane: "w0t0p0:SESSION"))),
         ("review", bytes(.review(pane: "w0t0p0:SESSION"))),
         ("github", bytes(.github(.releases))),
@@ -80,7 +80,7 @@ private let everySetting: [PanelSetting] = {
         + PanelNumber.allCases.map { .number($0, numbers[$0]!) }
         + PanelNameList.allCases.map { .names($0, lists[$0]!) }
         + [.order(.attention), .providerMark(.corner), .shellFont(.mono), .cardStyle(.air), .cardAnatomy(.name),
-           .historyTab(.activity)]
+           .historyTab(.activity), .projectCommands(.menu)]
 }()
 
 /// The settings a device may save, by kind, with each number's range and each choice's values.
@@ -101,6 +101,7 @@ private func settingsSchema() throws -> Data {
             "card_style": PanelCardStyle.allCases.map(\.rawValue),
             "card_anatomy": PanelCardAnatomy.allCases.map(\.rawValue),
             "history_tab": PanelHistoryTab.allCases.map(\.rawValue),
+            "project_commands": PanelProjectCommandsPlace.allCases.map(\.rawValue),
         ],
     ]
     return try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys, .prettyPrinted]) + Data("\n".utf8)
@@ -114,7 +115,7 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
     let keys = everySetting.map(\.key)
     #expect(Set(keys).count == keys.count)
     #expect(keys.count == PanelToggle.allCases.count + PanelWholeNumber.allCases.count + PanelNumber.allCases.count
-        + PanelNameList.allCases.count + 6)
+        + PanelNameList.allCases.count + 7)
 }
 
 @Test func thePanelRequestFixturesAreTheBytesThisDeviceSends() throws {
@@ -188,8 +189,8 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     }
     try expectAnswer("accounts-read", PanelRequest.readAccounts, PanelAccountChange(id: nil, name: "accounts"))
     try expectAnswer("tab-status", PanelRequest.handOverTabStatus, PanelHandOver(removed: 3))
-    try expectAnswer("link", PanelRequest.link(from: "a", to: "b"), .partnership)
-    try expectAnswer("context", PanelRequest.context("s"), PanelContextRead(json: Data(#"{"rows":[]}"#.utf8)))
+    try expectAnswer("link", PanelRequest.link(from: PanelSessionID("a")!, to: PanelSessionID("b")!), .partnership)
+    try expectAnswer("context", PanelRequest.context(PanelSessionID("s")!), PanelContextRead(json: Data(#"{"rows":[]}"#.utf8)))
     try expectAnswer("past", PanelRequest.past, PanelPastReading(rows: pastRows))
     let report = PanelRequest.activity.read(try answer("activity"))
     guard case let .answered(read) = report else { Issue.record("activity reads as \(report)"); return }
@@ -197,7 +198,7 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     #expect(fields.keys.sorted() == activityKeys)
     let allKeys = Set(PanelToggle.allCases.map(\.rawValue) + PanelWholeNumber.allCases.map(\.rawValue)
         + PanelNumber.allCases.map(\.rawValue) + PanelNameList.allCases.map(\.rawValue)
-        + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab"])
+        + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands"])
     #expect(settingKeys(PanelRequest.settings.read(try answer("settings-read"))) == allKeys)
     let one = PanelRequest.settings.read(try answer("settings-save-one"))
     #expect(settingKeys(one) == allKeys)

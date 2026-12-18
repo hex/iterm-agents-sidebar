@@ -28,6 +28,7 @@ import phone_records
 import phone_runtime
 import phone_tailnet
 import sidebar
+from gateway_peer import StandInLaunchd
 from test_integration import server_message
 from test_phone import pairing_certificate, request_head, status_data
 from test_phone_qr import read_back
@@ -95,7 +96,9 @@ async def switch_at(tmp_path, monkeypatch, status=None, tailscale=True, panel_po
     env.presence = sidebar.Presence(lambda: env.presence_changed(), env.logs.append)
     env.presence_changed = lambda: None
     env.app.phone_on.value = True
-    env.listener = sidebar.LeaseListener(env.server, env.presence, env.app.phone_on, env.logs.append, folder=env.folder)
+    # This process's DaemonLink is the gateway, so launchd names this process.
+    env.listener = sidebar.LeaseListener(env.server, env.presence, env.app.phone_on, env.logs.append,
+                                         StandInLaunchd(os.getpid()).job_pid, folder=env.folder)
     assert isinstance(await env.listener.start(), sidebar.LinkListening)
     env.link = phone_gateway.DaemonLink(env.folder, env.logs.append)
     said = env.link.changed
@@ -221,6 +224,23 @@ def test_phone_access_is_a_setting_that_defaults_off(tmp_path):
     assert sidebar.load_settings(path)["phone_access"] is False
     assert sidebar.save_settings({"phone_access": True}, path)["phone_access"] is True
     assert sidebar.load_settings(path)["phone_access"] is True
+
+
+def test_gateway_tries_the_app_then_both_homebrew_locations(tmp_path, monkeypatch):
+    from runpy import run_path
+
+    paths = run_path(phone_ports.__file__)["TAILSCALE_PATHS"]
+    assert paths == (Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+                     Path("/opt/homebrew/bin/tailscale"), Path("/usr/local/bin/tailscale"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    candidates = [tmp_path / str(i) for i in range(len(paths))]
+    monkeypatch.setattr(phone_ports, "TAILSCALE_PATHS", candidates)
+    for path in candidates:
+        path.touch(mode=0o600)
+    assert phone_ports.tailscale_binary() is None
+    for path in reversed(candidates):
+        path.chmod(0o700)
+        assert phone_ports.tailscale_binary() == path
 
 
 def test_the_phone_paths_of_a_test_are_its_own():
@@ -1412,6 +1432,7 @@ async def test_on_after_off_reads_tailscale_afresh_even_within_the_read_limit(tm
 class Quiet:
     def __init__(self, sidebar_app):
         self.sidebar = sidebar_app
+        self.typed_shots = {}
         self.frames = []
 
     def broadcast(self, frame):

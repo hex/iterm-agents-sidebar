@@ -1,5 +1,6 @@
 # ABOUTME: The whole gateway deployment against the real launchd, under a spare HOME and the test's own label:
 # ABOUTME: install starts the job on an appended, trimmed log, a changed copy restarts it on /hello, uninstall ends it.
+import asyncio
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+import sidebar
 from conftest import PRODUCTION_GATEWAY_LABEL
 from phone_gateway import PRESENCE_RETRY_MOST
 from test_install_gateway import FLAGS, checkout, share
@@ -171,6 +173,10 @@ def test_install_starts_the_gateway_under_launchd_a_new_copy_restarts_it_and_uni
     assert installed.returncode == 0, installed.stderr
     assert f"  ✓ gateway     started by launchd as {label}\n" in installed.stdout
     first_pid = wait_for(lambda: job_pid(label), 10, "a pid for the job")
+    # The daemon's own read of the job's pid, which LeaseListener admits on daemon.sock, names the same process.
+    read_logs = []
+    assert asyncio.run(sidebar.launchd_job_pid(f"{DOMAIN}/{label}", read_logs.append)) == first_pid
+    assert read_logs == []
     assert hello(home) == {"version": version}
     access, flags = stdout_open_flags(first_pid)
     # Measured 2026-11-29: "u" and 0x1000b. Read-write is what lets the gateway read the tail it keeps off fd 1.

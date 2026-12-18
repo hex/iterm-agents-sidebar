@@ -1,4 +1,4 @@
-# ABOUTME: Reads a Tailscale status object using the daemon's inherited environment.
+# ABOUTME: Reads a Tailscale status object using the gateway's inherited environment.
 # ABOUTME: Tells no answer from an answer with no status, never treating exit zero as proof; opens the download page.
 import json
 import subprocess

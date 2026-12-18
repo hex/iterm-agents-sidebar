@@ -38,7 +38,9 @@ same events, with no shared state. Cost: one more process per hook event.
 template and drops their hook unless it is added to the chezmoi source. Their
 docs already admit Claude Code itself drops it sometimes and the monitor will
 then prompt "Claude Code Integration Looks Broken" on every recurrence. Ours
-is a plugin precisely to stay out of that file.
+keeps its hooks in a plugin, out of that file, though the install still writes
+the statusline bridge there and the panel can take their `cc-status` hook out
+of it ([docs/integrations.md](integrations.md)).
 
 ## What ours does that theirs does not
 
@@ -50,8 +52,8 @@ options, or Yes and No on a permission prompt), and macOS notices with the
 question's options as buttons, a reply field, and Allow on a tool gate.
 
 What theirs does that ours does not: the Workgroup (Diff and Code Review
-peers), Clippings, the "background tasks still running" hold on `working`,
-and being first-party, so it survives iTerm2 upgrades without a daemon.
+peers), Clippings, and being first-party, so it survives iTerm2 upgrades
+without a daemon.
 
 ## Decision
 

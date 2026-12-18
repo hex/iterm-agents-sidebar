@@ -25,6 +25,12 @@ def note(tmp_path):
     return json.loads((tmp_path / "tasks" / "s1.json").read_text())
 
 
+def test_private_task_folder(tmp_path, monkeypatch, capsys):
+    code, _ = run(["--session", "s1", "begin", "--title", "Fix login"], tmp_path, monkeypatch, capsys)
+    assert code == 0
+    assert (tmp_path / "tasks").stat().st_mode & 0o777 == 0o700
+
+
 def test_begin_starts_a_task_with_a_title_and_nothing_reported_yet(tmp_path, monkeypatch, capsys):
     code, out = run(["--session", "s1", "begin", "--title", "Fix the login bug"], tmp_path, monkeypatch, capsys)
     assert code == 0 and out.err == ""

@@ -29,10 +29,10 @@ enum Mode: String, CaseIterable {
     var options: Set<String> {
         switch self {
         case .windows: return ["out", "every", "seconds"]
-        case .capture: return ["out", "window", "frame", "marker", "seconds", "fps", "rect", "watch-onscreen"]
+        case .capture: return ["out", "window", "frame", "marker", "seconds", "fps", "rect", "watch-onscreen", "pause-at", "resume-at"]
         case .encode:
             return ["out", "window", "frame", "marker", "seconds", "fps", "rect", "box", "stream", "scaler", "keyframe-seconds", "bitrate", "dirty-filter",
-                    "dirty-area"]
+                    "dirty-area", "watch-onscreen"]
         case .contentCost: return ["out", "seconds"]
         case .grantWatch: return ["out", "seconds"]
         case .encodeSynthetic: return ["out", "seconds", "fps", "rect", "box", "stream", "keyframe-seconds", "bitrate", "source", "still-after"]
@@ -48,9 +48,10 @@ usage: CaptureMeasure <mode> --out <results.jsonl> [options]; run it through run
   and names --out in the spike's results folder; --stream is a bare name, written beside --out
   windows          [--every <s> --seconds <n>]   iTerm2's SCWindows and the displays, once or every s seconds
   capture          --window <id> --frame x,y,w,h --marker <text> --seconds <n> [--fps 30] [--rect x,y,w,h] [--watch-onscreen]
+                   [--pause-at <s> --resume-at <s>: stopCapture, then startCapture on the same stream, as decision 13 pauses]
   encode           --window <id> --frame x,y,w,h --marker <text> --seconds <n> --box w,h --stream <name> [--fps 30] [--rect x,y,w,h]
                    [--scaler sck|helper] [--keyframe-seconds 2] [--bitrate 342000] [--dirty-filter on|off]
-                   [--dirty-area x,y,w,h in the frame's pixels; the pane's crop by default]
+                   [--dirty-area x,y,w,h in the frame's pixels; the pane's crop by default] [--watch-onscreen]
   content-cost     --seconds <n>                 times an SCShareableContent read once a second
   grant-watch      --seconds <n>                 reads the Screen Recording grant once a second, never asking for it
   encode-synthetic --seconds <n> --source w,h --box w,h --stream <name> [--fps 30] [--rect x,y,w,h] [--still-after <s>]

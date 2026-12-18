@@ -117,14 +117,35 @@ async def test_a_rebuild_that_raised_leaves_a_phone_change_pushing_the_last_comp
         await phone_off(env)
 
 
+def first_live_frame(client):
+    """The upgrade and first message can span several socket reads or arrive with the heartbeat."""
+    with client.makefile("rb") as stream:
+        status = stream.readline()
+        assert status.startswith(b"HTTP/1.1 101 ")
+        while (line := stream.readline()) != b"\r\n":
+            assert line, "stream ended during the WebSocket upgrade"
+
+        opcode, size = stream.read(2)
+        assert opcode == 0x81 and size < 128  # One complete, unmasked text message.
+        if size in (126, 127):
+            width = 2 if size == 126 else 8
+            length = stream.read(width)
+            assert len(length) == width
+            size = int.from_bytes(length, "big")
+        frame = stream.read(size)
+        assert len(frame) == size
+        assert frame.startswith(b"data: ") and frame.endswith(b"\n\n")
+        return frame_of(frame)
+
+
 @pytest.mark.asyncio
 async def test_a_stream_opened_during_a_rebuild_starts_with_the_last_complete_frame(tmp_path, monkeypatch):
     async with switch_at(tmp_path, monkeypatch) as env:
         bridge, _ = rebuilt_bridge(env, monkeypatch)
         await bridge.rebuild()
         bridge.latest["partners"] = [{"id": "set-since-the-rebuild"}]
-        # Between rebuilds a new stream starts with latest, which holds what was set on it since the last one.
-        assert bridge.frame() is bridge.latest
+        # A new stream gets everything set since the last rebuild, with focus read at send time.
+        assert bridge.frame() == {**bridge.latest, "focused_session_id": None}
         complete = dict(bridge.latest)
         env.app.snapshot_fn = bridge.frame
         inside, release = asyncio.Event(), asyncio.Event()
@@ -140,13 +161,11 @@ async def test_a_stream_opened_during_a_rebuild_starts_with_the_last_complete_fr
         try:
             assert sorted(set(complete) - set(bridge.latest)) == ["codex", "links", "partners", "statusline",
                                                                   "terminal_background"]
-            client = connected(str(env.folder / "daemon.sock"))
-            client.sendall(b"GET /live HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
-            opened = await asyncio.to_thread(client.recv, 65536)
-            client.close()
+            with connected(str(env.folder / "daemon.sock")) as client:
+                client.sendall(b"GET /live HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+                opened = await asyncio.to_thread(first_live_frame, client)
         finally:
             release.set()
             await rebuilding
-        body = opened.split(b"\r\n\r\n", 1)[1]
-        assert json.loads(body[body.index(b"data: ") + 6:body.index(b"\n\n")]) == complete
-        assert bridge.frame() is bridge.latest
+        assert opened == {**complete, "focused_session_id": None}
+        assert bridge.frame() == {**bridge.latest, "focused_session_id": None}

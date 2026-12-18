@@ -150,5 +150,22 @@ var last = StreamClock(seconds: 10)
 expect("just inside the interval", "\(last.stamp(9.9999)?.value ?? -1)", "899991")
 expect("at the interval's end", "\(last.stamp(10.0)?.value ?? -1)", "-1")
 
+// Decision 13's pause: the stream stopped at --pause-at and started again at --resume-at, in order, inside the interval.
+func pauseCheck(_ pauseAt: Double?, _ resumeAt: Double?, seconds: Int = 30) -> String {
+    do {
+        return try PauseSchedule.parse(pauseAt: pauseAt, resumeAt: resumeAt, seconds: seconds)
+            .map { "pause at \($0.pauseAt) s, resume at \($0.resumeAt) s" } ?? "no pause"
+    } catch {
+        return "\(error)"
+    }
+}
+expect("no pause", pauseCheck(nil, nil), "no pause")
+expect("a pause and a resume inside the interval", pauseCheck(5, 20), "pause at 5.0 s, resume at 20.0 s")
+expect("a pause without a resume", pauseCheck(5, nil), "--pause-at and --resume-at go together")
+expect("a resume without a pause", pauseCheck(nil, 20), "--pause-at and --resume-at go together")
+expect("a resume before the pause", pauseCheck(20, 5), "--resume-at 5.0 must come after --pause-at 20.0")
+expect("a resume at the pause", pauseCheck(5, 5), "--resume-at 5.0 must come after --pause-at 5.0")
+expect("a resume at the interval's end", pauseCheck(5, 30), "--resume-at 30.0 must fall inside the 30 s interval")
+
 if failures > 0 { exit(1) }
 print("OK \(checks) checks")

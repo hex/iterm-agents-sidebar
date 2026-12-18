@@ -1,5 +1,5 @@
 // ABOUTME: The steps the Simulator UI tests that drive a test Mac share: a step the host takes through files, a wait that
-// ABOUTME: looks once more at its deadline, and a card's tray opened from the list.
+// ABOUTME: looks once more at its deadline, and a card's tray opened from the list and closed again.
 import XCTest
 
 extension XCTestCase {
@@ -12,6 +12,34 @@ extension XCTestCase {
         card.tap()
         let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
         try await until("the tray of \(name)", upTo: .seconds(10)) { tray.exists }
+    }
+
+    /// Swipes the tray down until it leaves, so the next tap lands on the panel beneath: a tray scrolled through its
+    /// content takes its first swipes back to the top.
+    @MainActor
+    func closeTray(in app: XCUIApplication) async throws {
+        let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
+        var swipes = 0
+        while tray.exists && swipes < 4 {
+            tray.swipeDown(velocity: .fast)
+            swipes += 1
+            try? await until("the tray to close", upTo: .seconds(3)) { !tray.exists }
+        }
+        try await until("the tray to close", upTo: .seconds(5)) { !tray.exists }
+    }
+
+    /// Chooses the photo the host added to the library from the photo menu that is opening: Choose Photo, then the
+    /// picker's photo taken in 2031, a date panel_actions_e2e.py's located_photo writes and no photo the Simulator
+    /// ships with has.
+    @MainActor
+    func chooseHostPhoto(in app: XCUIApplication) async throws {
+        let choose = app.buttons["Choose Photo"]
+        try await until("the photo menu", upTo: .seconds(10)) { choose.exists && choose.isHittable }
+        choose.tap()
+        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Photo", "2031"))
+            .firstMatch
+        try await until("the host's photo in the picker", upTo: .seconds(30)) { photo.exists && photo.isHittable }
+        photo.tap()
     }
 
     /// Swipes the list of cards up, then down, until `element` can be tapped: the list draws only the cards near the

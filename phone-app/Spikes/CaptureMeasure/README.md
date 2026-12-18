@@ -2,7 +2,8 @@
 
 Throwaway, like the video decode spike beside it. It takes the measurements of section 6, items 1 to 5 and 8, of
 [the phone video design](../../../docs/superpowers/specs/2026-12-04-phone-video-design.md) in one live session with
-the owner. Nothing here is production code, and nothing here changes iTerm2, the daemon or the gateway.
+the owner, and items 13 and 14 in a later one. Nothing here is production code, and nothing here changes the daemon or
+the gateway. Only `move_window.py` changes iTerm2: the frame of the one scratch window it names.
 
 ## Parts
 
@@ -20,7 +21,11 @@ the owner. Nothing here is production code, and nothing here changes iTerm2, the
     status, dirty rects, content rect, content scale, scale factor, display time, buffer size and `t`, its seconds
     since `startCapture` returned. One line per second of the run with the counts by status, on that same clock; the
     end line's `beforeStart` and `afterEnd` count the frames outside it, so `totals` is the rows plus the two. With
-    `--watch-onscreen`, the window's `isOnScreen` and frame once a second.
+    `--watch-onscreen`, the window's `isOnScreen` and frame once a second. With `--pause-at s --resume-at s`, both
+    inside the run and in that order, decision 13's pause: `stopCapture` at the first, then `startCapture` on the
+    same stream at the second, the window not read again; the lines `paused`, `resume_called` and `resumed`, or
+    `resume_failed` with the error, give when the helper made each call and when it returned, on the frames' clock. A run that ends
+    paused, or whose resume failed, does not stop the stream again.
   - `encode`: the same capture through the scale step and VideoToolbox's hardware H.264 encoder at the design's
     settings (High, real time, no reordering, 342 kbit/s, a keyframe at the start and at each 2 s tick when the pane
     changed since the last one, decision 3). It writes `<stream>.h264` and `<stream>.json` in the shape the video
@@ -38,7 +43,7 @@ the owner. Nothing here is production code, and nothing here changes iTerm2, the
     rects touch `--dirty-area` (the frame's pixels; by default the pane's crop in the window's pixels). Every frame's
     line gives `action` and `touchesPane` (true, false, or null when its dirty rects were missing or unreadable),
     with the filter off too (`outside the interval` for a frame outside it), and the end line's `dirtyRects` counts
-    complete frames inside the interval by touches, misses and notRead.
+    complete frames inside the interval by touches, misses and notRead. `--watch-onscreen` as for `capture`.
   - `content-cost --seconds n`: times one `SCShareableContent` read a second and this process's CPU for it.
   - `grant-watch --seconds n`: reads `CGPreflightScreenCaptureAccess` once a second.
   - `encode-synthetic --seconds n --source w,h --box w,h --stream <name> [--rect] [--still-after s]`: the encode
@@ -77,6 +82,16 @@ the owner. Nothing here is production code, and nothing here changes iTerm2, the
   title holds the marker is never chosen. `pick_window.py frame <windows> <id> <marker>` prints that kept id's
   `x,y,w,h` from a `windows` read just before a capture, and fails, as the helper would refuse, unless the window
   appears in that read, its title holds the marker and no other window's does.
+- `move_window.py <windows name> <CGWindowID> <marker> <iTerm2 window id> --out <name> --step <s>:x,y,w,h ...` (the
+  session's venv312 Python, with `ITERM2_COOKIE` set as for `iterm_layout.py`) sets the scratch window's frame through
+  iTerm2's API at each step's seconds after it starts, for item 13. A step's frame is in ScreenCaptureKit's
+  coordinates, as `pick_window.py frame` prints them; the script converts it to iTerm2's Cocoa frame with the main
+  display's height from the helper's read. Before the first step it refuses unless the helper's last read in
+  `<windows name>` gives the marker to the `CGWindowID` and to no other window, exactly one iTerm2 window's title
+  holds the marker and that window is the iTerm2 window named, and its frame, converted, is the read's frame for the
+  `CGWindowID` to within half a point; it refuses a step's frame not wholly on that window's display, and before each
+  later step a window not at the frame it last left or no longer carrying the marker. It writes each step's frame,
+  iTerm2's frame read back, and `asked`, the wall time of the call.
 - `iterm_layout.py` (the session's venv312 Python, with `ITERM2_COOKIE` set as below), read only:
   `snapshot --out <name>` writes the raw `list_sessions` hierarchy (each window's frame, and each session's frame
   and title), each window's `async_get_frame`, and every variable of each window, tab and session (iTerm2 answers
@@ -199,6 +214,38 @@ check, that copy ran.
     frames and ticks at or after the end (`HelperCheck`; `check_stream.py` refuses a frame past the end). A 10 s
     synthetic encode at 9221dbcb held four frames past its end, the last a tick at 10.133 s.
 
+Entries 25 to 33 came before the code for section 6, items 13 and 14.
+
+25. Item 13, a capture that keeps its status, content rect and buffer size after the window moves while its pixels
+    show another part of the window, or a picture frozen at the move: the frame lines show neither. The move run
+    encodes with the dirty filter off (with `--scaler sck` the filter judged every frame a miss, item 2), the pane
+    repaints changing text throughout, and the runbook takes a still either side of the move and their difference
+    image, in which a crop shifted by a pixel lights every edge and a frozen picture leaves the changing line dark.
+26. A move that did not happen, or not when the stills assume: `move_window.py` writes each frame it set, iTerm2's
+    frame read back after it, and the time, and `--watch-onscreen`, which `encode` now takes too, writes
+    `SCWindow.frame` each second, so the runbook takes each still on the side of the move both clocks show.
+27. One kind of move read as every kind: the script sets a frame at once, a jump; the owner's drag passes through
+    many frames, and only the runbook's hand step tries it.
+28. The wrong window moved: `move_window.py` moves only the iTerm2 window named, and refuses unless exactly one
+    iTerm2 window's title holds the marker, that window is the one named, and its frame, converted to
+    ScreenCaptureKit's coordinates, is the frame the helper's last read gives the kept `CGWindowID` to within half a
+    point; it refuses a frame not wholly on that window's display, and before each later step a window not at the
+    frame it last set. `check_capture.py` checks each refusal and the conversion against item 1's worked figures.
+29. Item 14, the answer read from the wrong lines: a capture started on a hidden window may give its only frame,
+    `suspended` or not, before `startCapture` returns, counted in `beforeStart` with no `t` and in no `second`
+    row, so the rows read "no frame". The runbook reads the frame lines in order of `wall`, `interval_start`
+    among them.
+30. No frame read as the answer when the stream had died: each item 14 run ends with the window shown again, and a
+    run with no `complete` frame after that answers nothing.
+31. `isOnScreen` read as hidden: item 5 found it true through a move to another Space. The owner says what the
+    screen showed; the results give the frames.
+32. A pause that is not the design's: decision 13 stops the `SCStream` and starts it again. `capture`'s
+    `--pause-at` and `--resume-at` call `stopCapture` and then `startCapture` on the same stream, never read the
+    window again, and write `paused`, `resume_called` and `resumed`, or `resume_failed` with the error, on the
+    frames' clock; the helper refuses a schedule out of order or outside the interval before the capture (`HelperCheck`).
+33. A `suspended` frame after a resume that belongs to an earlier hide: the pause runs hide the window only after
+    `paused`, so the stream carries no `suspended` from before the pause.
+
 ## Verified without the grant (2026-12-06, on this Mac, at dcf2a676)
 
 - `build.sh` built and team-signed the app, with the results folder in its Info.plist; it deleted its copy of
@@ -228,6 +275,14 @@ check, that copy ran.
 - `check_capture.py`: 30 passed. A copy of the stream clock with the old slot rule failed `HelperCheck` (the tick
   at 4 s stamped 4.0333); a copy of `compare_titles.py` whose differ branch answers "same" failed its check.
 
+## Verified without the grant (2026-12-10, on this Mac, at 17114152)
+
+For items 13 and 14, without launching the helper: `build.sh` built and team-signed the app with `--pause-at`,
+`--resume-at` and `encode`'s `--watch-onscreen`, and deleted its copy of `Local.xcconfig`; `check_capture.py`: 35
+passed. A copy of the pause schedule taking a resume at the pause failed `HelperCheck`, and a copy of
+`move_window.py` that let a step leave the display failed its check. `move_window.py` never ran against iTerm2, and the
+`mover` function ran in zsh and bash against a stub. Live, nothing of items 13 and 14 has run.
+
 Not verified: whether a still pane's first frame comes before `startCapture` returns. In each still run live, the helper
 counted one complete frame, with a dirty rect of zero size, before the interval; `Capture.swift` sets the counting
 origin on the capture queue after the await, so the order against the return stays open.
@@ -248,6 +303,31 @@ Not done live: a display asleep (step 12, the owner's call), dragging a divider 
 (step 7). The grant survived both rebuilds, the step-3 one with no change to the code and the one after acc7605
 (`results/grant-after-fix.jsonl`); a notarized update was not tried.
 Step 13's landscape stream failed `check_stream.py` on one tick 37 ms late against its 20 ms bound.
+
+## Run live (2026-12-10, on the owner's Mac, at bbddc983)
+
+Steps 1, 2, 4 and 15 to 17 ran with the owner, on a scratch window on the virtual display; the figures are in the
+video spec, section 6, items 13 and 14. Step 1: `build.sh` built the app, `check_capture.py` passed 35, `check_launch.sh`
+passed, and the synthetic encode gave 153 frames at 1180 by 674 with keyframes at frames 0, 61, 122 and 152 on the hardware
+encoder. The grant made on 2026-12-07 still held (`grant-now`). Notes from the run:
+
+- The parent made the scratch profile, as an iTerm2 dynamic profile, and the scratch window, through the Python API's
+  `async_create`, and deleted both after. In place of step 2's check by sight, the window's id came from `async_create`
+  and the helper's frame matched the frame the parent set.
+- A split made with the default profile retitled the window `Default`, and `pick_window.py` refused it ("window
+  13089's title 'Default' does not carry 'cm-scratch-qmvle'; stop before any capture"). The parent split it again with
+  the scratch profile.
+- Step 15's drag by hand needed the owner to slide the virtual display so that it shared an edge with a real one. The
+  first two runs (`drag`, `drag2`) caught no movement and are void; `drag` also failed `check_stream.py` on a tick
+  299 ms after its due time ("tick 409 at 14.299 s, 299 ms from its 14 s"). The third (`drag3`) moved the window
+  and, in the same gesture, widened it by 200 points.
+- Steps 16 and 17 ran minimised only, the window minimised and shown again by AppleScript (`set miniaturized` of the
+  window's id). On another Space they did not run: switching Spaces on the virtual display left the scratch window on
+  screen (`resume-space` read `isOnScreen` true throughout, its frames unbroken), and the owner skipped them. This Mac
+  has a Space for each display.
+
+Not done live: a capture started or resumed on a window on a Space not shown. Step 18 ran: the DerivedData folder and
+the scratch profile went after the run, and `results/` after the spec took its figures.
 
 ## Runbook
 
@@ -404,6 +484,62 @@ says the window has gone, choose it again as in step 4. `<pane>` is the pane's f
     socket's path first), then `./run.sh peer-helper.jsonl peer --socket <that path>`. The socket sits in a 0700
     folder under `$TMPDIR`, not in `results/`: a Unix socket's path holds at most 103 bytes. `isHelper` in the
     listener's `peer` line answers decision 13's check; the helper's line names the listener.
-15. **After** (parent and owner, 2 min). Parent deletes the DerivedData folder and, once the parent has the
+15. **Item 13, a window moved and resized while captured** (owner and parent, 10 min) **[grant] [windows]**. Steps 1,
+    2 and 4 first, in a session of their own: step 1's build and checks, the scratch profile, and the scratch window
+    chosen and kept as `WIN_ID`. The grant from step 3 survived team-signed rebuilds (Run live, above); `./run.sh
+    grant-now.jsonl grant-watch --seconds 2` must read granted before this step, else do step 3. Owner: split the
+    scratch window and give one pane a color of its own, and keep that pane repainting, as in step 8. Parent: `layout snapshot --out
+    layout-ids.jsonl`, and from it `ITERM_WIN=<the iTerm2 id of the window whose title variable holds $MARK>`, then,
+    in each shell used below, after the exports and functions above:
+
+    ```
+    mover() { ITERM2_COOKIE="$(osascript -e 'tell application "iTerm2" to request cookie')" $PY move_window.py "win-$N.jsonl" "$WIN_ID" "$MARK" "$ITERM_WIN" "$@"; }
+    ```
+
+    `mover` reads the frame `before` just read, so each move follows a `before` with the same `N`; a step's frame is
+    in the coordinates `before` prints, and must stay on the virtual display. A maximised window has nowhere to go:
+    `before shrink`, then `mover --out mover-shrink.jsonl --step 0:<x,y,w,h>`, a frame a few hundred points smaller
+    each way, then `before` again for the pane's new `<pane>` from its `layout-*.jsonl`.
+    - **A move by the script.** First shell: `before move`, then `cm encode --seconds 20 --scaler sck --rect <pane>
+      --box 1180,2556 --dirty-filter off --watch-onscreen --stream move`. As soon as it runs, second shell: `N=move`
+      and `mover --out mover-move.jsonl --step 8:<the frame moved 300 points right and 200 down, same size>`.
+    - **A drag by hand.** First shell: `before drag`, then the same `cm encode` with `--stream drag`; the owner, at
+      the parent's word about 8 s in, drags the window by its title bar for two or three seconds, on the virtual
+      display, and the parent writes a mark line as step 7 does (`results/marks.txt`) when the drag starts and ends.
+    - **A resize, if time allows.** `before resize`, the same `cm encode` with `--stream resize`, and in the second
+      shell `N=resize` and `mover --out mover-resize.jsonl --step 8:<the same origin, 200 points wider>`. The design
+      answers a resize with a new `target` line, so this run only records what the old `sourceRect` shows after one.
+
+    Then, for each stream `S`: `$PY check_stream.py results/$S`; a still a few seconds before the move (the
+    `mover` line's `asked`, or the first mark) and one a few seconds after it, on the stream's time (the mp4
+    starts at the first encoded frame; the `frame` lines' `t` and `wall` give the offset): `ffmpeg -v error -ss
+    <before> -i results/$S.mp4 -frames:v 1 results/$S-before.png`, the same with `<after>` into `$S-after.png`, and
+    `ffmpeg -v error -i results/$S-before.png -i results/$S-after.png -filter_complex blend=all_mode=difference
+    -frames:v 1 results/$S-diff.png`. Item 13 holds for the move when the stream has frames on both sides of it,
+    the `window_state` lines and the `mover` line show the window moved, the two stills show the pane, and the
+    difference is dark but for the repainting text: an edge lit all round means the crop moved, no lit text a frozen
+    picture (entry 25). Note each `frame` line's status, `contentRect` and `buffer` either side of the move.
+16. **Item 14, a capture started on a hidden window** (owner and parent, 6 min) **[grant] [windows]**. After step 15,
+    or after steps 1, 2 and 4. Twice, once minimised and once on another Space: owner, hide the scratch window
+    (minimise it; or, from Mission Control, move it to another Space of the virtual display and show a different
+    Space there), never one of the owner's own windows. Parent: `before start-minimised` (or `start-space`; `before`
+    checks that the helper still lists the hidden window), then `cm capture --seconds 30 --watch-onscreen`;
+    at the parent's word about 15 s in, the owner shows the window again, and the parent writes a mark line. Read
+    the `frame` lines in order of `wall`, `interval_start` among them, since a frame before `startCapture` returned
+    sits in `beforeStart` and in no `second` row (entry 29): up to the mark, a `suspended` frame, from which the
+    design's helper reports `hidden`, no frame at all, or an error in the end line; after it, `complete` frames,
+    without which the run answers nothing (entry 30). Write down what the screen showed; `isOnScreen` does not
+    say (entry 31).
+17. **Item 14, a capture resumed on a hidden window** (owner and parent, 8 min) **[grant] [windows]**. First the
+    control, the window shown throughout: `before resume-shown`, `cm capture --seconds 20 --pause-at 5 --resume-at
+    10`; `complete` frames after `resumed` show that the same stream starts again at all, and a `resume_failed`
+    line that it does not, which answers how decision 13 can resume. Then twice, minimised and on another Space,
+    as in step 16: `before resume-minimised` (or `resume-space`), `cm capture --seconds 40 --pause-at 5
+    --resume-at 20 --watch-onscreen`; the owner hides the window at the parent's word about 10 s in, after the
+    `paused` line, so the stream carries no `suspended` frame from before the pause (entry 33), and shows it again
+    about 30 s in, with a mark line at each. Read the lines from `resume_called` to the second mark in order of
+    `wall`: a `suspended` frame, no frame, or a `complete` frame while the window stayed hidden, which is a finding
+    of its own; then `complete` frames after the window shows again (entry 30).
+18. **After** (parent and owner, 2 min). Parent deletes the DerivedData folder and, once the parent has the
     figures, `results/`. The owner deletes the scratch profile and decides whether to turn the helper off or remove it in
     Screen Recording.

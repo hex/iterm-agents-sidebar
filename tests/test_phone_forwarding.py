@@ -2,13 +2,14 @@
 # ABOUTME: thread, the setting's /switch and the start's /hello sent without waiting, and the phone_rev the daemon owns.
 import asyncio
 import json
+import os
 import threading
 
 import pytest
 
 import phone_gateway
 import sidebar
-from gateway_peer import TOKEN, daemon_at, presence_up, until
+from gateway_peer import TOKEN, StandInLaunchd, daemon_at, presence_up, until
 from test_gateway_control import control_at
 from test_phone import request_head
 
@@ -151,7 +152,8 @@ async def test_the_daemons_link_start_listens_forwards_the_pages_routes_and_says
     app = sidebar.Sidebar(TOKEN, page, lambda: {"groups": []}, lambda *args: None,
                           settings_path=short_folder / "settings.json")
     server = sidebar.Server(app)
-    listener = await sidebar.start_phone_link(server, lambda: changes.append(1), logs.append, folder=short_folder)
+    listener = await sidebar.start_phone_link(server, lambda: changes.append(1), logs.append,
+                                              StandInLaunchd(os.getpid()).job_pid, folder=short_folder)
     try:
         assert isinstance(listener, sidebar.LeaseListener) and listener.listener is not None
         await until(lambda: rereads == [1])
@@ -180,7 +182,8 @@ async def test_a_link_folder_that_is_not_this_users_alone_is_logged_and_the_row_
     logs = []
     app = sidebar.Sidebar(TOKEN, page, lambda: {"groups": []}, lambda *args: None,
                           settings_path=short_folder / "settings.json")
-    listener = await sidebar.start_phone_link(sidebar.Server(app), lambda: None, logs.append, folder=short_folder)
+    listener = await sidebar.start_phone_link(sidebar.Server(app), lambda: None, logs.append,
+                                              StandInLaunchd(os.getpid()).job_pid, folder=short_folder)
     assert listener.listener is None
     assert logs == [f"link: not started, so no phone is served: {short_folder} has mode 755, not 700"]
     assert app.route("GET", "/phone", b"", sidebar.FROM_MAC) == (

@@ -41,7 +41,7 @@ PROBE = r"""
 - (BOOL)isKeyWindow { return YES; }
 @end
 
-// argv: url, script. The script asks through "native": "panel" and "text" give
+// argv: url, script, optionally "visible". The script asks through "native": "panel" and "text" give
 // that view the keyboard, "down" presses the down arrow, "read" says who holds
 // the keyboard. Any other message is printed; DONE ends the probe.
 @interface Probe : NSObject <WKScriptMessageHandlerWithReply, WKNavigationDelegate>
@@ -98,8 +98,10 @@ int main(int argc, char **argv) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         Probe *probe = [Probe new];
         probe.script = [NSString stringWithUTF8String:argv[2]];
-        // Off every screen and borderless, so it can never be made key.
-        probe.window = [[KeyWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 780, 600)
+        // Borderless so it can never be made key. Only the scroll anchor test
+        // needs it on screen, where WebKit lets the cards finish moving.
+        CGFloat origin = argc > 3 ? 100 : -20000;
+        probe.window = [[KeyWindow alloc] initWithContentRect:NSMakeRect(origin, origin, 780, 600)
                                                     styleMask:NSWindowStyleMaskBorderless
                                                       backing:NSBackingStoreBuffered defer:NO];
         probe.text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 400, 600)];
@@ -252,8 +254,13 @@ def drive(probe_path, folder, first, setup, steps, act, uninstall_job=None):
     """Loads the panel on the first frame and runs the script -> the readings before and after act.
 
     An uninstall_job stands for a run already under way, so the daemon refuses another."""
-    (folder / "settings.json").write_text(json.dumps({"card_anatomy": "name", "card_style": "cards"}))
     script = SCRIPT.replace("SETUP", setup).replace("STEPS", steps).replace("ACT", act)
+    return run_probe(probe_path, folder, first, script, uninstall_job=uninstall_job)
+
+
+def run_probe(probe_path, folder, first, script, *, visible=False, uninstall_job=None):
+    """Run a script against the real panel and return its one JSON reading."""
+    (folder / "settings.json").write_text(json.dumps({"card_anatomy": "name", "card_style": "cards"}))
 
     async def run():
         sidebar = Sidebar(token=TOKEN, page_path=ROOT / "page.html", snapshot_fn=lambda: first,
@@ -262,6 +269,7 @@ def drive(probe_path, folder, first, setup, steps, act, uninstall_job=None):
         port = await Server(sidebar).start()
         probe = await asyncio.create_subprocess_exec(
             str(probe_path), f"http://127.0.0.1:{port}/?token={TOKEN}", script,
+            *(["visible"] if visible else []),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(probe.communicate(), timeout=30)
@@ -273,7 +281,8 @@ def drive(probe_path, folder, first, setup, steps, act, uninstall_job=None):
 
     code, lines, err = asyncio.run(run())
     assert code == 0, (lines, err[-2000:])
-    skip_if_hidden(lines)
+    if not visible:
+        skip_if_hidden(lines)
     readings = [line for line in lines if line.startswith("{")]
     assert len(readings) == 1, lines
     return json.loads(readings[0])

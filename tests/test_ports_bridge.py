@@ -449,7 +449,7 @@ def opening(monkeypatch, answer=done()):
 
 def test_open_sends_the_browser_to_the_listeners_port_on_localhost(monkeypatch):
     b, opened = opening(monkeypatch)
-    b.open_port(PID, 5173, START)
+    b.open_port(PID, 5173, START, sidebar.FROM_MAC)
     assert opened == [["open", "http://localhost:5173"]]
 
 
@@ -463,5 +463,5 @@ def test_open_sends_the_browser_to_the_listeners_port_on_localhost(monkeypatch):
 def test_an_open_the_daemon_cannot_make_says_why(monkeypatch, answer, ask, reason):
     b, opened = opening(monkeypatch, answer)
     with pytest.raises(ports.Refused) as refused:
-        b.open_port(*ask)
+        b.open_port(*ask, sidebar.FROM_MAC)
     assert str(refused.value) == reason

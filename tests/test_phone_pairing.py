@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import socket
 import stat
 import threading
 from contextlib import asynccontextmanager
@@ -315,6 +316,73 @@ async def confirmed_phone(env):
     assert env.access.allow(offer.pending) is True
     assert await asyncio.wait_for(env.access.poll(poll_request(offer)), 1) == pairing.PollState("paired")
     return env.access.pairings()[-1].pairing_id
+
+
+def allow_again(env):
+    code = env.access.open_window()["code"]
+    offer = env.access.pair(code, POLL_SECRET, env.certificate, "phone", OWNER)
+    assert env.access.allow(offer.pending) is True
+    return offer
+
+
+@pytest.mark.asyncio
+async def test_pairing_again_replaces_the_record_for_the_certificate(tmp_path, monkeypatch):
+    async with access_at(tmp_path, monkeypatch, DiskGate()) as env:
+        first = await confirmed_phone(env)
+        offer = allow_again(env)
+        await asyncio.wait_for(env.access.settle(), 1)
+        assert await env.access.poll(poll_request(offer)) == pairing.PollState("paired")
+        saved, = records.load_records(env.path)
+        assert saved.certificate == env.certificate
+        assert saved.pairing_id != first
+        assert env.access.pairings() == [saved.pairing]
+
+
+@pytest.mark.asyncio
+async def test_failed_repeat_pairing_keeps_the_earlier_record_and_suspends_access(tmp_path, monkeypatch):
+    async with access_at(tmp_path, monkeypatch, DiskGate()) as env:
+        first = await confirmed_phone(env)
+        before = records.load_records(env.path)
+        generation = env.access.generation
+        task = pairing.FromPhone(env.access, first, generation).dispatch(asyncio.Event().wait())
+        env.access.write_fn = RefusingDiskGate()
+        offer = allow_again(env)
+        await asyncio.wait_for(env.access.settle(), 1)
+        assert await env.access.poll(poll_request(offer)) == pairing.PollState("failed")
+        assert records.load_records(env.path) == before
+        assert env.access.pairings() == [before[0].pairing]
+        assert env.access.state()["suspended"] == ["records not saved"]
+        assert env.access.generation == generation + 1
+        assert task.cancelling() == 1
+        await cancelled(task)
+        assert env.logs == ["phone records not saved: disk full"]
+
+
+@pytest.mark.asyncio
+async def test_pairing_again_ends_the_earlier_work_only_when_the_write_lands(tmp_path, monkeypatch):
+    disk = DiskGate()
+    async with access_at(tmp_path, monkeypatch, disk) as env:
+        other = await confirmed_phone(env)
+        first = await confirmed_phone(env)
+        generation = env.access.generation
+        task = pairing.FromPhone(env.access, first, generation).dispatch(asyncio.Event().wait())
+        other_task = pairing.FromPhone(env.access, other, generation).dispatch(asyncio.Event().wait())
+        gateway, daemon = socket.socketpair()
+        with gateway, daemon, env.access.hold_lease(gateway, first, pairing.LeaseKind.LIVE):
+            daemon.setblocking(False)
+            disk.armed = True
+            allow_again(env)
+            await until(disk.started.is_set)
+            assert task.cancelling() == 0
+            with pytest.raises(BlockingIOError):
+                daemon.recv(1)
+            disk.release.set()
+            await asyncio.wait_for(env.access.settle(), 1)
+            assert task.cancelling() == 1
+            await cancelled(task)
+            assert daemon.recv(1) == b""
+            assert other_task.cancelling() == 0
+            assert env.access.admits(other, env.access.generation)
 
 
 @pytest.mark.asyncio

@@ -90,7 +90,7 @@ public enum TerminalEnd: Equatable, Sendable {
         switch PanelResult<TerminalID>(failure: error) {
         case let .notSent(notice): self = .notOpened(notice)
         case let .noAnswer(notice): self = .unanswered(notice)
-        case .answered, .refused, .unexpected:
+        case .answered, .retained, .refused, .unexpected:
             preconditionFailure("PanelResult(failure:) gave a result that is no failure for \(error)")
         }
     }
@@ -161,7 +161,7 @@ extension PanelRefusal {
     /// What the Mac said, as the end of a sentence about a terminal.
     var terminalWords: String {
         switch self {
-        case let .declined(reason), let .invalid(reason), let .failed(reason): sentence(reason)
+        case let .declined(reason), let .draft(reason), let .invalid(reason), let .failed(reason): sentence(reason)
         case .notPaired: "this device is not paired with the Mac."
         case .managedOnMac: "pairing is managed on the Mac."
         case .accessChanged: "phone access changed on the Mac."

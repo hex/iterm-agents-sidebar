@@ -5,6 +5,7 @@ import errno
 import gc
 import ipaddress
 import json
+import os
 import shutil
 import socket
 import ssl
@@ -25,6 +26,7 @@ import phone_pairing
 import phone_ports
 import phone_records
 import sidebar
+from gateway_peer import StandInLaunchd
 from pathlib import Path
 from test_integration import SAMPLE_KEY, client_frame, server_message
 from test_lease_listener import Dispatched, WaitingAccounts, without_networks
@@ -82,7 +84,9 @@ async def running_ports(tmp_path, capsys, paired=1, write_fn=phone_records.write
     env.folder = Path(tempfile.mkdtemp(prefix="link-", dir="/tmp"))
     env.presence = sidebar.Presence(lambda: None, env.logs.append)
     env.app.phone_on.value = True
-    env.listener = sidebar.LeaseListener(env.server, env.presence, env.app.phone_on, env.logs.append, folder=env.folder)
+    # This process's DaemonLink is the gateway, so launchd names this process.
+    env.listener = sidebar.LeaseListener(env.server, env.presence, env.app.phone_on, env.logs.append,
+                                         StandInLaunchd(os.getpid()).job_pid, folder=env.folder)
     env.link = phone_gateway.DaemonLink(env.folder, env.logs.append)
     present = None
     loop = asyncio.get_running_loop()

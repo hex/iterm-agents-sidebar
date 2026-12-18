@@ -1,8 +1,10 @@
-// ABOUTME: Linked cards, partner sessions and the task line, inside a Claude session: link drops and partner tasks taken
-// ABOUTME: from the session's own folder, the four tools, replies filed, and the band above the prompt. One module per plugin.
+// ABOUTME: Linked cards, partner sessions, camera shots and the task line inside Claude: link drops and partner tasks taken
+// ABOUTME: from the session's own folder, the five tools, replies filed, and the band above the prompt. One module per plugin.
 import type { EngineInterface, PromptSubmitInput, Register, SessionAppendInput, Timer, TurnCompleteInput, TurnStartInput } from 'claude-code'
 import { TURNS_MAX, TAIL_BYTES, firstWords, readText } from './partner-text'
 import { isGitRead } from './review-reads'
+import { changedShots, checkedMarks, completed, emptyShots, MARK_PHOTO, markCall, mentions, readShots, shotAnswer, shotFile,
+  shotContext, shotMarker, started, submitted, type Change, type Mark, type ShotMemory, type ShotTools } from './shot'
 import { TASK_TOOLS, parseNote, summary, taskCall, taskIdAt, type TaskToolKind } from './task-line'
 
 const TICK_MS = 1000
@@ -78,6 +80,8 @@ async function folderFor($: EngineInterface): Promise<string | null> {
   if (path !== folder) {
     if (!(await succeeded($, ['mkdir', '-m', '700', '-p', path]))) return null
     folder = path
+    // The panel checks a folder for unsent text only once it holds a report, so each folder gets the box's.
+    reportDraft($)
   }
   return path
 }
@@ -122,11 +126,49 @@ async function readDrop($: EngineInterface, path: string): Promise<Drop | null> 
   return whole ? drop : null
 }
 
+// Whether the prompt box holds unsent text, for the panel: Claude Code holds a question or a permission prompt while
+// it does, and an answer typed from a card would go into that text. The last report put in a conversation's folder,
+// and the chain every report runs on, so a key typed and deleted at once leaves the later of the two on disk.
+let draftReported: { folder: string; draft: boolean } | null = null
+let draftChain: Promise<unknown> = Promise.resolve()
+// Whether a failed report has been said since the last one landed: the panel reads the old report until the next
+// lands, so the first failure is said and the ones after it are not.
+let draftFailureSaid = false
+
+function sayDraftFailure($: EngineInterface, error: string): void {
+  if (draftFailureSaid) return
+  draftFailureSaid = true
+  $.ui.toast(`The panel can't see this prompt's unsent text: ${error}`)
+}
+
+// Files draft.json, for a box with text or an empty one, when the box gains or loses its text and once for each
+// folder the conversation moves to. `text` is the box after an edit; without it the box is read when the report's
+// turn comes. No hook awaits it: typing does not wait on a file write and its two processes.
+function reportDraft($: EngineInterface, text?: string): void {
+  const report = async () => {
+    try {
+      const path = await folderFor($)
+      if (!path) return
+      const draft = (text ?? (await $.prompt.read()).text) !== ''
+      if (draftReported?.folder === path && draftReported.draft === draft) return
+      const placed = await replaceFile($, `${path}/draft.json`, JSON.stringify({ draft }), true)
+      // A report that did not land is not remembered, so the next edit files it.
+      if (!placed.ok) return sayDraftFailure($, placed.error)
+      draftFailureSaid = false
+      draftReported = { folder: path, draft }
+    } catch (error) {
+      sayDraftFailure($, String(error))
+    }
+  }
+  // The next report runs whether or not the one before it ended in an error.
+  draftChain = draftChain.then(report, report)
+}
+
 async function tick($: EngineInterface): Promise<void> {
   const path = await folderFor($)
   if (!path) return
   await $.fs.write(`${path}/ready`, await $.session.id())
-  await stampTaskTools($, path)
+  await stampTools($, path)
   const now = await $.clock.now()
   if (band && band.until !== null && now >= band.until) {
     band = null
@@ -227,9 +269,24 @@ function taskToolOf(tool: string): TaskToolKind | null {
   return Object.hasOwn(TASK_TOOL_NAMES, tool) ? TASK_TOOL_NAMES[tool]! : null
 }
 
-// The marker emit-state.py reads to name the tools, or the refusal, beside `ready`: written each tick and at every
+const folderSession = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
+// The markers emit-state.py and the daemon read beside `ready`: written each tick and at every
 // turn's start, under the id of the moment, so a /clear never leaves a prompt without it.
-async function stampTaskTools($: EngineInterface, path: string): Promise<void> {
+async function stampTools($: EngineInterface, path: string): Promise<void> {
+  if (shotTools) {
+    const data = shotMarker(folderSession(path), shotTools)
+    const marker = path + '/shot-tools.json'
+    await inShotOrder(async () => {
+      try {
+        await $.fs.write(marker, data)
+        markerFailing = false
+      } catch (error) {
+        if (!markerFailing) $.ui.log(`Could not write ${marker}: ${error}`)
+        markerFailing = true
+      }
+    })
+  }
   if (!taskTools) return
   const id = await $.session.id()
   const marker = 'refused' in taskTools ? { session: id, refused: taskTools.refused } : { session: id, ...taskTools }
@@ -251,7 +308,7 @@ async function serveTask($: EngineInterface, kind: TaskToolKind, input: Record<s
   const dir = `${home}/.claude/agents-sidebar-tasks`
   const path = `${dir}/${id}.json`
   return serialized(async () => {
-    if (!(await succeeded($, ['mkdir', '-p', dir]))) return 'Not recorded: the task folder could not be made.'
+    if (!(await succeeded($, ['mkdir', '-m', '700', '-p', dir]))) return 'Not recorded: the task folder could not be made.'
     const current = parseNote(await readJson($, path))
     const nowMs = await $.clock.now()
     const call = taskCall(kind, input, current, Math.round(nowMs / 1000), taskIdAt(nowMs, ++taskCounter))
@@ -609,22 +666,123 @@ async function registerPartnerTools($: EngineInterface): Promise<void> {
   })
 }
 
+// A shot's submit, main turn and first Stop survive a reload independently of partner work. Read the store
+// inside the chain so two events arriving together cannot both start from the same notes or file.
+let shotChain = Promise.resolve()
+let shotTools: ShotTools | null = null
+let markerFailing = false
+
+function inShotOrder<T>(work: () => Promise<T>): Promise<T> {
+  const result = shotChain.then(work)
+  shotChain = result.then(() => undefined, () => undefined)
+  return result
+}
+
+// A failed answer must leave the other shots in the same turn free to land.
+async function writeShot($: EngineInterface, path: string, data: string | null): Promise<string | null> {
+  let reason: string
+  try {
+    if (data === null) reason = 'the shot file is too large'
+    else {
+      const result = await replaceFile($, path, data, true)
+      if (result.ok) return null
+      reason = result.error
+    }
+  } catch (error) {
+    reason = String(error)
+  }
+  $.ui.log(`Could not write ${path}: ${reason}`)
+  return reason
+}
+
+async function serveMark($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  if (input.agentId) return 'Not drawn: only the main conversation marks the photo'
+  const path = await folderFor($)
+  if (!path || !home) return 'Not drawn: this turn carries no photo from the phone camera'
+  const memory = await $.store.get('shots:' + folderSession(path)) as ShotMemory | undefined
+  const entries = readShots((await readJson($, path + '/shots.json'))?.shots)
+  const call = markCall(home, memory?.turn ?? null, entries, input)
+  if (typeof call === 'string') return 'Not drawn: ' + call
+  const data = shotAnswer(call.photo, call.turn, '', call.marks)
+  const error = await writeShot($, path + '/' + shotFile(call.photo), data)
+  if (error !== null) return 'Not drawn: ' + error
+  return 'Marked ' + call.photo + ': ' + call.marks.length + ' marks; the phone draws them beside your reply'
+}
+
+function shots($: EngineInterface, event: (memory: ShotMemory, base: string) => Change | null): Promise<void> {
+  let index = 'shots.json'
+  return inShotOrder(async () => {
+    const path = await folderFor($)
+    if (!path || !home) return
+    index = path + '/shots.json'
+    const key = 'shots:' + folderSession(path)
+    const memory = (await $.store.get(key) as ShotMemory | undefined) ?? emptyShots()
+    const change = event(memory, home)
+    await $.store.set(key, memory)
+    if (!change) return
+    const before = readShots((await readJson($, index))?.shots)
+    const marks = new Map<string, Mark[]>()
+    if (change.kind === 'end' && !change.failure) {
+      for (const shot of before) {
+        if (shot.state !== 'working' || shot.turn !== change.turn) continue
+        const file = await readJson($, path + '/' + shotFile(shot.photo))
+        if (file?.turn !== change.turn || file.photo !== shot.photo) continue
+        const list = checkedMarks(file.marks)
+        if (typeof list !== 'string') marks.set(shot.photo, list)
+      }
+    }
+    const after = changedShots(before, change, Math.floor(await $.clock.now() / 1000), marks)
+    if (after === before) return
+    if (change.kind === 'end') {
+      for (const shot of after) {
+        if (shot.state !== 'answered' || before.includes(shot)) continue
+        const data = shotAnswer(shot.photo, shot.turn, change.text, marks.get(shot.photo))
+        if (await writeShot($, path + '/' + shotFile(shot.photo), data) !== null) {
+          shot.state = 'stopped'
+          shot.reason = 'the answer could not be filed on the Mac'
+        }
+      }
+    }
+    if (await writeShot($, index, JSON.stringify({ shots: after })) !== null) return
+    for (const old of before) {
+      const current = after.find(s => s.photo === old.photo)
+      if (!current || (current.state === 'working' && current !== old)) {
+        try {
+          await $.fs.remove(path + '/' + shotFile(old.photo))
+        } catch {
+          // A missing file needs no cleanup. A leftover answer is replaced whole on the next answer.
+        }
+      }
+    }
+  }).catch(error => $.ui.log(`Could not file ${index}: ${error}`)) // Filing a shot must never drop a prompt or stop the next write.
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await failTakenAsks($)
     await recall($)
+    // A reload starts with whatever the box already holds, and a report an earlier load left may not match it.
+    reportDraft($, (await $.prompt.read()).text)
     $.clock.every(TICK_MS, () => { void tick($) })
     await registerTaskTools($)
+    try {
+      shotTools = { tools: [(await $.tool.register(MARK_PHOTO)).tool] }
+    } catch (error) {
+      shotTools = { refused: String(error) }
+    }
     await registerPartnerTools($)
     $.clock.every(TICK_MS, () => { void partnerTick($) })
     return started
   })
 
-  // The serving hook for both partner tools; any other tool passes on untouched.
+  // The serving hook for task, camera and partner tools. Any other tool passes on untouched.
   on('tool.call', async ($, e, next) => {
     // An MCP tool's input carries its own arguments untyped beside the envelope.
     const input = e as unknown as Record<string, unknown>
+    if (e.tool === toolName(MARK_PHOTO.name) && !(shotTools && 'refused' in shotTools)) {
+      return { result: await inShotOrder(() => serveMark($, input)).catch(error => 'Not drawn: ' + String(error)) }
+    }
     const task = taskToolOf(e.tool)
     if (task) return { result: await serveTask($, task, input, next.signal) }
     if (e.tool !== tools.read && e.tool !== tools.delegate) return next(e)
@@ -656,11 +814,11 @@ export const register: Register = on => {
   }).catch(() => ({ decision: 'deny' }))
 
   on('turn.start', async ($, e, next) => {
-    // A subagent's run raises no turn.start, so the running turn is always the main loop's.
+    if (!e.agentId) await shots($, (memory, base) => started(memory, base, e.text, e.turnId))
     running = e.turnId
     lastReply = null
     const stamped = await folderFor($)
-    if (stamped) await stampTaskTools($, stamped)
+    if (stamped) await stampTools($, stamped)
     if (asked && asked.turnId === null && e.text.includes(`(link ${asked.nonce})`)) asked.turnId = e.turnId
     for (const [nonce, delivery] of delivering) {
       if (!e.text.includes(`(link ${nonce})`)) continue
@@ -679,6 +837,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) return next(e)
+    await shots($, memory => completed(memory, e.turnId, e.answer, FAILED[e.reason]))
     if (e.turnId === running) running = null
     if (asked && asked.turnId === e.turnId) {
       const { link, nonce, to, stopped } = asked
@@ -705,20 +864,39 @@ export const register: Register = on => {
   // The turn's first Stop, read off the main loop's transcript rows: the model's last text before a Stop hook's
   // feedback is the reply the turn stopped with. Later feedback in the same turn follows the replies to those hooks.
   // A turn no hook sends on has no such note, and turn.complete's answer is then that reply.
-  on('session.append', { door: 'response' }, async ($, e, next) => {
-    if (!e.agentId && running) {
+  on('session.append', async ($, e, next) => {
+    if (e.agentId) return next(e)
+    if (e.message.type === 'attachment' && e.message.name === 'queued_command') {
+      await shots($, (_, base) => ({ kind: 'mid-turn', names: mentions(base, textOf(e.message.content)) }))
+    } else if (e.door === 'response') {
       const text = textOf(e.message.content)
-      if (text) lastReply = text
-    }
-    return next(e)
-  })
-  on('session.append', { door: 'note' }, async ($, e, next) => {
-    if (!e.agentId && running && sentOn(e)) {
+      await shots($, memory => {
+        if (memory.turn && text) memory.reply = text
+        return null
+      })
+      if (running && text) lastReply = text
+    } else if (e.door === 'note' && sentOn(e)) {
+      await shots($, memory => {
+        if (memory.turn && memory.stopped === null) memory.stopped = memory.reply ?? ''
+        return null
+      })
+      if (!running) return next(e)
       const text = lastReply ?? ''
       lastReply = null
       if (asked?.turnId === running && asked.stopped === null) asked.stopped = text
       await partnerStop($, text)
     }
+    return next(e)
+  })
+
+  // The box after each edit, and after each change no edit carries: a submit, a clear, a stash, a recalled prompt.
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e)
+    reportDraft($, box.text)
+    return box
+  })
+  on('prompt.change', async ($, e, next) => {
+    reportDraft($, e.text)
     return next(e)
   })
 
@@ -730,10 +908,14 @@ export const register: Register = on => {
       if (held !== null) return { drop: held }
       const result = await next(e)
       if (result.drop !== undefined) return result
+      const images = (e.attachments ?? []).flatMap(item => item.type === 'image' && item.filename ? [item.filename] : [])
+      await shots($, (memory, base) => submitted(memory, base, e.text, images, yours, e.turnId ?? null))
       // Yours only once every hook beneath has let it through: a dropped prompt starts no turn.
       if (yours) yoursNext = true
       const told = await partnerTold($)
-      return told === null ? result : { ...result, context: [...(result.context ?? []), told] }
+      const camera = shotContext(home, e.text, images, yours, e.turnId ?? null, shotTools)
+      const blocks = [told, camera].filter(block => block !== null)
+      return blocks.length ? { ...result, context: [...(result.context ?? []), ...blocks] } : result
     }
     // The box takes text alone, so an image or file sent with the prompt has to be added again.
     await $.prompt.fill({ text: e.text })

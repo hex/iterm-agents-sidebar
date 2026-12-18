@@ -1,5 +1,6 @@
-# ABOUTME: The iTerm2 a pane writer's tests talk to: colours, a session's own profile and the writes made
-# ABOUTME: to it, and an app that finds sessions by id, refusing what iTerm2 refuses.
+# ABOUTME: The iTerm2 a pane writer's tests talk to: colours, a session's own profile and the writes made to it, an
+# ABOUTME: app that finds sessions by id, refusing what iTerm2 refuses, and the connection iterm2.rpc types through.
+from iterm2 import api_pb2
 
 
 class Colour:
@@ -69,3 +70,51 @@ class App:
 
     def get_session_by_id(self, sid):
         return self.sessions.get(sid)
+
+
+OK = api_pb2.SendTextResponse.Status.OK
+SESSION_NOT_FOUND = api_pb2.SendTextResponse.Status.SESSION_NOT_FOUND
+
+
+class Connection:
+    """What iterm2.rpc sends one pane's requests through and reads their replies from. `statuses` answers the next
+    writes in turn, OK once they run out; a write answered otherwise never reaches the pane. `broadcast` is the
+    other panes of the pane's broadcast group, which iTerm2 types each write into too unless the write suppresses it.
+    A status that is a string is an error reply instead, which iterm2.rpc raises as RPCException. While `held` is
+    an Event, a reply waits for it: an unset one is a reply that never comes. While `stalled` is one, a send that
+    has typed its key waits for it before it returns; `failing`, an exception, is raised there instead."""
+
+    def __init__(self, pane):
+        self.pane, self.statuses, self.replies, self.broadcast = pane, [], {}, []
+        self.held = self.stalled = self.failing = None
+
+    async def async_send_message(self, request):
+        status = self.statuses.pop(0) if self.statuses else OK
+        if status == OK:
+            sent = request.send_text_request
+            for pane in [self.pane] + ([] if sent.suppress_broadcast else self.broadcast):
+                await pane.async_send_text(sent.text)
+        if self.stalled is not None:
+            await self.stalled.wait()
+        if self.failing is not None:
+            raise self.failing
+        if isinstance(status, str):
+            self.replies[request.id] = api_pb2.ServerOriginatedMessage(id=request.id, error=status)
+        else:
+            self.replies[request.id] = api_pb2.ServerOriginatedMessage(
+                id=request.id, send_text_response=api_pb2.SendTextResponse(status=status))
+
+    async def async_dispatch_until_id(self, request_id):
+        if self.held is not None:
+            await self.held.wait()
+        return self.replies.pop(request_id)
+
+
+class TakesKeys:
+    """A pane double that iterm2.rpc reaches through its connection, as it reaches an iterm2.Session."""
+
+    @property
+    def connection(self):
+        if "_connection" not in vars(self):
+            self._connection = Connection(self)
+        return self._connection

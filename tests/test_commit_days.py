@@ -24,7 +24,10 @@ def git(repo, *args, when=None):
            "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}
     if when:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"{when}T12:00:00"
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+    # The refusal test removes object directories immediately after commit.
+    # Keep background maintenance from creating objects/maintenance.lock during that walk.
+    subprocess.run(["git", "-C", str(repo), "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
+                   check=True, capture_output=True, env=env)
 
 
 def commit(repo, when, author=None):

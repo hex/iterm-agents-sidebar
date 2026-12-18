@@ -3,48 +3,54 @@
 import PhonePairing
 import SwiftUI
 
-/// One account's actions: Switch, where an account is active and this one is another that needs no login, and Rename.
-struct PanelAccountActions: View {
+/// An account's Rename, on its card's head line: a nickname typed in an alert, sent as it is saved.
+struct PanelAccountRename: View {
     let account: PanelAccount
-    /// Whether any stored account is active: page.html offers a switch only then.
-    let anyActive: Bool
+    /// What the Mac's store keeps the account under, which the rename names.
+    let id: String
     let actions: PanelActions
-    let ink: PanelInk
     @State private var renaming = false
     @State private var alias = ""
 
     var body: some View {
-        if let id = account.id {
-            VStack(alignment: .leading, spacing: 8) {
-                if anyActive && !account.active && !account.needsLogin {
-                    let tile = PanelTileAction(kind: .switchAccount(id), title: "Switch to \(account.name)",
-                                               symbol: "arrow.left.arrow.right",
-                                               hint: "log every Claude Code session in to \(account.name)",
-                                               destructive: true)
-                    PanelHoldTile(tile: tile, ink: ink) {
-                        actions.send(.switchAccount(id), subject: "Accounts", action: tile.title, heldToConfirm: true)
-                    }
-                }
-                Button {
-                    alias = account.alias ?? ""
-                    renaming = true
-                } label: {
-                    Text("Rename").font(.footnote.weight(.medium)).frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel("Rename \(account.name)")
-                .accessibilityIdentifier("limits.rename")
+        Button {
+            alias = account.alias ?? ""
+            renaming = true
+        } label: {
+            Text("Rename").panelFont(10, .medium)
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        // The head line is shorter than a tap: the button keeps its 44 pt and lets the line keep its height.
+        .padding(.vertical, -10)
+        .accessibilityLabel("Rename \(account.name)")
+        .accessibilityIdentifier("limits.rename")
+        .alert("Rename \(account.name)", isPresented: $renaming) {
+            TextField("Nickname", text: $alias).accessibilityIdentifier("limits.alias")
+            Button("Save") {
+                actions.send(.renameAccount(id, alias: alias), subject: "Accounts", action: "Rename \(account.name)")
             }
-            .padding(.top, px(6))
-            .alert("Rename \(account.name)", isPresented: $renaming) {
-                TextField("Nickname", text: $alias).accessibilityIdentifier("limits.alias")
-                Button("Save") {
-                    actions.send(.renameAccount(id, alias: alias), subject: "Accounts", action: "Rename \(account.name)")
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("An empty nickname goes back to the account's own name.")
-            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("An empty nickname goes back to the account's own name.")
+        }
+    }
+}
+
+/// The held Switch on an account's card: a row that logs every Claude Code session in to the account.
+struct PanelAccountSwitch: View {
+    let account: PanelAccount
+    /// What the Mac's store keeps the account under, which the switch names.
+    let id: String
+    let actions: PanelActions
+    let ink: PanelInk
+
+    var body: some View {
+        let tile = PanelTileAction(kind: .switchAccount(id), title: "Switch to \(account.name)",
+                                   symbol: "arrow.left.arrow.right",
+                                   hint: "log every Claude Code session in to \(account.name)", destructive: true)
+        PanelHoldTile(tile: tile, ink: ink, look: .row) {
+            actions.send(.switchAccount(id), subject: "Accounts", action: tile.title, heldToConfirm: true)
         }
     }
 }

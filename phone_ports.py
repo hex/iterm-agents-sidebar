@@ -2,6 +2,8 @@
 # ABOUTME: serves pairing itself, and forwards every panel request and /live stream to the daemon on a lease. Never imports sidebar.
 import asyncio
 import collections
+import concurrent.futures
+import contextlib
 import errno
 import hashlib
 import ipaddress
@@ -12,21 +14,25 @@ import shutil
 import ssl
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import parse_qsl, urlsplit
 
 import phone
 import phone_bonjour
 import phone_gateway
 import phone_identity
 import phone_pairing
+import phone_photo
 import phone_terminal
-from http_wire import (LIVE_BINARY, LIVE_CLOSE, LIVE_PING, LIVE_PONG, LIVE_TEXT, REQUEST_HEAD_LIMIT,
-                       DeclaredLengthRefusal, RequestClosed, live_accept, live_close, live_message, read_body,
-                       read_head, read_live_frame, status_line)
+from http_wire import (LIVE_BINARY, LIVE_CLOSE, LIVE_PING, LIVE_PONG, LIVE_TEXT, REQUEST_BODY_LIMIT, REQUEST_HEAD_LIMIT,
+                       DeclaredLengthRefusal, RequestClosed, body_limit, live_accept, live_close, live_message,
+                       read_body, read_head, read_live_frame, status_line)
 
 PANEL_PORT = 47821
 PAIRING_PORT = 47822
 #: Where Tailscale's CLI lives when it is not on PATH: the standalone and App Store app.
-TAILSCALE_PATHS = (Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),)
+TAILSCALE_PATHS = (Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+                   Path("/opt/homebrew/bin/tailscale"), Path("/usr/local/bin/tailscale"))
 #: Connections not yet admitted, across its panel and pairing ports, that one listening address holds at once.
 PHONE_PENDING_LIMIT = 16
 #: Connections not yet admitted that one source address holds at one listening address, within its 16.
@@ -44,6 +50,20 @@ PHONE_FORWARD_SECONDS = 900
 #: forward outlives its phone's connection, and each holds a lease, a descriptor in both processes, for as long as
 #: the daemon works for it; without a bound one paired phone could use up the gateway's descriptors.
 PHONE_FORWARD_LIMIT = 8
+#: How long a photo's body may take to arrive: 3 MiB at 0.42 Mbit/s.
+PHOTO_BODY_SECONDS = 60
+#: How long the daemon may take to answer a photo's /type-photo before the gateway stops waiting; the file then stays.
+PHOTO_TYPE_SECONDS = 30
+#: A shot reply only reads files, with no terminal write to wait for.
+SHOT_REPLY_SECONDS = 10
+#: How often the photo folder is swept while the gateway runs.
+PHOTO_SWEEP_SECONDS = 3600
+#: The entries of the photo folder that are not the Mac's photos, each logged once while this process runs.
+_said_strangers = set()
+#: The one thread that does the photo folder's work, uploads' and the sweep's alike, one job at a time: its listing,
+#: its stats and its writes stay off the gateway's loop, and the count that lets a photo in is never split from the
+#: write it allows by another job.
+PHOTO_FOLDER_WORKER = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-photo-folder")
 
 
 @dataclass(frozen=True)
@@ -210,12 +230,16 @@ class PhonePorts:
         #: Pairing id -> the last snapshot the daemon's frames gave that phone on any of its /live streams, the one a
         #: terminal's pane must be listed in.
         self._snapshots = {}
+        #: Pairing id -> the last sixteen shot names returned to it, including uncertain strokes.
+        self._shots = {}
         #: The tmux phone terminals run, looked for each time the ports open; None on a Mac with no tmux.
         tmux = phone_terminal.tmux_command()
         self.terminals = None if tmux is None else phone_terminal.Terminals(tmux, phone_terminal.UNATTACHED_LIMIT)
         #: Pairing id -> how many of that phone's forwarded requests are in flight; /live streams are not among
         #: them, being one a phone already.
         self._forwarding = collections.Counter()
+        #: The pairing ids with a photo upload under way: one at a time per phone.
+        self._photos = set()
         self._stopping = False
         self._binding = None
         self._window_timer = None
@@ -455,6 +479,8 @@ class PhonePorts:
     def _pairings_changed(self):
         if self._stopping:
             return
+        for gone in self._shots.keys() - {p.pairing_id for p in self.access.pairings()}:
+            del self._shots[gone]
         try:
             self.panel_context = self._context(phone.Port.PANEL)
         finally:
@@ -500,7 +526,7 @@ class PhonePorts:
         generation = self.access.generation
         pairing_id = peer.pairing.pairing_id if isinstance(peer, phone.Peer) and peer.pairing is not None else None
         self.access.hold(connection.task, pairing_id)
-        head = await read_head(connection.reader)
+        head = await read_head(connection.reader, photo_ceiling if connection.port is phone.Port.PANEL else body_limit)
         if isinstance(head, RequestClosed):
             return
         if isinstance(peer, phone.Refused):
@@ -519,6 +545,9 @@ class PhonePorts:
             return
         if head.length is DeclaredLengthRefusal.TOO_LARGE:
             await self._refuse(connection, head, self._error(413, "body too large"))
+            return
+        if isinstance(admission, phone.Admitted) and admission.kind is phone.RouteKind.PHOTO:
+            await self._photo_request(connection, head, pairing_id, generation)
             return
         # A certificate admits a panel request, which frees its slot; nothing on the pairing port is admitted so,
         # and a request there keeps its slot until its body is read.
@@ -569,19 +598,258 @@ class PhonePorts:
             finally:
                 del self._live[pairing_id]
             return
+        shot = None
+        if admission.kind is phone.RouteKind.SHOT:
+            shot = self._admit_shot(head.target, pairing_id)
+            if isinstance(shot, phone.Refused):
+                await self._reply(connection.writer, shot.status, shot.body)
+                return
         # With no await between this check and the count, so two requests of one phone never both take the last place.
         if self._forwarding[pairing_id] >= PHONE_FORWARD_LIMIT:
             refusal = self._error(503, "too many requests from this phone")
             await self._reply(connection.writer, refusal.status, refusal.body)
             return
         self._forwarding[pairing_id] += 1
-        forward = asyncio.ensure_future(self._forward(connection, head, body, asker))
+        forward = asyncio.ensure_future(self._forward(connection, head, body, asker, shot))
         # Under the phone's pairing, with no await since the task was made: a revocation ends the forward and its
         # lease, and the end of this connection, at a hang-up or as its address goes, does not.
         self.access.hold(forward, pairing_id)
         forward.add_done_callback(lambda ended: self._forward_ended(ended, pairing_id))
         # wait() leaves the forward running when this connection's task is cancelled, and raises nothing of its.
         await asyncio.wait({forward})
+
+    def _admit_shot(self, target, pairing_id):
+        """Check the phone's own snapshot and upload history before taking a forward or opening a lease."""
+        shot = shot_query(target)
+        if shot is None:
+            return self._error(400, "malformed query")
+        session, name = shot
+        if session not in self._agent_sessions_shown(pairing_id):
+            return self._error(404, "no such session")
+        if name not in self._shots.get(pairing_id, ()):
+            return self._error(404, "no such shot")
+        return shot
+
+    async def _photo_request(self, connection, head, pairing_id, generation):
+        """POST /photo, once its peer and its head are admitted: the phone's one photo place, then its body within
+        PHOTO_BODY_SECONDS, then the upload as a task of its own under the phone's pairing, as a forward runs."""
+        if head.length == 0:
+            await self._refuse(connection, head, self._error(400, "no photo"))
+            return
+        # With no await between this check and the take, so two uploads of one phone never both pass.
+        if pairing_id in self._photos:
+            await self._refuse(connection, head, self._error(409, "this phone is already sending a photo"))
+            return
+        self._photos.add(pairing_id)
+        upload = None
+        try:
+            connection.release_slot()
+            connection.admitted = True
+            try:
+                body = await read_body(connection.reader, head.length, PHOTO_BODY_SECONDS)
+            except asyncio.CancelledError:
+                if self._stopping:
+                    raise
+                refusal = self._error(503, "phone access changed")
+                await self._reply(connection.writer, refusal.status, refusal.body)
+                return
+            if isinstance(body, RequestClosed):
+                return
+            asker = phone_pairing.FromPhone(self.access, pairing_id, generation)
+            if not asker.admits():
+                refusal = self._error(503, "phone access changed")
+                await self._reply(connection.writer, refusal.status, refusal.body)
+                return
+            self.access.seen(pairing_id)
+            upload = asyncio.ensure_future(self._photo(connection, head, body, asker))
+            # Under the phone's pairing, with no await since the task was made, as a forward is.
+            self.access.hold(upload, pairing_id)
+            upload.add_done_callback(lambda ended: self._photo_ended(ended, pairing_id))
+            await asyncio.wait({upload})
+        finally:
+            if upload is None:
+                self._photos.discard(pairing_id)
+
+    def _photo_ended(self, upload, pairing_id):
+        """Frees the phone's photo place however its upload ended, and reports an upload that failed."""
+        self._photos.discard(pairing_id)
+        if not upload.cancelled() and upload.exception() is not None:
+            asyncio.get_running_loop().call_exception_handler({
+                "message": "phone photo failed", "exception": upload.exception(), "task": upload})
+
+    def _agent_sessions_shown(self, pairing_id) -> set:
+        """The session ids of the AGENTS rows the last snapshot relayed to this phone lists; none before its first."""
+        snapshot = self._snapshots.get(pairing_id)
+        if snapshot is None:
+            return set()
+        try:
+            frame = json.loads(snapshot.removeprefix(b"data: "))
+            shown = {row["session_id"] for group in frame["groups"] if group["name"] == "AGENTS"
+                     for row in group["rows"]}
+            if not all(isinstance(session, str) for session in shown):
+                raise ValueError("a session id that is not a string")
+            return shown
+        except (ValueError, KeyError, TypeError):
+            # The daemon's frame, read across a process boundary: one of another shape names no session.
+            self.link.log(f"phone photo: the last snapshot relayed to {pairing_id} lists no AGENTS sessions")
+            return set()
+
+    async def _photo(self, connection, head, body, asker):
+        """One photo, checked, kept and typed: the steps of the spec's decision 3 from the session on, each refusal
+        answered to the phone. The file's fate follows one rule: until /type-photo is sent, any end, a cancellation
+        included, deletes it; once sent, only a refusal the daemon answered does."""
+        writer = connection.writer
+        target = photo_session(head.target)
+        if target is None:
+            refusal = self._error(400, "malformed session")
+        elif target.session not in self._agent_sessions_shown(asker.pairing_id):
+            refusal = self._error(404, "no such session")
+        elif (words := await asyncio.to_thread(phone_photo.check_jpeg, body)) is not None:
+            refusal = self._error(422, words)
+        # With no await between this check and the count, as a forward's.
+        elif self._forwarding[asker.pairing_id] >= PHONE_FORWARD_LIMIT:
+            refusal = self._error(503, "too many requests from this phone")
+        else:
+            self._forwarding[asker.pairing_id] += 1
+            try:
+                status, answer = await self._keep_and_type(target.session, body, asker, target.parts)
+                if target.parts == phone_photo.SHOT_PARTS:
+                    name = json.loads(answer).get("photo")
+                    if name and any(p.pairing_id == asker.pairing_id for p in self.access.pairings()):
+                        self._shots.setdefault(asker.pairing_id, collections.deque(maxlen=16)).append(name)
+            finally:
+                self._forwarding[asker.pairing_id] -= 1
+                if not self._forwarding[asker.pairing_id]:
+                    del self._forwarding[asker.pairing_id]
+            await self._answered(self._reply(writer, status, answer))
+            return
+        await self._answered(self._reply(writer, refusal.status, refusal.body))
+
+    async def _keep_and_type(self, session, body, asker, parts) -> tuple[int, bytes]:
+        """Writes the photo into the folder and has the daemon type its path into `session` -> the phone's answer,
+        (status, body). The folder's work runs on PHOTO_FOLDER_WORKER; a cancellation while it writes leaves the write
+        to end there, and the file it made is deleted then."""
+        if not asker.admits():
+            return self._words(503, "phone access changed")
+        work = PHOTO_FOLDER_WORKER.submit(keep_photo, body, parts)
+        try:
+            kept = await asyncio.wrap_future(work)
+        except asyncio.CancelledError:
+            work.add_done_callback(self._dropped_once_written(asyncio.get_running_loop(), parts))
+            raise
+        say_strangers(kept.strangers, self.link.log, parts)
+        if kept.why == "unsafe":
+            self.link.log(f"phone photo refused: the photo folder is not safe to write: {kept.error}")
+            return self._words(500, "the Mac's photo folder is not safe to write")
+        if kept.why == "full":
+            return self._words(507, "the Mac's photo folder is full")
+        if kept.why == "unwritten":
+            self.link.log(f"phone photo not written: {kept.error}")
+            if kept.error.errno == errno.ENOSPC:
+                return self._words(507, "the Mac's disk is full")
+            return self._words(500, "the photo could not be written")
+        name = kept.name
+        shot = name if parts == phone_photo.SHOT_PARTS else None
+        sent = False
+        try:
+            self.link.log(f"phone photo {name}: {len(body)} bytes for {session[:8]}")
+            if not asker.admits():
+                await self._drop(name, parts)
+                return self._words(503, "phone access changed")
+            async with self.link.lease(asker) as lease:
+                if not isinstance(lease, phone_gateway.LeaseClient):
+                    await self._drop(name, parts)
+                    return self._unanswered(lease, asker)
+                sent = True
+                fields = {"session_id": session, "photo": name}
+                if shot:
+                    fields["kind"] = "shot"
+                request = json.dumps(fields).encode()
+                try:
+                    reply = await asyncio.wait_for(lease.send("POST", "/type-photo", "application/json", request),
+                                                   PHOTO_TYPE_SECONDS)
+                except asyncio.TimeoutError:
+                    self.link.log(f"phone photo {name}: no answer from the daemon within {PHOTO_TYPE_SECONDS} s; "
+                                  "kept for the sweep")
+                    return self._words(504, "the panel did not answer", shot)
+                if isinstance(reply, phone_gateway.LeaseEnded):
+                    self.link.log(f"phone photo {name}: the lease ended before the daemon answered; kept for the "
+                                  "sweep")
+                    return self._unanswered(reply, asker, shot)
+                return await self._typed_answer(name, reply, parts)
+        except BaseException:
+            if not sent:
+                self._drop_later(name, asyncio.get_running_loop(), parts)
+            raise
+
+    async def _drop(self, name, parts):
+        """Deletes a photo on PHOTO_FOLDER_WORKER and waits for it. The delete outlives a cancellation of the upload
+        that waits, since it is queued on the worker whatever ends the upload; a folder that cannot be opened is
+        logged and leaves the photo for the sweep, so the phone still gets its answer."""
+        work = self._drop_later(name, asyncio.get_running_loop(), parts)
+        try:
+            await asyncio.shield(asyncio.wrap_future(work))
+        except (phone_photo.FolderUnsafe, OSError):
+            pass  # _drop_later's callback logged it, before this await returns.
+
+    def _dropped_once_written(self, loop, parts):
+        """A done-callback for keep_photo's job that an upload's cancellation left running: the photo it wrote, if
+        it wrote one, is deleted."""
+        def written(work):
+            if not work.cancelled() and work.exception() is None and work.result().name is not None:
+                self._drop_later(work.result().name, loop, parts)
+        return written
+
+    def _drop_later(self, name, loop, parts) -> concurrent.futures.Future:
+        """Deletes a photo on PHOTO_FOLDER_WORKER without waiting, from any thread -> the delete's job; a failure is
+        logged on `loop`."""
+        def dropped(work):
+            if work.exception() is not None:
+                loop.call_soon_threadsafe(self.link.log, f"phone photo {name} not deleted: {work.exception()}")
+        work = PHOTO_FOLDER_WORKER.submit(drop_photo, name, parts)
+        work.add_done_callback(dropped)
+        return work
+
+    def _words(self, status, reason, shot=None) -> tuple[int, bytes]:
+        if shot:
+            return status, json.dumps({"error": reason, "photo": shot}, separators=(",", ":")).encode()
+        return status, self._error(status, reason).body
+
+    def _unanswered(self, why, asker, shot=None) -> tuple[int, bytes]:
+        """_unforwarded's choice of words, as an answer rather than a write."""
+        if isinstance(why, phone_gateway.NotAdmitted) or (isinstance(why, phone_gateway.LeaseEnded) and not asker.admits()):
+            return self._words(503, "phone access changed", shot)
+        if isinstance(why, phone_gateway.NoDaemon):
+            return self._words(503, "the panel is not running")
+        assert isinstance(why, phone_gateway.LeaseEnded), why
+        return self._words(503, "the panel stopped answering", shot)
+
+    async def _typed_answer(self, name, reply, parts) -> tuple[int, bytes]:
+        """The daemon's answer to /type-photo -> the phone's. Typed only on exactly 200 {"typed": true}; a refusal
+        the daemon answered, which it gives only when the pane holds no path, deletes the file; its 504, a stroke
+        iTerm2 did not answer, which may be in the prompt, keeps it, and so does anything else."""
+        try:
+            said = json.loads(reply.body) if reply.content_type == "application/json" else None
+        except (ValueError, UnicodeError, RecursionError):
+            said = None
+        shot = name if parts == phone_photo.SHOT_PARTS else None
+        if reply.status == 200 and isinstance(said, dict) and set(said) == {"typed"} and said["typed"] is True:
+            if shot:
+                return 200, json.dumps({"ok": True, "photo": shot}, separators=(",", ":")).encode()
+            return 200, b'{"ok":true}'
+        words = said["error"] if isinstance(said, dict) and set(said) == {"error"} and isinstance(said["error"], str) \
+            else None
+        if reply.status == 504 and words is not None:
+            self.link.log(f"phone photo {name}: the daemon says {words}; kept for the sweep")
+            return self._words(504, "the panel did not answer", shot)
+        # An unfamiliar status cannot tell the phone that the shot's path stayed out of the pane.
+        refused = reply.status in (400, 404, 409, 500, 503) if shot else reply.status >= 400
+        if refused and words is not None:
+            await self._drop(name, parts)
+            return self._words(reply.status, words)
+        self.link.log(f"phone photo {name}: the daemon's answer was not one /type-photo gives "
+                      f"({reply.status}, {reply.content_type}); kept for the sweep")
+        return self._words(503, "the panel stopped answering", shot)
 
     def _forward_ended(self, forward, pairing_id):
         """Frees the phone's place however its forward ended, and reports a forward that failed."""
@@ -601,27 +869,35 @@ class PhonePorts:
         except OSError as error:
             self.link.log(f"phone answer not written: {error!r}")
 
-    async def _forward(self, connection, head, body, asker):
+    async def _forward(self, connection, head, body, asker, shot=None):
         """One admitted panel request, on a lease of its own: the daemon's reply goes to the phone as it came,
         and the lease is held until the daemon has ended everything it ran under it. Runs as a task of its own
         under the phone's pairing, so it outlives the phone's connection."""
+        if shot is not None:
+            method, target, content_type = "POST", "/shot-reply", "application/json"
+            session, name = shot
+            body = json.dumps({"session_id": session, "photo": name}).encode()
+            seconds = SHOT_REPLY_SECONDS
+        else:
+            method, target, content_type = head.method, head.target, None
+            seconds = PHONE_FORWARD_SECONDS
         async with self.link.lease(asker) as lease:
             if not isinstance(lease, phone_gateway.LeaseClient):
-                await self._answered(self._unforwarded(connection.writer, lease, asker))
+                await self._answered(self._forward_failed(connection.writer, lease, asker, shot))
                 return
             try:
-                reply = await asyncio.wait_for(lease.send(head.method, head.target, None, body), PHONE_FORWARD_SECONDS)
+                reply = await asyncio.wait_for(lease.send(method, target, content_type, body), seconds)
             except ValueError:
                 refusal = self._error(400, "malformed target")
                 await self._answered(self._reply(connection.writer, refusal.status, refusal.body))
                 return
             except asyncio.TimeoutError:
-                self.link.log(f"phone request not answered: no reply from the daemon within {PHONE_FORWARD_SECONDS} s")
+                self.link.log(f"phone request not answered: no reply from the daemon within {seconds} s")
                 refusal = self._error(504, "the panel did not answer")
                 await self._answered(self._reply(connection.writer, refusal.status, refusal.body))
                 return
             if isinstance(reply, phone_gateway.LeaseEnded):
-                await self._answered(self._unforwarded(connection.writer, reply, asker))
+                await self._answered(self._forward_failed(connection.writer, reply, asker, shot))
                 return
             await self._answered(self._reply(connection.writer, reply.status, reply.body, reply.content_type))
             # The phone's connection ends with its answer; the lease, and this task under the phone's pairing,
@@ -633,6 +909,11 @@ class PhonePorts:
                 await asyncio.wait_for(lease.done(), PHONE_FORWARD_SECONDS)
             except asyncio.TimeoutError:
                 self.link.log(f"phone lease ended: the daemon held it {PHONE_FORWARD_SECONDS} s past its reply")
+
+    def _forward_failed(self, writer, why, asker, shot):
+        if shot is not None:
+            return self._reply(writer, *self._unanswered(why, asker))
+        return self._unforwarded(writer, why, asker)
 
     async def _unforwarded(self, writer, why, asker):
         """Answers a phone whose request or stream got no reply from the daemon: 503, saying whether the phone
@@ -1006,7 +1287,9 @@ class PhonePorts:
         await writer.drain()
 
     async def _refuse(self, connection, head, refusal):
-        if isinstance(head.length, int):
+        # A body over the usual cap is left unread: a peer refused before admission never makes the gateway read a
+        # photo's 3 MiB. The answer closes the connection either way.
+        if isinstance(head.length, int) and head.length <= REQUEST_BODY_LIMIT:
             body = await read_body(connection.reader, head.length)
             if isinstance(body, RequestClosed):
                 return
@@ -1031,6 +1314,132 @@ class PhonePorts:
                 await self.terminals.end_all()
 
 
+def photo_ceiling(method, target):
+    """The panel port's body ceiling: a photo's for POST /photo, the usual one for every other route."""
+    if method == "POST" and urlsplit(target).path == "/photo":
+        return phone_photo.MAX_BYTES
+    return REQUEST_BODY_LIMIT
+
+
+class PhotoTarget(NamedTuple):
+    session: str
+    parts: tuple[str, ...]
+
+
+def valid_session(session):
+    return 1 <= len(session) <= 256 and session.isascii() and session.isprintable()
+
+
+def shot_query(target) -> tuple[str, str] | None:
+    """GET /shot takes exactly one session and one Mac-made photo name, in either order."""
+    try:
+        fields = dict(parse_qsl(urlsplit(target).query, keep_blank_values=True, strict_parsing=True, max_num_fields=2))
+    except ValueError:
+        return None
+    if set(fields) != {"session", "photo"} or not valid_session(fields["session"]):
+        return None
+    if not phone_photo.NAME.fullmatch(fields["photo"]):
+        return None
+    return fields["session"], fields["photo"]
+
+
+def photo_session(target) -> PhotoTarget | None:
+    """POST /photo's target -> the session and folder: exactly one `session`, percent-decoded, 1 to 256
+    printable ASCII characters, optionally with kind=shot in either order; None for any other query."""
+    try:
+        fields = parse_qsl(urlsplit(target).query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
+    except ValueError:
+        return None
+    parts = phone_photo.FOLDER_PARTS
+    if ("kind", "shot") in fields:
+        fields.remove(("kind", "shot"))
+        parts = phone_photo.SHOT_PARTS
+    if len(fields) != 1 or fields[0][0] != "session":
+        return None
+    session = fields[0][1]
+    if not valid_session(session):
+        return None
+    return PhotoTarget(session, parts)
+
+
+class Kept(NamedTuple):
+    """What PHOTO_FOLDER_WORKER did with one photo: wrote it under `name`, or refused it for `why`: "unsafe" (the
+    folder could not be opened or swept, `error` says why), "full" (it holds FOLDER_FILES photos, or would hold more
+    than FOLDER_LIMIT bytes with this one) or "unwritten" (the write failed with `error`). `strangers` are the
+    folder's entries that are not the Mac's photos, for the loop to log."""
+    name: str | None = None
+    why: str | None = None
+    error: BaseException | None = None
+    strangers: tuple = ()
+
+
+def keep_photo(body, parts=phone_photo.FOLDER_PARTS) -> Kept:
+    """On PHOTO_FOLDER_WORKER: the folder opened and swept, the photo counted against its limits, then written, all
+    in one job, so no other upload's write comes between this count and this write."""
+    with contextlib.ExitStack() as held:
+        try:
+            folder = held.enter_context(phone_photo.PhotoFolder(parts=parts))
+            kept, photos, strangers = phone_photo.sweep(folder)
+        except (phone_photo.FolderUnsafe, OSError) as error:
+            return Kept(why="unsafe", error=error)
+        if photos >= phone_photo.FOLDER_FILES or kept + len(body) > phone_photo.FOLDER_LIMIT:
+            return Kept(why="full", strangers=strangers)
+        try:
+            return Kept(name=phone_photo.write_photo(folder, body), strangers=strangers)
+        except OSError as error:
+            return Kept(why="unwritten", error=error, strangers=strangers)
+
+
+def drop_photo(name, parts=phone_photo.FOLDER_PARTS):
+    """On PHOTO_FOLDER_WORKER: deletes a photo the gateway wrote; one gone, or a folder gone, is nothing to delete."""
+    try:
+        with phone_photo.PhotoFolder(make=False, parts=parts) as folder:
+            phone_photo.delete_photo(folder, name)
+    except FileNotFoundError:
+        pass
+
+
+def sweep_folder(parts=phone_photo.FOLDER_PARTS) -> tuple:
+    """On PHOTO_FOLDER_WORKER: one sweep of the folder -> the entries that are not the Mac's photos; an absent folder
+    is nothing to sweep."""
+    try:
+        with phone_photo.PhotoFolder(make=False, parts=parts) as folder:
+            return phone_photo.sweep(folder)[2]
+    except FileNotFoundError:
+        return ()
+
+
+async def on_folder_worker(job, *args):
+    """job(*args) on PHOTO_FOLDER_WORKER, after every job sent there before it -> its result."""
+    return await asyncio.wrap_future(PHOTO_FOLDER_WORKER.submit(job, *args))
+
+
+def say_strangers(strangers, log, parts):
+    """Logs each entry of the folder that is not the Mac's photo, once while the process runs."""
+    for name in strangers:
+        if (parts, name) not in _said_strangers:
+            _said_strangers.add((parts, name))
+            kind = "shot" if parts == phone_photo.SHOT_PARTS else "photo"
+            log(f"phone {kind} folder: left {name!r}, which is not one of the Mac's photos")
+
+
+async def photo_sweeps(log, stop: asyncio.Event):
+    """Sweeps both folders at once and every PHOTO_SWEEP_SECONDS until `stop`, whatever phone access says, since
+    launchd keeps the gateway running. A folder that cannot be opened is logged, and the next sweep tries again."""
+    while True:
+        for parts in (phone_photo.FOLDER_PARTS, phone_photo.SHOT_PARTS):
+            try:
+                say_strangers(await on_folder_worker(sweep_folder, parts), log, parts)
+            except (phone_photo.FolderUnsafe, OSError) as why:
+                kind = "shot" if parts == phone_photo.SHOT_PARTS else "photo"
+                log(f"phone {kind} folder not swept: {why}")
+        try:
+            await asyncio.wait_for(stop.wait(), PHOTO_SWEEP_SECONDS)
+            return
+        except asyncio.TimeoutError:
+            pass
+
+
 def asked_size(payload: bytes) -> tuple | None:
     """A terminal's text message -> the (cols, rows) of `{"resize": [cols, rows]}`, its values as sent, or None for
     any other message."""
@@ -1045,7 +1454,7 @@ def asked_size(payload: bytes) -> tuple | None:
 
 
 def tailscale_binary():
-    """Tailscale's CLI: the one on PATH, else the app's own -> its path, or None when neither is there."""
+    """Find Tailscale on PATH, in the app bundle or under Homebrew, in that order."""
     found = shutil.which("tailscale")
     if found:
         return Path(found)

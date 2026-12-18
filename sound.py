@@ -64,7 +64,9 @@ def write_tones(directory):
     never opens a tone half-written.
     """
     directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
+    # mkdir(parents=True) would use the default mode for the status folder.
+    directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory.mkdir(exist_ok=True)
     paths = tone_paths(directory)
     for kind, (steps, gain) in TONES.items():
         fd, scratch = tempfile.mkstemp(dir=directory, prefix=f".{kind}-", suffix=".wav")

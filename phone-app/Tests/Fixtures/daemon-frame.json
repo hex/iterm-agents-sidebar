@@ -118,6 +118,8 @@
    }
   ]
  },
+ "focused_session_id": null,
+ "gateway_installed": false,
  "groups": [
   {
    "name": "AGENTS",
@@ -136,6 +138,7 @@
      },
      "remote": null,
      "session_id": "s9",
+     "shot_replies": false,
      "state": "blocked",
      "subagents": [
       {
@@ -180,6 +183,7 @@
      },
      "remote": null,
      "session_id": "s-ask",
+     "shot_replies": false,
      "state": "blocked",
      "tab_id": "t3",
      "task": {
@@ -199,6 +203,7 @@
      "position": "t3\u00b72",
      "remote": null,
      "session_id": "s-mate",
+     "shot_replies": false,
      "state": "working",
      "tab_id": "t3",
      "window_id": "w1",

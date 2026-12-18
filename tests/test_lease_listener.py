@@ -8,13 +8,16 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
+import phone_gateway
 import phone_link
 import sidebar
-from gateway_peer import TOKEN, connected, daemon_at, message, read_to_end, refusal_of, until
+from gateway_peer import TOKEN, StandInLaunchd, connected, daemon_at, message, presence_up, read_to_end, refusal_of, until
+from test_gateway_control import control_at
 
 JSON = "application/json"
 
@@ -36,10 +39,139 @@ async def test_a_peer_of_another_uid_is_closed_with_no_byte_and_no_asker_built(s
         assert env.logs == [f"link: refused a peer of uid {os.getuid()}"]
 
 
+#: A peer of daemon.sock in a process of its own: it sends argv[2], says so, then prints everything the daemon writes
+#: until it ends the connection.
+PEER_PROCESS = """
+import socket, sys
+client = socket.socket(socket.AF_UNIX)
+client.connect(sys.argv[1])
+client.sendall(sys.argv[2].encode("latin-1"))
+print("sent", flush=True)
+chunks = []
+while chunk := client.recv(65536):
+    chunks.append(chunk)
+print(repr(b"".join(chunks)), flush=True)
+"""
+
+
+def peer_process(path, sent):
+    """A peer process that sends `sent` on daemon.sock; Popen, so its pid is known before the loop next turns."""
+    return subprocess.Popen([sys.executable, "-c", PEER_PROCESS, path, sent.decode("latin-1")],
+                            stdout=subprocess.PIPE, text=True)
+
+
+async def line_of(process):
+    return await asyncio.wait_for(asyncio.to_thread(process.stdout.readline), 10)
+
+
+def ended(process):
+    process.kill()
+    process.wait(10)
+    process.stdout.close()
+
+
+PRESENCE_OPENING = b"GET /presence HTTP/1.1\r\n\r\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [request_bytes("POST", "/action", b'{"verb":"focus","session_id":"abc"}'),
+                                  PRESENCE_OPENING + message(rev=9)], ids=["a lease", "presence"])
+async def test_a_peer_of_another_pid_is_closed_with_no_byte_and_no_asker_built(short_folder, monkeypatch, sent):
+    built = counting_askers(monkeypatch)
+    routed = []
+    async with daemon_at(short_folder, gateway=True, action_fn=lambda *args: routed.append(args)) as env:
+        present, changes = env.presence.current(), list(env.changes)
+        peer = peer_process(env.path, sent)
+        try:
+            assert await line_of(peer) == "sent\n"
+            assert await line_of(peer) == "b''\n"
+        finally:
+            ended(peer)
+        assert built == [] and routed == []
+        assert env.presence.current() == present == sidebar.PresenceState("2026.11.9", phone_link.PROTOCOL, 1, None)
+        assert env.changes == changes
+        assert env.logs == [f"link: refused a peer of pid {peer.pid}, not the gateway's pid {os.getpid()}"]
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_launchd_started_again_is_admitted_once_its_presence_connects_and_the_old_pid_is_not(
+        short_folder):
+    """launchd's answer is read again on each presence connection: the new gateway's presence comes in under the
+    new pid, and the old gateway's lease after that is refused under the answer kept."""
+    routed = []
+    lease = request_bytes("POST", "/action", b'{"verb":"focus","session_id":"abc"}')
+    async with daemon_at(short_folder, gateway=True, action_fn=lambda *args: routed.append(args)) as env:
+        with connected(env.path) as client:
+            client.sendall(lease)
+            assert await read_to_end(client) == answer_bytes(200, {"ok": True})
+        restarted = peer_process(env.path, PRESENCE_OPENING + message(rev=7))
+        env.launchd.pid = restarted.pid
+        try:
+            assert await line_of(restarted) == "sent\n"
+            await until(lambda: env.presence.current() == sidebar.PresenceState("2026.11.9", phone_link.PROTOCOL, 7,
+                                                                                None))
+            with connected(env.path) as client:
+                client.sendall(lease)
+                assert await read_to_end(client) == b""
+        finally:
+            ended(restarted)
+        await until(lambda: env.presence.current() is None)
+    assert len(routed) == 1
+    assert env.logs == ["link: a second presence connection replaces the first",
+                        f"link: refused a peer of pid {os.getpid()}, not the gateway's pid {restarted.pid}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [request_bytes("POST", "/action", b'{"verb":"focus","session_id":"abc"}'),
+                                  PRESENCE_OPENING + message()], ids=["a lease", "presence"])
+async def test_a_peer_is_refused_while_launchd_names_no_pid_for_the_gateway(short_folder, sent):
+    async with daemon_at(short_folder, launchd_pid=None) as env:
+        with connected(env.path) as client:
+            client.sendall(sent)
+            assert await read_to_end(client) == b""
+        assert env.presence.current() is None and env.changes == []
+        assert env.logs == [f"link: refused a peer of pid {os.getpid()}: launchd names no pid for the gateway's job"]
+
+
+#: launchctl print's answers for a job, as the fake launchctl gives them: what it prints, its exit, and whether it
+#: hangs; and what the daemon makes of each.
+LAUNCHCTL_ANSWERS = {
+    "running": ("printf '%s = {\\n\\tstate = running\\n\\tprogram = /usr/bin/python3\\n\\tpid = 4242\\n}\\n' \"$2\"",
+                4242, []),
+    "loaded, not running": ("printf '%s = {\\n\\tstate = not running\\n}\\n' \"$2\"", None,
+                            ["link: {launchctl} print gui/501/com.example.gateway named 0 pids"]),
+    "two pids": ("printf '%s = {\\n\\tpid = 4242\\n\\tpid = 4243\\n}\\n' \"$2\"", None,
+                 ["link: {launchctl} print gui/501/com.example.gateway named 2 pids"]),
+    "not loaded": ("echo 'Bad request.' >&2; echo 'Could not find service in domain for user gui: 501' >&2; "
+                   "exit 113", None,
+                   ["link: {launchctl} print gui/501/com.example.gateway exited 113: Bad request. Could not find "
+                    "service in domain for user gui: 501"]),
+    "hung": ("exec sleep 60", None, ["link: {launchctl} print gui/501/com.example.gateway took over 0.5 s"]),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", list(LAUNCHCTL_ANSWERS))
+async def test_the_gateway_pid_is_the_one_launchctl_print_names_and_none_on_anything_else(tmp_path, answer):
+    script, pid, logs = LAUNCHCTL_ANSWERS[answer]
+    launchctl = tmp_path / "launchctl"
+    asked = tmp_path / "asked"
+    launchctl.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {asked}\n{script}\n')
+    launchctl.chmod(0o755)
+    logged = []
+    began = time.monotonic()
+    assert await sidebar.launchd_job_pid("gui/501/com.example.gateway", logged.append, launchctl=str(launchctl),
+                                         seconds=0.5) == pid
+    assert time.monotonic() - began < 5
+    assert asked.read_text() == "print\ngui/501/com.example.gateway\n"
+    assert logged == [line.format(launchctl=launchctl) for line in logs]
+
+
 @pytest.mark.asyncio
 async def test_a_folder_that_is_not_this_users_alone_binds_nothing(short_folder):
     os.chmod(short_folder, 0o755)
-    listener = sidebar.LeaseListener(None, None, sidebar.PhoneOnFlag(True), print, folder=short_folder)
+    listener = sidebar.LeaseListener(None, None, sidebar.PhoneOnFlag(True), print, StandInLaunchd(os.getpid()).job_pid,
+                                     folder=short_folder)
     with pytest.raises(phone_link.LinkRefused):
         await listener.start()
     assert sorted(os.listdir(short_folder)) == []
@@ -70,7 +202,8 @@ async def test_a_lock_held_by_another_panel_binds_nothing_and_leaves_its_socket(
         assert await asyncio.wait_for(other.stdout.readline(), 10) == b"ready\n"
         before = os.stat(short_folder / "daemon.sock").st_ino
         logs = []
-        listener = sidebar.LeaseListener(None, None, sidebar.PhoneOnFlag(True), logs.append, folder=short_folder)
+        listener = sidebar.LeaseListener(None, None, sidebar.PhoneOnFlag(True), logs.append,
+                                         StandInLaunchd(os.getpid()).job_pid, folder=short_folder)
         assert await listener.start() == sidebar.LinkHeld()
         assert listener.held is True
         assert os.stat(short_folder / "daemon.sock").st_ino == before
@@ -82,6 +215,77 @@ async def test_a_lock_held_by_another_panel_binds_nothing_and_leaves_its_socket(
     finally:
         other.kill()
         await other.wait()
+
+
+HELD_LINE = "link: daemon.lock is held by another panel; phones are served there"
+TAKEN_LINE = "link: daemon.lock taken after another panel let it go; serving phones"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_first", [False, True], ids=["take-over", "stop-while-held"])
+async def test_link_after_another_panel_releases_the_lock(short_folder, monkeypatch, stop_first):
+    other = await asyncio.create_subprocess_exec(sys.executable, "-c", OTHER_PANEL, str(short_folder),
+                                                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    path = short_folder / "daemon.sock"
+    logs, hellos, changes, starts = [], [], [], []
+    control = control_at(short_folder, reread_fn=lambda: hellos.append("hello"), logs=logs)
+    listener = None
+    start = sidebar.LeaseListener.start
+
+    async def record_start(self, *args, **kwargs):
+        result = await start(self, *args, **kwargs)
+        starts.append(result)
+        return result
+
+    monkeypatch.setattr(sidebar.LeaseListener, "start", record_start)
+    try:
+        assert await asyncio.wait_for(other.stdout.readline(), 10) == b"ready\n"
+        before = path.stat().st_ino
+        assert isinstance(await control.start(), phone_gateway.ControlListening)
+        app = SimpleNamespace(phone_on=sidebar.PhoneOnFlag(True))
+        listener = await sidebar.start_phone_link(SimpleNamespace(sidebar=app), lambda: changes.append(1),
+                                                  logs.append, StandInLaunchd(os.getpid()).job_pid, folder=short_folder)
+        assert starts == [sidebar.LinkHeld()]
+        assert listener.held is True
+        assert hellos == []
+        assert logs == [HELD_LINE]
+        assert sidebar.LINK_RETRY_SECONDS == 1
+        await asyncio.sleep(1.25 * sidebar.LINK_RETRY_SECONDS)
+        assert listener.held is True
+        assert path.stat().st_ino == before
+        assert hellos == []
+        assert logs == [HELD_LINE]
+        if stop_first:
+            await listener.stop()
+        other.kill()
+        await other.wait()
+        if stop_first:
+            await asyncio.sleep(2.5 * sidebar.LINK_RETRY_SECONDS)
+            assert path.stat().st_ino == before
+            assert listener.listener is None
+            assert listener.lock is None
+            assert hellos == []
+            assert logs == [HELD_LINE]
+            return
+
+        await until(lambda: not listener.held, seconds=4)
+        assert listener.held is False
+        assert path.stat().st_ino != before
+        await until(lambda: hellos == ["hello"])
+        env = SimpleNamespace(path=str(path), presence=listener.presence)
+        with await presence_up(env):
+            assert listener.presence.current() == sidebar.PresenceState("2026.11.9", phone_link.PROTOCOL, 1, None)
+            assert changes == [1, 1]
+        await until(lambda: changes == [1, 1, 1])
+        assert hellos == ["hello"]
+        assert logs == [HELD_LINE, TAKEN_LINE]
+    finally:
+        if other.returncode is None:
+            other.kill()
+            await other.wait()
+        if listener is not None:
+            await listener.stop()
+        await control.stop()
 
 
 def answer_bytes(status, payload, reason="OK"):
@@ -281,9 +485,15 @@ async def test_a_byte_sent_with_the_request_ends_the_lease_before_its_route_runs
     assert capsys.readouterr().out == "sidebar: lease protocol error, a byte after the request: b'x'\n"
 
 
-#: The gateway's end of a lease in a process of its own: it sends one request, says so, and waits to be killed.
+#: The gateway in a process of its own: it opens its presence with argv[3] and says so, then, once told on stdin,
+#: sends one request on a lease, says so, and waits to be killed.
 GATEWAY_PROCESS = """
 import socket, sys, time
+presence = socket.socket(socket.AF_UNIX)
+presence.connect(sys.argv[1])
+presence.sendall(sys.argv[3].encode("latin-1"))
+print("present", flush=True)
+sys.stdin.readline()
 client = socket.socket(socket.AF_UNIX)
 client.connect(sys.argv[1])
 client.sendall(sys.argv[2].encode("latin-1"))
@@ -295,12 +505,19 @@ time.sleep(60)
 @pytest.mark.asyncio
 async def test_a_lease_whose_gateway_was_killed_outright_refuses_once_the_process_is_gone(short_folder):
     accounts = WaitingAccounts()
-    async with daemon_at(short_folder, gateway=True, accounts_fn=accounts) as env:
+    async with daemon_at(short_folder, accounts_fn=accounts) as env:
         # Not asyncio's subprocess: its child watcher would reap the process behind the test's back.
         gateway = subprocess.Popen(
             [sys.executable, "-c", GATEWAY_PROCESS, env.path,
-             request_bytes("POST", "/accounts", b'{"op":"read"}').decode("latin-1")], stdout=subprocess.PIPE)
+             request_bytes("POST", "/accounts", b'{"op":"read"}').decode("latin-1"),
+             (b"GET /presence HTTP/1.1\r\n\r\n" + message()).decode("latin-1")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        env.launchd.pid = gateway.pid
         try:
+            assert await asyncio.to_thread(gateway.stdout.readline) == b"present\n"
+            await until(lambda: env.presence.current() is not None)
+            gateway.stdin.write(b"\n")
+            gateway.stdin.flush()
             assert await asyncio.to_thread(gateway.stdout.readline) == b"sent\n"
             assert await asyncio.to_thread(accounts.inside.wait, 10)
             asker = accounts.check.asker
@@ -316,6 +533,7 @@ async def test_a_lease_whose_gateway_was_killed_outright_refuses_once_the_proces
         finally:
             gateway.kill()
             gateway.wait(10)
+            gateway.stdin.close()
             gateway.stdout.close()
 
 

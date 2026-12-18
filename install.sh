@@ -22,6 +22,14 @@ for arg in "$@"; do
     *) echo "usage: ./install.sh [--no-statusline] [--codex | --no-codex] [--omp | --no-omp]" >&2; exit 1 ;;
   esac
 done
+
+tilde() {
+  case "$1" in
+    "$HOME"|"$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 # omp is here when it is on PATH or its agent directory exists. Asked for by
 # name and missing, nothing is installed at all: decided before any write.
 omp_agent_dir="$(bash "$repo/omp-extension.sh" --where 2>/dev/null || true)"
@@ -29,7 +37,7 @@ omp_here=0
 if command -v omp >/dev/null 2>&1 || { [ -n "$omp_agent_dir" ] && [ -d "$omp_agent_dir" ]; }; then omp_here=1; fi
 if [ "$omp" = 1 ] && [ "$omp_here" = 0 ]; then
   where="the agent directory omp would read"
-  [ -n "$omp_agent_dir" ] && where="${omp_agent_dir/#$HOME/~}"
+  [ -n "$omp_agent_dir" ] && where="$(tilde "$omp_agent_dir")"
   echo "error: --omp, but omp is not on PATH and $where does not exist; nothing installed." >&2
   exit 1
 fi
@@ -42,7 +50,6 @@ stub="$autolaunch/agents_sidebar.py"
 # One line per component, the details gathered under Next and Undo at the end.
 # Colour only on a terminal: a log or a curl | bash transcript stays plain.
 if [ -t 1 ]; then green=$'\e[32m'; yellow=$'\e[33m'; dim=$'\e[2m'; off=$'\e[0m'; else green=""; yellow=""; dim=""; off=""; fi
-tilde() { printf '%s' "${1/#$HOME/~}"; }
 line() { printf '  %s %s%-11s%s %s\n' "$1" "$dim" "$2" "$off" "$3"; }
 ok()   { line "${green}✓${off}" "$1" "$2"; }
 skip() { line "${dim}-${off}" "$1" "$2"; }
@@ -74,8 +81,8 @@ gateway_sock="$share_dir/link/gateway.sock"
 gateway_curl="${AGENTS_SIDEBAR_GATEWAY_CURL:-/usr/bin/curl}"
 # Every module phone_gateway.py reaches through its imports, and VERSION.
 gateway_files=(VERSION http_wire.py phone.py phone_bonjour.py phone_gateway.py phone_identity.py phone_link.py
-               phone_network.py phone_pairing.py phone_ports.py phone_qr.py phone_records.py phone_runtime.py
-               phone_tailnet.py phone_terminal.py phone_watch.py tailscale_cli.py)
+               phone_network.py phone_pairing.py phone_photo.py phone_ports.py phone_qr.py phone_records.py
+               phone_runtime.py phone_tailnet.py phone_terminal.py phone_watch.py tailscale_cli.py)
 gateway_stages=()
 gateway_failed() {
   # bash 3.2 calls an empty array unbound under set -u.
@@ -202,6 +209,17 @@ if arm64=$(sysctl -n hw.optional.arm64 2>/dev/null) && [ "$arm64" = 1 ]; then
     rm -rf "$share_dir/gateway/.staging.$$.damaged"
   fi
   gateway_stages=()
+fi
+
+for folder in "$HOME"/.claude/agents-sidebar-{status,subagents,tasks}; do
+  if [ ! -L "$folder" ] && [ -d "$folder" ] && [ -O "$folder" ]; then
+    chmod 700 "$folder"
+  fi
+done
+# A save writes the settings file 0600; this covers one no save has written that way.
+settings_file="$HOME/.claude/agents-sidebar-settings.json"
+if [ ! -L "$settings_file" ] && [ -f "$settings_file" ] && [ -O "$settings_file" ]; then
+  chmod 600 "$settings_file"
 fi
 
 # iTerm2 makes this folder the first time you create a Python script; on a
@@ -364,7 +382,7 @@ if [ "$codex" = 1 ]; then
   # Codex's sandbox writes only inside the workspace, so the task note the
   # agent keeps about its own work needs its directory opened up.
   tasks_dir="$HOME/.claude/agents-sidebar-tasks"
-  mkdir -p "$tasks_dir"
+  (umask 077; mkdir -p "$tasks_dir")
   if python3 "$repo/codex-sandbox.py" "$HOME/.codex/config.toml" "$tasks_dir" 2>"$tasks_dir/.sandbox.err"; then
     ok codex "hooks and sandbox in ~/.codex"
   else
@@ -492,7 +510,8 @@ fi
 if [ "$gateway_wanted" = 0 ]; then
   skip gateway "no pinned Python for an Intel Mac, so no phone access on this Mac"
 else
-  mkdir -p "$(dirname "$gateway_log")" "$(dirname "$gateway_plist")"
+  (umask 077; mkdir -p "$(dirname "$gateway_log")")
+  mkdir -p "$(dirname "$gateway_plist")"
   previous_copy=$(readlink "$share_dir/gateway/current" || true)
   plist_text=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -617,36 +636,19 @@ PLIST
   undo+=("gateway     launchctl bootout gui/$UID/$gateway_label; rm $(tilde "$gateway_plist")")
 fi
 
-# A daemon of this HOME's install: as uninstall.sh finds it, running the stub
-# by its own path or by the one iTerm2 starts it through, or, once an Update
-# has restarted it, this checkout's sidebar.py, the file the stub runs: the
-# restart execs the daemon's argv, and the stub's runpy put sidebar.py in the
-# stub's place there. An Update runs this script as the daemon's child, and
-# pgrep leaves its own ancestors out unless given -a.
-linked_stub="$HOME/.config/iterm2/AppSupport/Scripts/AutoLaunch/agents_sidebar.py"
-if [ -f "$stub" ] && pgrep -x iTerm2 >/dev/null; then
-  daemon_pids=()
-  daemon_candidates=$(LC_ALL=C pgrep -a -f 'AutoLaunch/agents_sidebar.py|/sidebar.py$') || {
+# A daemon of this HOME's install, found as uninstall.sh and restart-daemon.sh
+# find it.
+source "$repo/daemon-pids.sh"
+# Include ancestors (-a) because iTerm2 starts both the pane's shell and the daemon.
+if [ -f "$stub" ] && pgrep -a -x iTerm2 >/dev/null; then
+  pids=$(daemon_pids "$repo") || {
     pgrep_status=$?
-    if [ "$pgrep_status" -ne 1 ]; then
-      warn daemon "pgrep exited with status $pgrep_status"
-      exit "$pgrep_status"
-    fi
-    daemon_candidates=
+    warn daemon "pgrep exited with status $pgrep_status"
+    exit "$pgrep_status"
   }
-  for pid in $daemon_candidates; do
-    case "$(ps -o args= -p "$pid" 2>/dev/null)" in
-      *it2_api_wrapper*) continue ;;
-      *" $stub"*|*" $linked_stub"*|*" $repo/sidebar.py") ;;
-      *) continue ;;
-    esac
-    case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
-      *[Pp]ython*) daemon_pids+=("$pid") ;;
-    esac
-  done
-  if [ ${#daemon_pids[@]} -gt 0 ]; then
+  if [ -n "$pids" ]; then
     skip daemon "already running"
-    next+=("Restart it: kill ${daemon_pids[*]}; osascript -e 'tell application \"iTerm2\" to launch API script named \"agents_sidebar\"'")
+    next+=("Restart it: $(tilde "$repo/restart-daemon.sh")")
   else
     if launch_message=$(osascript -e 'tell application "iTerm2" to launch API script named "agents_sidebar"' 2>&1); then
       ok daemon "started in iTerm2"

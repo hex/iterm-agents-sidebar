@@ -30,7 +30,9 @@ final class PanelActionUITests: XCTestCase {
         try await toast("cache · Show sent to the Mac", in: app)
         try await tapTile("/compact", in: app)
         try await toast("cache · /compact sent to the Mac", in: app)
+        try await touch(app.buttons["tray.compose"], in: app)
         let reply = app.textFields["tray.reply"]
+        try await until("the reply composer", upTo: .seconds(10)) { reply.isHittable }
         reply.tap()
         reply.typeText("run the tests")
         app.buttons["tray.send"].tap()
@@ -41,23 +43,25 @@ final class PanelActionUITests: XCTestCase {
         try await until("the link's list of cards", upTo: .seconds(10)) { target.exists && target.isHittable }
         target.tap()
         try await toast("cache · Link to deploy sent to the Mac", in: app)
+        // A Codex card: the Mac types no photo into it, so its tray offers none.
+        XCTAssertFalse(element(app, "tray.tile", "Send photo").exists, "a Codex card offers Send photo")
         try await closeTray(in: app)
 
         // A blocked agent: the Mac declines a prompt in its own words, takes the gate's Yes, and closes the pane only
-        // after a whole hold.
+        // after confirmation.
         try await openTray(of: "web-shop", in: app)
         try await tapTile("/compact", in: app)
         try await toast("web-shop · /compact not sent: it is waiting on you", in: app)
         try await tap(app, "tray.answer", "Yes")
         try await toast("web-shop · Yes sent to the Mac", in: app)
-        let close = element(app, "tray.hold", "Close")
-        reveal(close, in: app)
-        try await holdWhole(close, sending: "Close", of: "web-shop", in: app)
+        try await closeTray(in: app)
+        try await openTray(of: "web-shop", in: app)
+        try await confirm("Close", in: app)
         try await toast("web-shop · Close sent to the Mac", in: app)
         try await closeTray(in: app)
 
         // A partnered agent with a listener: a review and an untie for its partner, its context read, the commands
-        // only a Claude Code session has, the last held, and its listener opened and then stopped with a hold.
+        // only a Claude Code session has, the last confirmed, and its listener opened and then stopped with a hold.
         try await openTray(of: "api", in: app)
         try await tapTile("Ask \u{201C}api-review\u{201D} to review", in: app)
         try await toast("api · Review sent to the Mac", in: app)
@@ -67,9 +71,13 @@ final class PanelActionUITests: XCTestCase {
         let used = app.staticTexts.matching(identifier: "tray.context.used").firstMatch
         try await until("the context read", upTo: .seconds(15)) { used.exists }
         XCTAssertEqual(used.label, "3.1k of 200k tokens")
+        // A photo from the library, with a location the phone takes off: the Mac types its path into the prompt.
+        try await tapTile("Send photo", in: app)
+        try await chooseHostPhoto(in: app)
+        try await toast("api · photo typed; add your words and send", in: app, upTo: .seconds(60))
         try await tapTile("/rotate", in: app)
         try await toast("api · /rotate sent to the Mac", in: app)
-        try await hold("/clear", of: "api", in: app)
+        try await confirm("/clear", in: app)
         try await toast("api · /clear sent to the Mac", in: app)
         try await tapTile("Open :5173", in: app)
         try await toast("api · Open :5173 sent to the Mac", in: app)
@@ -144,11 +152,11 @@ final class PanelActionUITests: XCTestCase {
         app.navigationBars["Limits"].buttons.element(boundBy: 0).tap()
 
         // Settings: the panel's offers, the update held while the panel is down not sent, with no Retry, and sent once
-        // held again; a toggle and a picker that save at once; History's reopen and the week's activity; a GitHub page;
-        // Rebuild that the Mac takes too long over may have happened; one sent while the panel is down was not sent,
-        // and Retry sends it once the panel is back.
+        // held again; toggles and pickers that save at once, one leaving the row that needs it out of reach; History's
+        // reopen and the week's activity; a GitHub page; Rebuild that the Mac takes too long over may have happened;
+        // one sent while the panel is down was not sent, and Retry sends it once the panel is back.
         app.buttons["panel.settings"].tap()
-        let list = app.collectionViews.firstMatch
+        let list = app.scrollViews["settings.list"]
         let update = element(app, "tray.hold", "Update to 2026.12.9")
         try await until("the settings sheet's offers", upTo: .seconds(20)) { update.exists }
         scroll(list, until: update, in: app)
@@ -186,6 +194,46 @@ final class PanelActionUITests: XCTestCase {
         XCTAssertEqual(sounds.value as? String, "1")
         try await touch(sounds.switches.firstMatch, in: app)
         try await until("Play sounds to read off", upTo: .seconds(10)) { sounds.value as? String == "0" }
+        // The stepper: one step up from the Mac's 1.0.
+        let larger = app.buttons["Larger text size"]
+        scroll(list, until: larger, in: app)
+        try await touch(larger, in: app)
+        let textSize = labelled("Text size", in: app)
+        try await until("Text size to read 1.1×", upTo: .seconds(10)) { textSize.value as? String == "1.1×" }
+        // The fold: the Mac keeps On a card folded, and a tap on its title opens it.
+        let onACard = app.buttons["On a card"]
+        scroll(list, until: onACard, in: app)
+        XCTAssertEqual(onACard.value as? String, "folded")
+        try await touch(onACard, in: app)
+        try await until("On a card to open", upTo: .seconds(10)) {
+            onACard.value as? String == "open" && app.switches["Branch"].exists
+        }
+        // The tick bar: its thumb, at the Mac's 40%, dragged to 60%.
+        let warn = labelled("Warn above", in: app)
+        scroll(list, until: warn, in: app)
+        XCTAssertEqual(warn.value as? String, "40%")
+        try await uncover(warn, in: app)
+        // The row is the bar, a gap and the figure, 96, 8 and 30 of page.html's lengths: the bar is 96 of its 134.
+        let bar = warn.frame.width * 96 / 134
+        let thumb = { (percent: CGFloat) in
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: warn.frame.minX + bar * percent / 100, dy: warn.frame.midY))
+        }
+        thumb(40).press(forDuration: 0.2, thenDragTo: thumb(60), withVelocity: .slow, thenHoldForDuration: 0.3)
+        try await until("Warn above to read 60%", upTo: .seconds(10)) { warn.value as? String == "60%" }
+        // A drag up and one back down scroll the sheet and leave the value, wherever on the tick row each starts: well
+        // beside the thumb, on the thumb itself, and a fingertip's reach to its left. A tap on the thumb leaves the
+        // value too. The host checks that none of them saved one.
+        for (start, place) in [(10.0, "the tick row"), (60, "the thumb"), (60 - 20, "the tick row beside its thumb")] {
+            for rise in [-80.0, 80.0] {
+                try await drag(thumb(start), by: rise, moves: warn, place, in: app)
+                XCTAssertEqual(warn.value as? String, "60%", "a vertical drag from \(place) changed the value")
+            }
+            if start == 60 {
+                thumb(60).tap()
+                XCTAssertEqual(warn.value as? String, "60%", "a tap on the thumb changed the value")
+            }
+        }
         let order = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Order")).firstMatch
         scroll(list, until: order, in: app)
         try await touch(order, in: app)
@@ -193,6 +241,24 @@ final class PanelActionUITests: XCTestCase {
         try await until("the Order menu", upTo: .seconds(10)) { byName.exists && byName.isHittable }
         byName.tap()
         try await until("the Order menu to close", upTo: .seconds(10)) { !byName.isHittable }
+        // Project commands: Confirm before sending turned off while the commands show, then the commands turned off,
+        // which leaves Confirm before sending faint and out of reach.
+        let confirm = app.switches["Confirm before sending"]
+        scroll(list, until: confirm, in: app)
+        XCTAssertEqual(confirm.value as? String, "1")
+        XCTAssertTrue(confirm.isEnabled, "Confirm before sending is out of reach while the commands show")
+        try await touch(confirm.switches.firstMatch, in: app)
+        try await until("Confirm before sending to read off", upTo: .seconds(10)) { confirm.value as? String == "0" }
+        let commands = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project commands")).firstMatch
+        scroll(list, until: commands, in: app)
+        XCTAssertEqual(commands.value as? String, "Menu and card")
+        try await touch(commands, in: app)
+        let commandsOff = app.buttons["Off"]
+        try await until("the Project commands menu", upTo: .seconds(10)) { commandsOff.exists && commandsOff.isHittable }
+        commandsOff.tap()
+        try await until("the Project commands menu to close", upTo: .seconds(10)) { !commandsOff.isHittable }
+        try await until("Project commands to read Off", upTo: .seconds(10)) { commands.value as? String == "Off" }
+        try await until("Confirm before sending to be out of reach", upTo: .seconds(10)) { !confirm.isEnabled }
         let history = app.buttons["settings.history"]
         scroll(list, until: history, in: app)
         try await touch(history, in: app)
@@ -230,7 +296,7 @@ final class PanelActionUITests: XCTestCase {
         fflush(nil)
     }
 
-    /// Swipes the tray up, to its large size and then through its tiles, until `element` sits wholly on screen.
+    /// Scrolls the message until `element` sits wholly on screen.
     @MainActor
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
@@ -257,18 +323,29 @@ final class PanelActionUITests: XCTestCase {
         return !frame.isEmpty && frame.minY >= screen.minY + 60 && frame.maxY <= screen.maxY - 34
     }
 
-    /// Swipes the tray down until it leaves, so the next tap lands on the panel beneath: a tray scrolled through its
-    /// tiles takes its first swipes back to the top.
+    /// The element of any type whose label reads exactly `label`.
     @MainActor
-    private func closeTray(in app: XCUIApplication) async throws {
-        let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
-        var swipes = 0
-        while tray.exists && swipes < 4 {
-            tray.swipeDown(velocity: .fast)
-            swipes += 1
-            try? await until("the tray to close", upTo: .seconds(3)) { !tray.exists }
+    private func labelled(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// Drags from `start` by `rise` points down the screen (up when negative), holding at the end so no glide follows,
+    /// and checks that `element`, `named`, moved with the finger by half the drag or more.
+    @MainActor
+    private func drag(_ start: XCUICoordinate, by rise: CGFloat, moves element: XCUIElement, _ named: String,
+                      in app: XCUIApplication) async throws {
+        let before = element.frame.minY
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: rise)), withVelocity: .slow,
+                    thenHoldForDuration: 0.3)
+        var last = CGFloat.nan
+        try await until("\(named) to rest after a drag", upTo: .seconds(5)) {
+            let now = element.frame.minY
+            defer { last = now }
+            return now == last
         }
-        try await until("the tray to close", upTo: .seconds(5)) { !tray.exists }
+        let moved = element.frame.minY - before
+        XCTAssertTrue(rise < 0 ? moved <= rise / 2 : moved >= rise / 2,
+                      "a drag of \(rise) pt on \(named) moved it \(moved) pt: the sheet did not scroll")
     }
 
     @MainActor
@@ -288,7 +365,27 @@ final class PanelActionUITests: XCTestCase {
 
     @MainActor
     private func tapTile(_ title: String, in app: XCUIApplication) async throws {
-        try await tap(app, "tray.tile", title)
+        if ["Show on the Mac", "Send photo", "Resume", "Open :5173"].contains(title) {
+            try await tap(app, "tray.tile", title)
+        } else {
+            try await more(title, in: app)
+        }
+    }
+
+    @MainActor
+    private func more(_ title: String, in app: XCUIApplication) async throws {
+        try await touch(app.buttons["tray.more"], in: app)
+        let item = app.buttons[title].firstMatch
+        try await until(title, upTo: .seconds(10)) { item.exists && item.isHittable }
+        item.tap()
+    }
+
+    @MainActor
+    private func confirm(_ title: String, in app: XCUIApplication) async throws {
+        try await more(title == "Close" ? "Close session…" : "\(title)…", in: app)
+        let button = app.buttons[title].firstMatch
+        try await until("confirmation of \(title)", upTo: .seconds(10)) { button.exists && button.isHittable }
+        button.tap()
     }
 
     /// Finds the tray's destructive tile `title` on `subject`'s card and holds it whole, after a press too short to send.
@@ -350,7 +447,9 @@ final class PanelActionUITests: XCTestCase {
         snapshot.elementType == type || snapshot.children.contains { contains(type, in: $0) }
     }
 
-    /// Waits for a toast that reads exactly `text`, then taps it away, so no later wait can find it, unless `keep`.
+    /// Waits for a toast that reads exactly `text`, then taps it away, so no later wait can find it, unless `keep`. A
+    /// sheet closing after an answer takes no tap while it leaves, and its toast is then drawn over the panel beneath:
+    /// the toast is tapped at each look until it is gone.
     @MainActor
     private func toast(_ text: String, in app: XCUIApplication, upTo timeout: Duration = .seconds(15),
                        keep: Bool = false) async throws {
@@ -359,8 +458,10 @@ final class PanelActionUITests: XCTestCase {
         try await until("the toast \"\(text)\"", upTo: timeout,
                         showing: { toasts.allElementsBoundByIndex.map(\.label) }) { match.exists }
         if !keep {
-            match.tap()
-            try await until("the toast \"\(text)\" to go", upTo: .seconds(5)) { !match.exists }
+            try await until("the toast \"\(text)\" to go", upTo: .seconds(5)) {
+                if match.exists { match.tap() }
+                return !match.exists
+            }
         }
     }
 

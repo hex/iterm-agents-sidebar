@@ -457,6 +457,12 @@ let rateLimitFactor = ProcessInfo.processInfo.environment["RATE_LIMIT_FACTOR"].m
     guard let factor = Double(text), factor > 0 else { fatalError("RATE_LIMIT_FACTOR must be a positive number, not \(text)") }
     return factor
 }
+/// BITRATE=<bits/s> sets every stream's AverageBitRate target in place of its size's own (342,000 for a pane,
+/// 826,000 for the window); without it each size keeps its own.
+let bitrateOverride = ProcessInfo.processInfo.environment["BITRATE"].map { text -> Int in
+    guard let value = Int(text), value > 0 else { fatalError("BITRATE must be a whole number of bits a second above 0, not \(text)") }
+    return value
+}
 /// SEED picks the text; the same seed draws the same frames.
 let seed = ProcessInfo.processInfo.environment["SEED"].map { text -> UInt64 in
     guard let value = UInt64(text) else { fatalError("SEED must be a whole number, not \(text)") }
@@ -496,9 +502,10 @@ for size in chosenSizes {
         let name = "\(size.name)-\(workload.rawValue)"
         // Each stream its own text, the same for a given SEED.
         let scene = Scene(size: size, workload: workload, seed: seed &* 100 &+ UInt64(sizeNumber * 10 + workloadNumber))
+        let bitrate = bitrateOverride ?? size.bitrate
         var width = size.width
         var height = size.height
-        var encoder = Encoder(width: width, height: height, bitrate: size.bitrate, rateLimitFactor: rateLimitFactor)
+        var encoder = Encoder(width: width, height: height, bitrate: bitrate, rateLimitFactor: rateLimitFactor)
         let source = scene.painter.context(width: size.sourceWidth, height: size.sourceHeight)
         var buffers = (0..<3).map { _ in pixelBuffer(width: width, height: height) }
         /// The stream before a size change, its frames, and its SPS, once the first session has finished.
@@ -512,7 +519,7 @@ for size in chosenSizes {
                 beforeChange = (stream, indexed, [UInt8](encoder.sps))
                 width = change.width
                 height = change.height
-                encoder = Encoder(width: width, height: height, bitrate: size.bitrate, rateLimitFactor: rateLimitFactor)
+                encoder = Encoder(width: width, height: height, bitrate: bitrate, rateLimitFactor: rateLimitFactor)
                 buffers = (0..<3).map { _ in pixelBuffer(width: width, height: height) }
             }
             // Real time, as a capture would deliver frames, so the encoder's rate control sees a live stream.
@@ -578,7 +585,7 @@ for size in chosenSizes {
         for frame in frames { bytesPerSecond[min(seconds - 1, frame.index / fps)] += frame.length }
         let manifest = Manifest(
             name: name, workload: workload.rawValue, width: size.width, height: size.height,
-            sourceWidth: size.sourceWidth, sourceHeight: size.sourceHeight, fps: fps, targetBitrate: size.bitrate,
+            sourceWidth: size.sourceWidth, sourceHeight: size.sourceHeight, fps: fps, targetBitrate: bitrate,
             achievedBitrate: stream.count * 8 / seconds, profileIdc: Int(sps[1]), levelIdc: Int(sps[3]),
             markerIndexBits: Marker.indexBits, markerCheckBits: Marker.checkBits, markerBlock: Marker.block, frames: frames, callerCpuPercent: callerCpu,
             encodeMsMedian: encodeMs[encodeMs.count / 2], encodeMsMax: encodeMs.last!,
@@ -597,7 +604,7 @@ for size in chosenSizes {
             ? ", kept-buffer keyframes every \(stillGapSeconds) s after the last frame \(manifest.stillKeyframeBytes) bytes" : ""
         print(String(format: "%@%@%@%@ seed %llu %dx%d profile %d level %d: %d kbit/s (target %d), %d of %d frames, keyframes at %@ (%d and %d bytes), keyframe bytes %@%@, largest frame %d bytes, kbit in each second %@, encode median %.1f ms max %.1f ms, generator cpu outside drawing %.1f%% of a core, wall %.1f s",
                      name, limit, period, change, seed, size.width, size.height, manifest.profileIdc, manifest.levelIdc,
-                     manifest.achievedBitrate / 1000, size.bitrate / 1000, frames.count, frameCount,
+                     manifest.achievedBitrate / 1000, bitrate / 1000, frames.count, frameCount,
                      keyframes.description, manifest.firstKeyframeBytes, manifest.forcedKeyframeBytes,
                      frames.filter(\.keyframe).map(\.length).description, kept,
                      frames.map(\.length).max()!, bytesPerSecond.map { $0 * 8 / 1000 }.description,

@@ -69,6 +69,23 @@ console.log(JSON.stringify({before, after: texts(row), focused: focused.textCont
             "role": "switch", "aria-label": "Keep my account logins", "aria-checked": "false"}]]}
 
 
+def test_uninstall_names_the_gateway_and_phone_data_only_where_installed():
+    assert run("""
+const scope = installed => {
+  LATEST.gateway_installed = installed;
+  row = uninstallRow();
+  actions(row)[0].events.click();
+  const message = texts(row)[1];
+  cancelUninstall();
+  return message;
+};
+console.log(JSON.stringify([scope(true), scope(false)]));
+""") == [
+        "Removes the panel, hooks, settings, state, the phone gateway, photos phones sent and paired devices; keeps the checkout.",
+        "Removes the panel, hooks, settings and state; keeps the checkout.",
+    ]
+
+
 def test_keep_switch_updates_the_notice_both_ways_without_replacing_the_control():
     assert run("""
 LATEST.accounts.accounts = [{}];

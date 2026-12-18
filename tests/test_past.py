@@ -135,7 +135,7 @@ class Shell:
     async def async_get_variable(self, name):
         return "-zsh" if name == "jobName" else None
 
-    async def async_send_text(self, text):
+    async def async_send_text(self, text, suppress_broadcast=False):
         self.typed.append(text)
 
     async def async_activate(self, select_tab, order_window_front):

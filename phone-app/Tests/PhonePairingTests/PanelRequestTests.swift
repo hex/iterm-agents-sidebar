@@ -6,6 +6,8 @@ import Testing
 
 private let candidate = MacCandidate.local(DottedIPv4(dotted: "192.0.2.40")!)
 private let s = PanelSessionID("s")!
+private let a = PanelSessionID("a")!
+private let b = PanelSessionID("b")!
 private let abc = PanelSessionID("w0t1p0:ABC")!
 
 /// A save of these settings, which a test names at least one of, each once.
@@ -26,6 +28,33 @@ private func sheet(_ changes: [String: Any?]) throws -> String {
         as? [String: Any])
     for (key, value) in changes { fields[key] = value }
     return String(decoding: try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]), as: UTF8.self)
+}
+
+@Test(arguments: ["continue\n", "/compact\n"])
+func aHeldReplyOrCommandOpensTheCardsTerminal(text: String) throws {
+    let request = PanelRequest.prompt(s, text: try #require(PanelPrompt(text)))
+    let pane = try #require(PanelPane("%17"))
+    let held = request.read(try reply(409, #"{"error":"unsent text","code":"draft","typed":0}"#))
+    #expect(held == .refused(.draft("unsent text")))
+    #expect(held.draftTerminal(pane) == pane)
+    #expect(held.draftTerminal(nil) == nil)
+    #expect(request.read(try reply(409, #"{"error":"it is waiting on you"}"#)).draftTerminal(pane) == nil)
+}
+
+@Test func onlyADraftHeldAnswerOpensTheCardsTerminal() throws {
+    let request = PanelRequest.answer(s, gate: .yes, id: "tool-1")
+    let pane = try #require(PanelPane("%17"))
+    let words = "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)"
+    let body = #"{"error":"\#(words)","code":"draft","typed":0}"#
+    let held = request.read(try reply(409, body))
+    #expect(held == .refused(.draft(words)))
+    #expect(held.draftTerminal(pane) == pane)
+    #expect(held.draftTerminal(nil) == nil)
+    let other = request.read(try reply(409, body.replacingOccurrences(of: "draft", with: "no_question")))
+    #expect(other == .refused(.declined(words)))
+    #expect(other.draftTerminal(pane) == nil)
+    #expect(request.read(try reply(500, body)) == .refused(.failed(words)))
+    #expect(request.read(try reply(200, #"{"ok":true}"#)).draftTerminal(pane) == nil)
 }
 
 private func reply(_ status: Int, _ json: String, type: String = "application/json") throws -> HTTPReply {
@@ -114,6 +143,13 @@ private func reply(_ status: Int, _ json: String, type: String = "application/js
         == #"{"context_threshold":100,"memory_threshold":32}"#)
 }
 
+@Test func contextAndLinkRequireSessionIDs() throws {
+    let source = try #require(PanelSessionID("source"))
+    let target = try #require(PanelSessionID("target"))
+    #expect(body(.context(source)) == #"{"session_id":"source"}"#)
+    #expect(body(.link(from: source, to: target)) == #"{"from":"source","to":"target"}"#)
+}
+
 @Test func theOtherRoutesSendThePagesFields() {
     // The page sends a row's conversation as it read it, null for a cs session.
     #expect(body(.reopen(PanelPastRow(kind: .cs, name: "project", path: "/tmp/project", title: nil, at: 1)))
@@ -123,12 +159,12 @@ private func reply(_ status: Int, _ json: String, type: String = "application/js
         == #"{"conversation":"0c4d1e2f-0000-4000-8000-000000000001","kind":"claude","path":"/tmp/project"}"#)
     #expect(body(.stopPort(PanelListener(pid: 4242, port: 5173, startedAt: 1789646400)!))
         == #"{"pid":4242,"port":5173,"started_at":1789646400}"#)
-    #expect(body(.link(from: "a", to: "b")) == #"{"from":"a","to":"b"}"#)
+    #expect(body(.link(from: a, to: b)) == #"{"from":"a","to":"b"}"#)
     #expect(body(.untie(pane: "a")) == #"{"pane":"a"}"#)
     #expect(body(.github(.releases)) == #"{"page":"releases"}"#)
     #expect(body(.switchAccount("acct-1")) == #"{"account_id":"acct-1","op":"switch"}"#)
     #expect(body(.renameAccount("acct-1", alias: "")) == #"{"account_id":"acct-1","alias":"","op":"rename"}"#)
-    #expect(body(.context("s")) == #"{"session_id":"s"}"#)
+    #expect(body(.context(s)) == #"{"session_id":"s"}"#)
     #expect(PanelRequest.installStatusline.body.isEmpty && PanelRequest.handOverTabStatus.body.isEmpty
         && PanelRequest.rebuild.body.isEmpty)
 }
@@ -137,7 +173,7 @@ private func reply(_ status: Int, _ json: String, type: String = "application/js
     #expect(PanelRequest.focus(s).replyLimit == .seconds(12))
     #expect(PanelRequest.save(PanelSettingsChange([.toggle(.sound, true)])!).replyLimit == .seconds(12))
     #expect(PanelRequest.readAccounts.replyLimit == .seconds(120))
-    #expect(PanelRequest.context("s").replyLimit == .seconds(120))
+    #expect(PanelRequest.context(s).replyLimit == .seconds(120))
     #expect(PanelRequest.openPort(PanelListener(pid: 2, port: 80, startedAt: 1)!).replyLimit == .seconds(120))
     #expect(PanelRequest.stopPort(PanelListener(pid: 2, port: 80, startedAt: 1)!).replyLimit == .seconds(120))
     #expect(PanelRequest.github(.repository).replyLimit == .seconds(120))
@@ -213,11 +249,11 @@ func eachRefusalReadsAsItsOwn(status: Int, reason: String, refusal: PanelRefusal
         == .answered(PanelAccountChange(id: "acct-2", name: "work")))
     #expect(PanelRequest.handOverTabStatus.read(try reply(200, #"{"ok": true, "removed": 3}"#))
         == .answered(PanelHandOver(removed: 3)))
-    #expect(PanelRequest.link(from: "a", to: "b").read(try reply(200, #"{"ok": true, "link": {"partnership": {"id": "p"}}}"#))
+    #expect(PanelRequest.link(from: a, to: b).read(try reply(200, #"{"ok": true, "link": {"partnership": {"id": "p"}}}"#))
         == .answered(.partnership))
-    #expect(PanelRequest.link(from: "a", to: "b").read(try reply(200, #"{"ok": true, "link": {"to": "b"}}"#))
+    #expect(PanelRequest.link(from: a, to: b).read(try reply(200, #"{"ok": true, "link": {"to": "b"}}"#))
         == .answered(.handOff))
-    #expect(PanelRequest.context("s").read(try reply(200, #"{"ok": true, "context": {"total": 3, "rows": []}}"#))
+    #expect(PanelRequest.context(s).read(try reply(200, #"{"ok": true, "context": {"total": 3, "rows": []}}"#))
         == .answered(PanelContextRead(json: Data(#"{"rows":[],"total":3}"#.utf8))))
 }
 
@@ -296,9 +332,9 @@ func aSettingOfAnotherTypeRangeOrChoiceIsNamedUnreadAndTheRestKept(json: String)
         == .unexpected(.unexpectedFields(["ok", "removed"])))
     #expect(PanelRequest.handOverTabStatus.read(try reply(200, #"{"ok": true, "removed": 3.5}"#))
         == .unexpected(.unexpectedFields(["ok", "removed"])))
-    #expect(PanelRequest.context("s").read(try reply(200, #"{"ok": false, "context": {"total": 3}}"#))
+    #expect(PanelRequest.context(s).read(try reply(200, #"{"ok": false, "context": {"total": 3}}"#))
         == .unexpected(.unexpectedFields(["context", "ok"])))
-    #expect(PanelRequest.link(from: "a", to: "b").read(try reply(200, #"{"ok": false, "link": {"to": "b"}}"#))
+    #expect(PanelRequest.link(from: a, to: b).read(try reply(200, #"{"ok": false, "link": {"to": "b"}}"#))
         == .unexpected(.unexpectedFields(["link", "ok"])))
 }
 
@@ -312,9 +348,9 @@ func aSettingOfAnotherTypeRangeOrChoiceIsNamedUnreadAndTheRestKept(json: String)
         == .answered(PanelAccountChange(id: nil, name: "accounts")))
     #expect(PanelRequest.handOverTabStatus.read(try reply(200, #"{"ok": true, "removed": 3, "kept": 1}"#))
         == .answered(PanelHandOver(removed: 3)))
-    #expect(PanelRequest.link(from: "a", to: "b").read(try reply(200, #"{"ok": true, "link": {"to": "b"}, "at": 1}"#))
+    #expect(PanelRequest.link(from: a, to: b).read(try reply(200, #"{"ok": true, "link": {"to": "b"}, "at": 1}"#))
         == .answered(.handOff))
-    #expect(PanelRequest.context("s").read(try reply(200, #"{"ok": true, "context": {"total": 3}, "at": 1}"#))
+    #expect(PanelRequest.context(s).read(try reply(200, #"{"ok": true, "context": {"total": 3}, "at": 1}"#))
         == .answered(PanelContextRead(json: Data(#"{"total":3}"#.utf8))))
 }
 

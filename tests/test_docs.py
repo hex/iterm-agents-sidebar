@@ -9,6 +9,7 @@ Ways the docs go wrong that a script can catch, and the test for each:
 - a link to a heading that was renamed;
 - a doc nothing links to, so no reader finds it;
 - an action the panel can take that the developer docs don't list;
+- an answer refusal code the developer docs don't list, or one they list that the daemon never sends;
 - an install flag the install docs don't mention;
 - a setting in the Settings sheet no doc names.
 """
@@ -58,6 +59,15 @@ def test_the_developer_docs_name_every_action_the_panel_takes():
     from sidebar import VERBS
     text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
     assert [verb for verb in VERBS if verb not in text] == []
+
+
+def test_the_developer_docs_list_the_answer_refusal_codes():
+    """A client acts on an answer 409's code alone, so the table under its header lists each, and no other."""
+    sys.path.insert(0, str(ROOT))
+    from sidebar import ANSWER_REFUSALS
+    text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    table = text.split("| `code` | Refusal |\n|---|---|\n", 1)[1].split("\n\n", 1)[0]
+    assert re.findall(r"^\| `([a-z0-9_]+)` \|", table, re.M) == list(ANSWER_REFUSALS)
 
 
 def test_the_install_docs_name_every_install_flag():

@@ -133,7 +133,7 @@ STATES = {
     "suspended_records": (status("suspended", {"cause": "records not saved", "since": NOW - 120}),
                           ["Suspended: the pairing records were not saved.",
                            "Retrying for 2 min. A device you forgot may stay on disk until a write lands."], []),
-    "suspended_stopping": (status("suspended", {"cause": "stopping"}), ["Suspended: the panel is stopping."], []),
+    "suspended_stopping": (status("suspended", {"cause": "stopping"}), ["Suspended: the phone gateway is stopping."], []),
     "suspended_resetting": (status("suspended", {"cause": "resetting", "since": NOW - 120}),
                             ["Suspended: resetting this Mac's identity.", "Started 2 min ago."], []),
     "suspended_phones": ({**status("suspended", {"cause": "records not saved", "since": NOW - 120}), "phones": PHONES[:1]},

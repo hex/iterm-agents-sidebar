@@ -39,8 +39,8 @@ def reached_from(name):
 def test_the_gateway_reaches_no_daemon_module_and_only_the_standard_library_beside_its_own():
     repo, other = reached_from("phone_gateway")
     assert sorted(repo) == ["http_wire", "phone", "phone_bonjour", "phone_gateway", "phone_identity", "phone_link",
-                            "phone_network", "phone_pairing", "phone_ports", "phone_qr", "phone_records", "phone_runtime",
-                            "phone_tailnet", "phone_terminal", "phone_watch", "tailscale_cli"]
+                            "phone_network", "phone_pairing", "phone_photo", "phone_ports", "phone_qr", "phone_records",
+                            "phone_runtime", "phone_tailnet", "phone_terminal", "phone_watch", "tailscale_cli"]
     assert "sidebar" not in repo
     assert sorted(other - sys.stdlib_module_names) == []
 
@@ -51,7 +51,8 @@ def test_the_gateway_and_what_it_reaches_parse_as_python_3_10():
         ast.parse((ROOT / f"{name}.py").read_text(encoding="utf-8"), filename=f"{name}.py", feature_version=(3, 10))
 
 
-#: The modules only the gateway runs. The two processes share http_wire, phone_link, phone_network and tailscale_cli.
+#: The modules only the gateway runs. The two processes share http_wire, phone_link, phone_network, phone_photo and
+#: tailscale_cli.
 GATEWAY_ONLY = {"phone", "phone_pairing", "phone_records", "phone_identity", "phone_watch", "phone_qr", "phone_tailnet",
                 "phone_ports", "phone_runtime", "phone_gateway", "phone_bonjour", "phone_terminal"}
 
@@ -61,7 +62,7 @@ def test_the_daemon_imports_none_of_the_gateways_own_modules():
 
 
 def test_the_shared_modules_reach_no_module_of_either_process():
-    for shared in ("http_wire", "phone_link", "phone_network", "tailscale_cli"):
+    for shared in ("http_wire", "phone_link", "phone_network", "phone_photo", "tailscale_cli"):
         repo, other = reached_from(shared)
         assert sorted(repo) == [shared]
         assert sorted(other - sys.stdlib_module_names) == []

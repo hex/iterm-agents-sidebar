@@ -1,5 +1,5 @@
 # ABOUTME: The link between the panel daemon and the phone gateway: its 0700 folder, the two socket and lock
-# ABOUTME: paths in it, the protocol number, the peer's user id and each binder's lock. Standard library only.
+# ABOUTME: paths in it, the protocol number, the peer's user id and pid, and each binder's lock. Standard library only.
 import fcntl
 import os
 import socket
@@ -18,7 +18,7 @@ GATEWAY_SOCK = LINK_DIR / "gateway.sock"
 DAEMON_LOCK = LINK_DIR / "daemon.lock"
 GATEWAY_LOCK = LINK_DIR / "gateway.lock"
 #: What the presence messages and the forwarded requests mean; both ends must say the same number.
-PROTOCOL = 1
+PROTOCOL = 3
 
 
 #: Darwin's sys/un.h and sys/ucred.h, which the socket module does not name: LOCAL_PEERCRED is an option of
@@ -26,6 +26,9 @@ PROTOCOL = 1
 SOL_LOCAL = 0
 XUCRED_VERSION = 0
 XUCRED_HEAD = struct.Struct("=II")
+#: Darwin's sys/un.h, line 89 of the macOS SDK's copy: `#define LOCAL_PEERPID 0x002`, an option of level SOL_LOCAL that
+#: answers the pid of the process that made the connection; the socket module does not name it.
+LOCAL_PEERPID = 0x002
 
 
 class LinkRefused(Exception):
@@ -62,6 +65,12 @@ def peer_uid(sock: socket.socket) -> int:
     version, uid = XUCRED_HEAD.unpack_from(raw)
     assert version == XUCRED_VERSION, f"LOCAL_PEERCRED answered struct xucred version {version}"
     return uid
+
+
+def peer_pid(sock: socket.socket) -> int:
+    """-> the pid of the process at the other end of a connected Unix socket, as the kernel recorded it when the
+    connection was made."""
+    return sock.getsockopt(SOL_LOCAL, LOCAL_PEERPID)
 
 
 class BinderLock:

@@ -22,6 +22,19 @@ public enum CardFace: Equatable, Sendable {
         }
     }
 
+    /// The face's word, as a state chip says it.
+    public var word: String {
+        switch self {
+        case .waiting: "Waiting"
+        case .working: "Working"
+        case let .long(figure): "Long \(figure)"
+        case .done: "Done"
+        case .idle: "Idle"
+        case .exited: "Exited"
+        case .noReport: "No report"
+        }
+    }
+
     /// A resting card: its estimate is of a turn that ended, and its name is grey.
     public var resting: Bool {
         switch self {
@@ -166,6 +179,9 @@ extension PanelCardRows {
 /// The frame's cards in the attention order: what needs you, what works, what rests, then any rows with no state.
 /// As the daemon's placement does, every state but working rests, a session with no report and an exited one too.
 public struct PanelBuckets: Sendable {
+    /// Agent cards matching the words, before the state chip narrows the list.
+    public let counts: [PanelFindChip: Int]
+    public let filtering: Bool
     public struct Section: Equatable, Sendable {
         public let word: String
         public let cards: [PanelCardRows]
@@ -175,7 +191,10 @@ public struct PanelBuckets: Sendable {
     /// The rows the app could not read, every group's, each with why.
     public let unreadable: [PanelUnreadableRow]
 
-    public init(_ frame: PanelFrame, now: Double) {
+    public init(_ frame: PanelFrame, now: Double, text: String = "", chip: PanelFindChip = .all) {
+        let words = text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        filtering = !words.isEmpty || chip != .all
+        var counts = Dictionary(uniqueKeysWithValues: PanelFindChip.allCases.map { ($0, 0) })
         var waiting: [PanelCardRows] = [], working: [PanelCardRows] = [], resting: [PanelCardRows] = []
         var stateless: [(group: String, card: PanelCardRows)] = []
         for group in frame.groups {
@@ -212,8 +231,18 @@ public struct PanelBuckets: Sendable {
             }
             skipUnread()
             for card in cards {
+                guard words.isEmpty || card.matches(words) else { continue }
                 // A lead whose teammate waits on you waits with it.
-                switch card.face(now: now) {
+                let face = card.face(now: now)
+                if group.name == "AGENTS" {
+                    counts[.all, default: 0] += 1
+                    let bucket = PanelFindChip(face)
+                    if let bucket { counts[bucket, default: 0] += 1 }
+                    guard chip == .all || chip == bucket else { continue }
+                } else if chip != .all {
+                    continue
+                }
+                switch face {
                 case .waiting?: waiting.append(card)
                 case .working?, .long?: working.append(card)
                 case nil: stateless.append((group.name, card))
@@ -226,20 +255,69 @@ public struct PanelBuckets: Sendable {
         for name in stateless.map(\.group).reduce(into: [String](), { if !$0.contains($1) { $0.append($1) } }) {
             sections.append(Section(word: name.capitalized, cards: stateless.filter { $0.group == name }.map(\.card)))
         }
+        self.counts = counts
         self.sections = sections.filter { !$0.cards.isEmpty }
         unreadable = frame.groups.flatMap(\.unreadable)
     }
 
     public var isEmpty: Bool { sections.isEmpty }
 
+    /// Counts follow the search words, before the state filter, just like the Filter menu.
+    public var summary: String {
+        let total = counts[.all, default: 0]
+        let waiting = counts[.blocked, default: 0]
+        let sessions = total == 1 ? "1 session" : "\(total) sessions"
+        guard waiting > 0 else { return sessions }
+        return sessions + (waiting == 1 ? " · 1 needs you" : " · \(waiting) need you")
+    }
+
+    /// Step across section boundaries in visible order. A filtered-out card has no neighbors.
+    public func neighbors(of id: String) -> (previous: String?, next: String?) {
+        let ids = sections.flatMap(\.cards).map(\.id)
+        guard let i = ids.firstIndex(of: id) else { return (nil, nil) }
+        return (i > 0 ? ids[i - 1] : nil, i + 1 < ids.count ? ids[i + 1] : nil)
+    }
+
     public func card(_ id: String) -> PanelCardRows? {
         sections.lazy.flatMap(\.cards).first(where: { $0.id == id })
+    }
+}
+
+public enum PanelFindChip: String, CaseIterable, Sendable {
+    case all, blocked, working, idle, exited
+
+    fileprivate init?(_ face: CardFace?) {
+        switch face {
+        case .waiting: self = .blocked
+        case .working, .long: self = .working
+        case .idle: self = .idle
+        case .exited: self = .exited
+        case .done, .noReport, nil: return nil
+        }
+    }
+}
+
+private extension PanelCardRows {
+    func matches(_ words: [String]) -> Bool {
+        let fields = ([lead] + teammates).flatMap { row in
+            [row.label, row.title, row.path, row.branch, row.model, row.task?.title]
+        }
+        let text = (fields.compactMap { $0 } + unreadableMates.compactMap(\.label))
+            .joined(separator: "\n").lowercased()
+        return words.allSatisfy { text.contains($0) }
     }
 }
 
 extension PanelAccount {
     /// Every window the account reports.
     public var windows: [PanelWindow] { [fiveHour, sevenDay].compactMap { $0 } + models }
+
+    /// Whether its card on Limits offers the held Switch, as page.html's account strip does: to a stored account (one
+    /// the frame names by id) other than the one sessions run on, whose login was not refused, while one of
+    /// `accounts` is active.
+    public func offersSwitch(among accounts: [PanelAccount]) -> Bool {
+        id != nil && !active && !needsLogin && accounts.contains(where: \.active)
+    }
 }
 
 /// The list's limit card: whose window it draws, the window, or none when the reading has no running window, and why

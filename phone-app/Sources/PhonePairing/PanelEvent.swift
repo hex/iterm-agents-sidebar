@@ -263,10 +263,30 @@ public struct PanelUnreadableRow: Equatable, Sendable {
     }
 }
 
+/// A camera shot in the frame. Only a stopped shot carries the Mac's explanation.
+public struct PanelShot: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case working, answered, queued
+        case stopped(String)
+    }
+
+    public let photo: ShotName
+    public let state: State
+    public let at: Double
+
+    public init(photo: ShotName, state: State, at: Double) {
+        self.photo = photo
+        self.state = state
+        self.at = at
+    }
+}
+
 public struct PanelRow: Equatable, Sendable {
     public let sessionID: String
     public let depth: Int
     public let label: String
+    public let title: String?
+    public let path: String?
     public let state: PanelState?
     public let task: PanelTask?
     public let model: String?
@@ -286,14 +306,25 @@ public struct PanelRow: Equatable, Sendable {
     public let linkRefusal: String?
     /// The pane of this Mac's tmux a terminal opens on; nil when the session runs in none (spec decision 6).
     public let tmuxPane: PanelPane?
+    /// The other machine the session runs on, over ssh or et; nil for one on this Mac.
+    public let host: String?
+    /// The program in front of the agent in its pane (an editor, the shell of a suspended agent); nil for none.
+    public let inFront: String?
+    public let vim: String?
+    public let shots: [PanelShot]
+    public let shotReplies: Bool
 
     public init(sessionID: String, depth: Int, label: String, state: PanelState?, task: PanelTask?, model: String?,
                 context: Double?, branch: String?, provider: String?, question: PanelQuestion? = nil,
                 subagents: [PanelSubagent] = [], unseen: Bool = false, workingSince: Double? = nil,
-                partner: String? = nil, ports: [PanelPort] = [], linkRefusal: String? = nil, tmuxPane: PanelPane? = nil) {
+                partner: String? = nil, ports: [PanelPort] = [], linkRefusal: String? = nil, tmuxPane: PanelPane? = nil,
+                host: String? = nil, inFront: String? = nil, vim: String? = nil,
+                shots: [PanelShot] = [], shotReplies: Bool = false, title: String? = nil, path: String? = nil) {
         self.sessionID = sessionID
         self.depth = depth
         self.label = label
+        self.title = title
+        self.path = path
         self.state = state
         self.task = task
         self.model = model
@@ -308,6 +339,21 @@ public struct PanelRow: Equatable, Sendable {
         self.ports = ports
         self.linkRefusal = linkRefusal
         self.tmuxPane = tmuxPane
+        self.host = host
+        self.inFront = inFront
+        self.vim = vim
+        self.shots = shots
+        self.shotReplies = shotReplies
+    }
+
+    public var offersCamera: Bool { takesPhoto && shotReplies }
+
+    /// The Mac can type a photo's path into a local Claude Code prompt outside vim NORMAL mode,
+    /// with no program in front, while the session is neither waiting on its owner nor exited.
+    /// The Mac checks again before it types.
+    public var takesPhoto: Bool {
+        (provider ?? "claude") == "claude" && host == nil && state != .blocked && state != .exited && inFront == nil
+            && vim != "NORMAL"
     }
 }
 
@@ -699,7 +745,34 @@ private struct FrameJSON {
                             try value.port()
                         } ?? [],
                         linkRefusal: try row.optional("link_refusal", nullIsAbsent: true)?.string(),
-                        tmuxPane: try row.optional("tmux_pane")?.pane())
+                        tmuxPane: try row.optional("tmux_pane")?.pane(),
+                        host: try row.optional("host", nullIsAbsent: true)?.string(),
+                        inFront: try row.optional("in_front", nullIsAbsent: true)?.string(),
+                        vim: try row.optional("vim", nullIsAbsent: true)?.string(),
+                        shots: (try? row.optional("shots")?.array())?.compactMap { $0.shot() } ?? [],
+                        shotReplies: (try? row.optional("shot_replies")?.boolean()) ?? false,
+                        title: try? row.optional("title")?.string(),
+                        path: try? row.optional("path")?.string())
+    }
+
+    /// An unreadable shot leaves the card and every other shot on it available.
+    private func shot() -> PanelShot? {
+        guard let fields = try? object(),
+              let text = try? fields.required("photo").string(), let photo = ShotName(text),
+              let at = try? fields.required("at").time(),
+              let state = try? fields.required("state").string(),
+              let reason = fields.optional("reason") else { return nil }
+        let reading: PanelShot.State
+        switch state {
+        case "working" where reason.value is NSNull: reading = .working
+        case "answered" where reason.value is NSNull: reading = .answered
+        case "queued" where reason.value is NSNull: reading = .queued
+        case "stopped":
+            guard let words = try? reason.string() else { return nil }
+            reading = .stopped(words)
+        default: return nil
+        }
+        return PanelShot(photo: photo, state: reading, at: at)
     }
 
     func pane() throws(PanelEventRefusal) -> PanelPane {

@@ -31,7 +31,7 @@ def test_install_leaves_a_running_daemon_and_prints_its_restart_command(tmp_path
     assert result.returncode == 0, result.stderr
     calls = (tmp_path / "commands.log").read_text().splitlines()
     assert [line for line in calls if line.startswith(("osascript\t", "kill\t"))] == []
-    assert f"Restart it: kill 4242; osascript -e '{LAUNCH}'\n" in result.stdout
+    assert f"Restart it: {REPO}/restart-daemon.sh\n" in result.stdout
     assert "Start it:" not in result.stdout
 
 
@@ -98,7 +98,7 @@ def test_only_a_daemon_of_its_own_home_counts_as_running(tmp_path):
             beside = run("install.sh", home, "--no-statusline", "--no-codex", "--no-omp",
                          TEST_ITERM="1", TEST_REAL_PROCESSES="1")
             assert beside.returncode == 0, beside.stderr
-            assert f"Restart it: kill {own.pid}; osascript -e '{LAUNCH}'\n" in beside.stdout
+            assert f"Restart it: {REPO}/restart-daemon.sh\n" in beside.stdout
         finally:
             own.kill()
     finally:

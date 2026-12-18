@@ -18,6 +18,7 @@ import shlex
 import shutil
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 import accounts
@@ -68,7 +69,7 @@ def install(settings_path, bridge, status_dir):
     current = _command(settings)
     if current == str(bridge):
         return None
-    status_dir.mkdir(parents=True, exist_ok=True)
+    status_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     if settings_path.exists():
         shutil.copyfile(settings_path, str(settings_path) + ".before-agents-sidebar")
@@ -77,7 +78,13 @@ def install(settings_path, bridge, status_dir):
     # stays.
     displaced = "" if current.endswith("/" + BRIDGE_NAME) else current
     if displaced or not current:
-        (status_dir / "original-statusline").write_text(displaced, encoding="utf-8")
+        descriptor, staged = tempfile.mkstemp(dir=status_dir)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as saved:
+                saved.write(displaced)
+            os.replace(staged, status_dir / "original-statusline")
+        finally:
+            Path(staged).unlink(missing_ok=True)
     line = settings.get("statusLine") if isinstance(settings.get("statusLine"), dict) else {}
     line.update({"type": "command", "command": str(bridge)})
     settings["statusLine"] = line

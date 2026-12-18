@@ -66,6 +66,7 @@ async def test_a_moved_current_link_stops_the_gateway_after_it_answers_the_daemo
         point_current(home, "first")
         async with daemon_at(folder) as env:
             gateway = installed_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 proxy = sidebar.GatewayProxy(env.presence, env.listener, env.logs.append, folder=folder)
@@ -92,6 +93,7 @@ async def test_a_moved_current_link_stops_the_gateway_when_presence_reconnects()
         point_current(home, "first")
         async with daemon_at(folder) as env:
             gateway = installed_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 second = installed_copy(home, "second")
@@ -118,6 +120,7 @@ async def test_a_gateway_run_from_a_checkout_keeps_running_whatever_the_current_
         point_current(home, "first")
         async with daemon_at(folder) as env:
             gateway = production_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 proxy = sidebar.GatewayProxy(env.presence, env.listener, env.logs.append, folder=folder)
@@ -138,6 +141,7 @@ async def test_a_gateway_whose_current_link_is_gone_keeps_running_on_hello_and_o
         point_current(home, "first")
         async with daemon_at(folder) as env:
             gateway = installed_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 (gateway_root(home) / "current").unlink()
@@ -164,6 +168,7 @@ async def test_a_gateway_names_the_installed_copy_it_runs_from_in_running_and_a_
         point_current(home, "first")
         async with daemon_at(folder) as env:
             gateway = installed_gateway(home) if started_from == "installed copy" else production_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 running = gateway_root(home) / ".running"
@@ -186,6 +191,7 @@ async def test_a_gateway_that_finds_another_running_leaves_running_naming_that_o
         point_current(home, "first")
         async with daemon_at(folder) as env:
             gateway = installed_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 second = installed_copy(home, "second")
@@ -214,6 +220,7 @@ async def test_a_gateway_waiting_for_the_lock_stops_once_its_current_link_leads_
         point_current(home, "first")
         async with daemon_at(folder) as env:
             holder = production_gateway(home)
+            env.launchd.pid = holder.process.pid
             waiting = None
             try:
                 await until(lambda: env.presence.current() is not None)
@@ -270,6 +277,7 @@ async def test_a_gateway_that_cannot_write_running_says_so_and_runs_all_the_same
         try:
             async with daemon_at(folder) as env:
                 gateway = installed_gateway(home)
+                env.launchd.pid = gateway.process.pid
                 try:
                     await until(lambda: env.presence.current() is not None)
                     assert not (gateway_root(home) / ".running").exists()

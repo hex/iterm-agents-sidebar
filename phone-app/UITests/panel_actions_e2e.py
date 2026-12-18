@@ -14,6 +14,7 @@ import copy
 import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,16 +29,23 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import pytest  # noqa: E402
 
+import phone_photo  # noqa: E402
 import sidebar  # noqa: E402
 from e2e_teardown import attempted, ran  # noqa: E402
-from gateway_peer import TOKEN, until  # noqa: E402
+from gateway_peer import TOKEN, StandInLaunchd, until  # noqa: E402
 from gateway_process import free_port, launched_gateway, link_folder, spare_home  # noqa: E402
+from iterm_fakes import TakesKeys  # noqa: E402
+from stand_in_agent import agent_on_a_terminal  # noqa: E402
 from test_gateway_e2e import row, row_until, turned_on  # noqa: E402
 from test_phone_forwarding import page_request  # noqa: E402
 from test_phone_qr import read_back  # noqa: E402
 from test_phone_switch import mac_status  # noqa: E402
 
 FRAME = ROOT / "phone-app" / "Tests" / "Fixtures" / "daemon-frame.json"
+#: The photo the Simulator's library gets, a location added: 96 by 64 pixels, a size no photo of the library has.
+PHOTO = ROOT / "phone-app" / "Tests" / "Fixtures" / "photos" / "baseline.jpg"
+PHOTO_SIZE = (96, 64)
+PHOTO_TAKEN = b"2031:07:15 09:41:00"
 #: The conversation the exited card resumes, and the one its History row opens again.
 RESUMED = "0c4d1e2f-0000-4000-8000-000000000001"
 REOPENED = "0c4d1e2f-0000-4000-8000-000000000002"
@@ -87,6 +95,9 @@ def isolated(patch, folder):
     patch.setattr(codex, "MODELS_CACHE", str(codex_folder / "models_cache.json"))
     patch.setattr(sidebar, "STATUS_DIR", str(sub("status")))
     patch.setattr(sidebar, "HOOK_STATE_DIR", str(sub("hook-state")))
+    # Claude Code's settings decide a photo's vim check when no statusline payload names the mode: this Mac's own
+    # must not.
+    patch.setattr(sidebar, "CLAUDE_SETTINGS", str(sub("claude") / "settings.json"))
     domain = str(sub("iterm-prefs") / "com.googlecode.iterm2")
     patch.setattr(tabunderline, "DOMAIN", domain)
     patch.setenv("AGENTS_SIDEBAR_ITERM_PREFS", domain)
@@ -98,16 +109,22 @@ def isolated(patch, folder):
     patch.setattr(phone_bonjour, "BACKEND", StandinDnsSd())
 
 
-class Pane:
-    """One iTerm2 session that records what the daemon did to it."""
+class Pane(TakesKeys):
+    """One iTerm2 session that records what the daemon did to it, and answers its claudeState with its row's state and
+    `pid`, a stand-in agent's on a terminal of its own, which no statusline payload names. An answer's keys reach it
+    through iterm2.rpc."""
 
-    def __init__(self, session_id, done):
-        self.session_id, self.done = session_id, done
+    def __init__(self, session_id, done, state, pid):
+        self.session_id, self.done, self.state, self.pid = session_id, done, state, pid
+
+    async def async_get_variable(self, name):
+        assert name == "user.claudeState", f"the daemon read {name} of {self.session_id}"
+        return json.dumps({"state": self.state, "pid": self.pid})
 
     async def async_activate(self, select_tab, order_window_front):
         self.done.append((self.session_id, "activate", select_tab, order_window_front))
 
-    async def async_send_text(self, text):
+    async def async_send_text(self, text, suppress_broadcast=False):
         self.done.append((self.session_id, "typed", text))
 
     async def async_close(self, force):
@@ -117,8 +134,8 @@ class Pane:
 class Panes:
     """iTerm2's app as the daemon asks it for a session: one pane for each row of the frame."""
 
-    def __init__(self, frame, done):
-        self.panes = {row["session_id"]: Pane(row["session_id"], done)
+    def __init__(self, frame, done, pid):
+        self.panes = {row["session_id"]: Pane(row["session_id"], done, row.get("state") or "idle", pid)
                       for group in frame["groups"] for row in group["rows"]}
 
     def get_session_by_id(self, session_id):
@@ -180,7 +197,7 @@ async def allow(env, number):
 async def link_up(env):
     """Starts the daemon's link to the gateway's socket; it connects once the gateway runs."""
     env.listener = await sidebar.start_phone_link(env.server, env.bridge._phone_changed, env.logs.append,
-                                                  folder=link_folder(env.home))
+                                                  env.launchd.job_pid, folder=link_folder(env.home))
     env.presence = env.listener.presence
 
 
@@ -233,10 +250,75 @@ async def take_steps(env, steps, listeners):
         (steps / f"{name}.done").touch()
 
 
+def located_photo(folder):
+    """PHOTO with an Exif APP1 after its JFIF APP0, as a camera writes one: taken on 15 July 2031 (PHOTO_TAKEN), which
+    no photo the Simulator ships with is, so the UI test finds it by that date, and at 45 30' N -> its path."""
+    tiff = (b"MM\x00\x2a\x00\x00\x00\x08"
+            # IFD0: the Exif IFD at 38 and the GPS IFD at 76.
+            + b"\x00\x02" + b"\x87\x69\x00\x04\x00\x00\x00\x01\x00\x00\x00\x26"
+            + b"\x88\x25\x00\x04\x00\x00\x00\x01\x00\x00\x00\x4c" + b"\x00\x00\x00\x00"
+            # The Exif IFD: DateTimeOriginal's 20 characters at 56.
+            + b"\x00\x01" + b"\x90\x03\x00\x02\x00\x00\x00\x14\x00\x00\x00\x38" + b"\x00\x00\x00\x00"
+            + PHOTO_TAKEN + b"\x00"
+            # The GPS IFD: GPSLatitudeRef "N", and GPSLatitude's three rationals at 106.
+            + b"\x00\x02" + b"\x00\x01\x00\x02\x00\x00\x00\x02N\x00\x00\x00"
+            + b"\x00\x02\x00\x05\x00\x00\x00\x03\x00\x00\x00\x6a" + b"\x00\x00\x00\x00"
+            + b"".join(number.to_bytes(4, "big") for number in (45, 1, 30, 1, 0, 1)))
+    assert len(tiff) == 130, len(tiff)
+    payload = b"Exif\x00\x00" + tiff
+    app1 = b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
+    plain = PHOTO.read_bytes()
+    after_jfif = 4 + int.from_bytes(plain[4:6], "big")
+    located = plain[:after_jfif] + app1 + plain[after_jfif:]
+    assert phone_photo.check_jpeg(located) == "the photo carries metadata (APP1)", phone_photo.check_jpeg(located)
+    path = folder / "located.jpg"
+    path.write_bytes(located)
+    return path
+
+
+def jpeg_size(body):
+    """A baseline JPEG's (width, height), from its SOF0."""
+    at = 2
+    while body[at + 1] != 0xC0:
+        at += 2 + int.from_bytes(body[at + 2:at + 4], "big")
+    return int.from_bytes(body[at + 7:at + 9], "big"), int.from_bytes(body[at + 5:at + 7], "big")
+
+
+def photo_typed(done, session_id):
+    """The one stroke a photo typed into `session_id`'s pane, checked: @, the photo's quoted path in the folder and a
+    space, a file that holds the library's photo at its own size with its location gone and passes the Mac's check
+    -> the stroke, as `done` records it."""
+    strokes = [entry for entry in done if entry[1] == "typed" and entry[2].startswith("@")]
+    assert [entry[0] for entry in strokes] == [session_id], f"the photo strokes were {strokes}"
+    [stroke] = strokes
+    folder = phone_photo.photo_folder()
+    match = re.fullmatch(f'@"{re.escape(str(folder))}/([a-z]{{20}}\\.jpg)" ', stroke[2])
+    assert match, f"the stroke {stroke[2]!r} names no photo of {folder}"
+    body = (folder / match[1]).read_bytes()
+    assert phone_photo.check_jpeg(body) is None, phone_photo.check_jpeg(body)
+    assert b"Exif" not in body and jpeg_size(body) == PHOTO_SIZE, (len(body), jpeg_size(body))
+    return stroke
+
+
+def photo_folders(patch, home):
+    """The daemon's photo folder under the spare HOME the gateway runs with, as the gateway reaches it, and the parts of
+    it that macOS makes in a real home, so the gateway makes only its own."""
+    patch.setattr(phone_photo, "HOME", home)
+    folder = home
+    for part in phone_photo.FOLDER_PARTS[:-phone_photo.MADE_PARTS]:
+        folder = folder / part
+        folder.mkdir(mode=0o700)
+
+
+async def photo_in_library(udid, folder, listeners):
+    """Adds located_photo to the Simulator's library, for the test to choose."""
+    await ran(["xcrun", "simctl", "addmedia", udid, str(located_photo(folder))], 120)
+    listeners.say(f"simulator {udid}: the located photo added to its library")
+
+
 def new_simulator(listeners, name="actions-ui-e2e"):
-    """A new iPhone Simulator named `name` -> its udid."""
-    udid = subprocess.run(["xcrun", "simctl", "create", name, "iPhone 17",
-                           "com.apple.CoreSimulator.SimRuntime.iOS-27-0"],
+    """A new iPhone Simulator named `name`, on the newest iOS runtime this Mac's Xcode has for it -> its udid."""
+    udid = subprocess.run(["xcrun", "simctl", "create", name, "iPhone 17"],
                           capture_output=True, text=True, check=True, timeout=120).stdout.strip()
     listeners.say(f"simulator {udid} created")
     return udid
@@ -373,9 +455,9 @@ async def watch_row(env, path):
             await asyncio.sleep(1)
 
 
-def staged(fixture, folder):
+def staged(fixture, folder, tty):
     """The fixture frame with the cards and offers the tray's other requests need: a partnered pair whose api card has a
-    listener, an exited agent to resume, a second gate to refuse, a multi-select question, a set of two, the cache card
+    listener and sits on the terminal `tty`, where the photo's stroke finds its agent, an exited agent to resume, a second gate to refuse, a multi-select question, a set of two, the cache card
     and the gate card free to link, an update and a contested tab status -> (frame, the rows the daemon resumes from).
     The fixture stays as tests/test_rebuild.py pins it."""
     frame = copy.deepcopy(fixture)
@@ -391,7 +473,7 @@ def staged(fixture, folder):
 
     agents["rows"] += [
         card("s-api", "api", "t5", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
-             partner={"side": "upper", "with": "s-review"}, ports=[{**LISTENER, "program": "node"}]),
+             partner={"side": "upper", "with": "s-review"}, ports=[{**LISTENER, "program": "node"}], tty=tty),
         card("s-review", "api-review", "t6", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
              partner={"side": "lower", "with": "s-api"}),
         card("s-old", "old-run", "t7", state="exited", link_refusal=off),
@@ -489,10 +571,12 @@ async def main(derived, logs):
     logs.mkdir(parents=True, exist_ok=True)
     listeners = Listeners(logs / "listeners.log")
     done, received, calls = [], [], []
-    with pytest.MonkeyPatch.context() as patch, spare_home() as home:
+    with (pytest.MonkeyPatch.context() as patch, spare_home() as home,
+          agent_on_a_terminal(False) as (agent_pid, agent_tty)):
         folder = Path(tempfile.mkdtemp(prefix="actions-e2e-"))
         isolated(patch, folder)
-        frame, resumable = staged(json.loads(FRAME.read_text()), folder)
+        photo_folders(patch, home)
+        frame, resumable = staged(json.loads(FRAME.read_text()), folder, agent_tty)
         env = SimpleNamespace(home=home, tmp=folder, logs=[], rebuilds=0, taken=[], address=lan_address(),
                               last_qr=None, udid=None, gateway=None, listener=None, port=None)
         env.settings = home / ".claude" / "agents-sidebar-settings.json"
@@ -513,21 +597,35 @@ async def main(derived, logs):
         app = sidebar.Sidebar(TOKEN, page, lambda: bridge.frame(),
                               lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
                                                                                               asker)),
-                              settings_path=env.settings, rebuild_fn=held_rebuild(env), **standing_in(calls))
+                              settings_path=env.settings, rebuild_fn=held_rebuild(env),
+                              photo_fn=lambda session_id, name, asker: bridge.type_photo(session_id, name, asker),
+                              **standing_in(calls))
         route = app.route
 
         def recorded(method, target, body, asker):
             answered = route(method, target, body, asker)
-            if asker is not sidebar.FROM_MAC:
-                parts = urlsplit(target)
-                asked = parts.path + (f"?{parts.query}" if parts.query else "")
-                received.append((method, asked, json.loads(body) if body else None, answered[0]))
-            return answered
+
+            def record(status):
+                if asker is not sidebar.FROM_MAC:
+                    parts = urlsplit(target)
+                    asked = parts.path + (f"?{parts.query}" if parts.query else "")
+                    received.append((method, asked, json.loads(body) if body else None, status))
+
+            if not asyncio.iscoroutine(answered):
+                record(answered[0])
+                return answered
+
+            async def once_typed():
+                # An answer's reply comes once its keys are typed (Sidebar._answered).
+                reply = await answered
+                record(reply[0])
+                return reply
+            return once_typed()
 
         app.route = recorded
         env.app, env.server = app, sidebar.Server(app)
         bridge = env.bridge = sidebar.Bridge(None, env.server)
-        bridge.app = Panes(frame, done)
+        bridge.app = Panes(frame, done, agent_pid)
         bridge.latest = frame
         bridge.rows = resumable
 
@@ -541,11 +639,15 @@ async def main(derived, logs):
             await booted(env.udid)
             listeners.say(f"simulator {env.udid} booted")
             await load_settled(listeners)
+            await photo_in_library(env.udid, folder, listeners)
             env.port = await env.server.start()
             env.server.heartbeat_task.cancel()
             listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
+            # launchd names the gateway's process once it is spawned, for every link_up after.
+            env.launchd = StandInLaunchd(None)
             await link_up(env)
             env.gateway = launched_gateway(home, env.bin, env.panel, env.pairing, tailscale_status_file=status)
+            env.launchd.pid = env.gateway.process.pid
             listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
                           f"{env.address}:{env.pairing} (pairing) once turned on")
             watching = asyncio.ensure_future(watch_row(env, logs / "phone-row.log"))
@@ -607,7 +709,13 @@ def check(env, done, received, calls):
         ("/statusline", None, 200),
         ("/tab-status", None, 200),
         ("/settings", {"sound": False}, 200),
+        # The stepper's step, On a card opened, and the tick bar's drag; the vertical drags after it saved nothing.
+        ("/settings", {"ui_scale": 1.1}, 200),
+        ("/settings", {"sheet_folds": []}, 200),
+        ("/settings", {"context_threshold": 60}, 200),
         ("/settings", {"order": "name"}, 200),
+        ("/settings", {"project_commands_confirm": False}, 200),
+        ("/settings", {"project_commands": "off"}, 200),
         ("/reopen", {"kind": "claude", "path": "/Users/example/notes", "conversation": REOPENED}, 200),
         ("/github", {"page": "repository"}, 200),
         ("/rebuild", None, 200),
@@ -623,13 +731,16 @@ def check(env, done, received, calls):
     reads = [(path, status) for method, path, body, status in received if method == "GET"]
     assert ("/settings", 200) in reads, reads
     assert [read for read in reads if read[0] != "/settings"] == [("/past", 200), ("/activity?days=7", 200)], reads
-    # The keys are tests/test_answer.py's, test_pick_any.py's and test_question_set.py's for the same clicks.
+    # The keys are tests/test_answer.py's, test_pick_any.py's and test_question_set.py's for the same clicks; the photo
+    # chosen from the api card's tray is typed after its context read, as one stroke.
+    photo = photo_typed(done, "s-api")
     assert done == [
         ("s-luna", "activate", True, True), ("panel", "rebuilt"),
         ("s-luna", "typed", "/compact"), ("s-luna", "typed", "\r"),
         ("s-luna", "typed", "run the tests"), ("s-luna", "typed", "\r"),
         ("s9", "typed", "1"),
         ("s9", "close", True),
+        photo,
         ("s-api", "typed", "/rotate"), ("s-api", "typed", "\r"),
         ("s-api", "typed", "/clear"), ("s-api", "typed", "\r"),
         ("s-old", "typed", f"claude --resume {RESUMED}\n"), ("s-old", "activate", True, True), ("panel", "rebuilt"),
@@ -652,6 +763,9 @@ def check(env, done, received, calls):
     assert env.rebuilds == 2, f"Rebuild ran {env.rebuilds} times"
     saved = json.loads(env.settings.read_text())
     assert (saved["sound"], saved["order"]) == (False, "name"), env.settings.read_text()
+    assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, [], 60), \
+        env.settings.read_text()
+    assert (saved["project_commands"], saved["project_commands_confirm"]) == ("off", False), env.settings.read_text()
     assert env.taken == list(STEPS), env.taken
 
 

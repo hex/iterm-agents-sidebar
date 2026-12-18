@@ -58,7 +58,7 @@ def read_note(path):
 
 def write_note(path, note):
     """Whole and then renamed into place: the daemon reads on a timer."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     tmp = f"{path}.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(note, fh)
@@ -100,7 +100,7 @@ def update_note(session_id, change):
     if not _SESSION.match(session_id):
         raise ValueError("session id must be a plain token")
     path = note_path(session_id)
-    os.makedirs(TASKS_DIR, exist_ok=True)
+    os.makedirs(TASKS_DIR, mode=0o700, exist_ok=True)
     with open(lock_path(session_id), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         note = change(read_note(path))

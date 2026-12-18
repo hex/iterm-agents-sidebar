@@ -12,6 +12,9 @@ export const DELEGATE = 'mcp__agents-sidebar__partner_delegate'
 export const SETTINGS = `${HOME}/.claude/agents-sidebar-settings.json`
 
 export type World = {
+  shotEvents?: string[]
+  failedMove?: string
+  failedRemove?: string
   files: Map<string, string>; submitted: string[]; filled: string[]; toasts: string[]
   id: string; store: Map<string, unknown>; tail: string | null; runs: string[][]
   // The test's mock clock, which `sleep` advances, and what to do after each sleep (plant an answer, look at the band).
@@ -35,6 +38,12 @@ export function world(on: On): World {
     return { value: text }
   })
   on('fs.exists', ($, e) => ({ value: w.files.has(e.path) }))
+  on('fs.remove', ($, e) => {
+    w.shotEvents?.push('remove ' + e.path)
+    if (w.failedRemove === e.path) throw new Error('removal failed')
+    w.files.delete(e.path)
+    return { value: undefined }
+  })
   on('fs.list', ($, e) => ({ value: [...w.files.keys()].filter(path => dirOf(path) === e.path).map(path => ({
     name: path.slice(e.path.length + 1), kind: 'file' as const, size: w.files.get(path)!.length, mtimeMs: 0, isLink: false,
   })) }))
@@ -48,6 +57,8 @@ export function world(on: On): World {
     let exitCode = 0
     let stdout = ''
     if (command === 'mv') {
+      if (args[1]?.includes('/shot')) w.shotEvents?.push('write ' + args[1])
+      if (w.failedMove === args[1]) return { value: { exitCode: 1, stdout, stderr: 'full', isStdoutTruncated: false, isStderrTruncated: false } }
       const text = w.files.get(args[0]!)
       if (text === undefined) exitCode = 1
       else { w.files.delete(args[0]!); w.files.set(args[1]!, text) }
@@ -70,6 +81,7 @@ export function world(on: On): World {
   })
   on('prompt.submit', ($, e) => { w.submitted.push(e.text); return { text: e.text } })
   on('prompt.fill', ($, e) => { w.filled.push(e.text); return { isFilled: true } })
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.invalidate', () => ({ value: undefined }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))

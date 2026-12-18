@@ -587,6 +587,16 @@ def test_a_card_carries_its_projects_commits_and_a_nested_row_does_not():
     assert [(r["depth"], r.get("commits")) for r in rows] == [(0, days), (1, None)]
 
 
+def test_a_card_carries_its_projects_commands_and_a_nested_row_does_not():
+    commands = [{"name": "db:migrate", "description": "Run migrations", "takes_argument": True}]
+    lead, teammate = (dict(row, commands=commands, provider="claude") for row in TEAM)
+    rows = snapshot([lead, teammate])["groups"][0]["rows"]
+    assert [(r["label"], r.get("commands")) for r in rows] == [("fignity", commands), ("review-351", None)]
+    parent, child = (dict(row, commands=commands, provider="claude") for row in FAMILY)
+    rows = snapshot([parent, child])["groups"][0]["rows"]
+    assert [(r["depth"], r.get("commands")) for r in rows] == [(0, commands), (1, None)]
+
+
 def test_a_blocked_row_carries_what_it_is_asking():
     """The notice offers the question's options as buttons, so the row has to
     carry the question itself, not only that there is one."""

@@ -1,6 +1,6 @@
 # Codex sessions as panel rows
 
-> Design record. Changed since (noted 2026-09-23): `install.sh` adds the Codex hooks by default when Codex is present (`--no-codex` skips them), and every card, Claude's too, shows which agent runs it, as the `provider_mark` setting chooses (a tag by default).
+> Design record. Changed since (noted 2026-09-23): `install.sh` adds the Codex hooks by default when Codex is present (`--no-codex` skips them), and every card, Claude's too, shows which agent runs it, as the `provider_mark` setting chooses (a tag by default then; since 2026-09-24 the default gathers the cards under a head for each agent).
 
 Status: approved 2026-09-15; `PermissionRequest` confirmed by probe.
 

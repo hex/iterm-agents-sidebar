@@ -1,6 +1,6 @@
 # ABOUTME: Draws assets/settings.svg for the README: the settings drawer, every row read out
 # ABOUTME: of page.html's SETTING_ROWS and every default out of sidebar.py, as the panel shows it.
-import pathlib, sys
+import pathlib, re, sys
 from panel_draw import *  # noqa: F401,F403
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from sidebar import DEFAULT_SETTINGS  # noqa: E402
@@ -9,17 +9,42 @@ from update import repository_page  # noqa: E402
 W = 880
 GUT, COL_W = 24, (W - 3 * 24) // 2
 COLS = (GUT, GUT + COL_W + GUT)
-SHEET = "#242426"          # color-mix(--fg 4%, --bg)
-GUIDE = "#3e3e41"          # color-mix(--fg 14%, transparent) over the card
+SHEET = mix(FG, BG, .04)   # color-mix(--fg 4%, --bg)
+GUIDE = mix(FG, CARD, .14) # color-mix(--fg 14%, transparent) over the card
 TITLE_H, PLAIN_H, CHILD_H = 33, 31, 27
 # A row's note: 11px type in lines 15px apart, under the row's name and across the card.
 NOTE_SIZE, NOTE_LINE = 11, 15
+PAGE_TEXT = PAGE.read_text()
+# The notes the sheet writes at defaults on rows that carry none in SETTING_ROWS: Mobile access off says what
+# it is for, and Follow the terminal's background names the colour it read, here the panel's own background.
+PHONE_OFF_NOTE = re.search(r'^const PHONE_OFF_NOTE = "([^"]+)";$', PAGE_TEXT, re.M).group(1)
+TERMINAL_NOTE = re.search(r"`(Terminal background )\$\{snapshot\.terminal_background\}`", PAGE_TEXT).group(1) + BG
+# The row under the last card that opens the uninstall confirmation.
+UNINSTALL = re.search(r'textContent: "(Uninstall the panel[^"]*)"', PAGE_TEXT).group(1)
+UNINSTALL_H = 24
+
+
+def note_of(row):
+    """What the sheet writes under the row at defaults."""
+    if row.get("k") == "phone_access" and not DEFAULT_SETTINGS["phone_access"]:
+        return PHONE_OFF_NOTE
+    if row.get("k") == "follow_terminal" and DEFAULT_SETTINGS["follow_terminal"]:
+        return TERMINAL_NOTE
+    return row.get("note", "")
+
+
+def hidden_at_defaults(row):
+    """Whether the sheet hides the row at defaults: an option under a switch that is off, or the button that
+    brings dismissed offers back while no offer is dismissed."""
+    if row.get("action") == "offers":
+        return DEFAULT_SETTINGS["offer_statusline"] is not False and DEFAULT_SETTINGS["offer_tab_status"] is not False
+    return bool(row.get("needs")) and not DEFAULT_SETTINGS[row["needs"]]
 
 
 def note_lines(row):
     """The row's note, broken into lines that fit the card, or none."""
     lines = []
-    for word in row.get("note", "").split():
+    for word in note_of(row).split():
         if lines and width_of(lines[-1] + " " + word, NOTE_SIZE) <= COL_W - 20:
             lines[-1] += " " + word
         else:
@@ -130,9 +155,8 @@ def sheet_card(x, y, head, master, kids):
             last = i + 1 == len(kids) or not kids[i + 1].get("needs")
             A(f'  <line x1="{x+12}" y1="{ry}" x2="{x+12}" y2="{mid if last else ry + rh}" stroke="{GUIDE}"/>')
             A(f'  <line x1="{x+12}" y1="{mid}" x2="{x+18}" y2="{mid}" stroke="{GUIDE}"/>')
-        # An option whose governing switch is off is greyed: the sheet hides it,
-        # and the figure shows every setting.
-        dimmed = child and not DEFAULT_SETTINGS[row["needs"]]
+        # A row the sheet hides at defaults is greyed: the figure shows every setting.
+        dimmed = hidden_at_defaults(row)
         if dimmed:
             A('  <g opacity="0.4">')
         text(x + (22 if child else 10), mid + 4, row["label"], fill=FG, size=12)
@@ -186,12 +210,13 @@ while i < len(rows):
 tallest = max(cards, key=lambda card: card_height(card[2]))
 left, right = [card for card in cards if card is not tallest], [tallest]
 H = 24 + 20 + max(sum(card_height(kids) + 9 for _, _, kids in col)
-                  + (REPOSITORY_H + 9 if col is left else 0)
+                  + (REPOSITORY_H + 9 + UNINSTALL_H if col is left else 0)
                   for col in (left, right)) + 30
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
-  f'aria-label="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository. '
-  f'Every setting with its default, On a card expanded, and the button to show the foot\'s offers again">')
+  f'aria-label="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository, '
+  f'then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, '
+  f'the button that shows the foot\'s offers again among them">')
 A('  <title>Settings</title>')
 A(f'''  <defs>
     <pattern id="tickmask" width="6" height="4" patternUnits="userSpaceOnUse">
@@ -206,7 +231,9 @@ for col, x in ((left, COLS[0]), (right, COLS[1])):
     for title, master, kids in col:
         y += sheet_card(x, y, title, master, kids) + 9
     if col is left:
-        repository_card(x, y)
+        y += repository_card(x, y) + 9
+        # A plain button under the cards, in the dim 11px type, padded 10px in.
+        text(x + 11, y + UNINSTALL_H / 2 + 4, UNINSTALL, fill=DIM, size=11)
 A('</svg>')
 pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else
              pathlib.Path(__file__).resolve().parent / "settings.svg").write_text("\n".join(out) + "\n")

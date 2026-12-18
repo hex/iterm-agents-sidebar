@@ -543,7 +543,7 @@ def typing_pane(during_typing):
             super().__init__()
             self.activated = []
 
-        async def async_send_text(self, text):
+        async def async_send_text(self, text, suppress_broadcast=False):
             await super().async_send_text(text)
             during_typing()
 
@@ -590,17 +590,15 @@ async def test_a_reopened_tab_is_brought_forward_only_while_its_phone_is_still_a
         pane = typing_pane(lambda: lose_admission(env, "forget") if forgets else None)
 
         class Window:
-            async def async_create_tab(self, **kwargs):
+            async def async_create_tab(self, profile_customizations):
+                assert profile_customizations.values == {
+                    "Custom Command": '"No"', "Custom Directory": '"Yes"', "Working Directory": json.dumps(str(tmp_path))}
                 return SimpleNamespace(current_session=pane)
 
         class Terminal(App):
             current_terminal_window = Window()
 
         bridge.app = Terminal(pane)
-        profile = SimpleNamespace(set_initial_directory_mode=lambda mode: None, set_custom_directory=lambda path: None)
-        directory = SimpleNamespace(INITIAL_WORKING_DIRECTORY_CUSTOM=1)
-        monkeypatch.setitem(sys.modules, "iterm2", SimpleNamespace(
-            LocalWriteOnlyProfile=lambda: profile, Window=Window, profile=SimpleNamespace(InitialWorkingDirectory=directory)))
         await bridge.open_tab_and_type(str(tmp_path), "cs .", asker)
         assert pane.typed == ["cs .\n"]
         assert pane.activated == activated
@@ -692,7 +690,7 @@ async def test_a_resume_cancelled_while_typing_gives_the_cards_resume_back(tmp_p
         typing = asyncio.Event()
 
         class HungPane(Pane):
-            async def async_send_text(self, text):
+            async def async_send_text(self, text, suppress_broadcast=False):
                 typing.set()
                 await asyncio.sleep(5)
 
@@ -715,7 +713,7 @@ async def test_a_resume_whose_typing_raises_gives_the_cards_resume_back(tmp_path
         bridge = bridge_over(monkeypatch, tmp_path, "idle")
 
         class DeadPane(Pane):
-            async def async_send_text(self, text):
+            async def async_send_text(self, text, suppress_broadcast=False):
                 if rebuilt_during_typing:
                     bridge.resuming = {}
                 raise ConnectionError("the pane closed")

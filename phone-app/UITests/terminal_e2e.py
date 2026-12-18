@@ -1,17 +1,19 @@
-# ABOUTME: Runs TerminalUITests on one Simulator against a test Mac whose one card sits in a pane of a scratch tmux server,
+# ABOUTME: Runs TerminalUITests on one Simulator against a test Mac whose agent card sits in a pane of a scratch tmux server,
 # ABOUTME: and reads that pane with capture-pane to check exactly the bytes the key bar and the composer typed.
 """Usage: python phone-app/UITests/terminal_e2e.py <derived data> <log folder> <screenshot folder>
 
 The app and its UI tests must be built for testing into <derived data> first, with signing on. The run reuses
 panel_actions_e2e.py's machinery: one Simulator created and booted, the wait for the Mac's load to settle, the daemon's
 page server and link in this process, the real gateway at this Mac's LAN address, and the pairing. It starts its own
-tmux server (its own -L name, under a TMUX_TMPDIR of its own, never this Mac's server) whose one pane prints each read
-of its input in hex and turns bracketed paste (mode 2004) on or off when the run signals it. The test opens the
-terminal on that pane, taps Shift-Tab on the key bar, sends "hello world" from the composer, then the two lines "one"
-and "two" once with the pane's bracketed paste on and once with it off, and leaves; the run checks the pane read exactly
+tmux server (its own -L name, under a TMUX_TMPDIR of its own, never this Mac's server) whose first pane prints each read
+of its input in hex and turns bracketed paste (mode 2004) on or off when the run signals it, and whose second pane runs cat. The test opens the
+terminal on the first pane, taps Shift-Tab on the key bar, sends "hello world" from the composer, then the two lines "one"
+and "two" once with the pane's bracketed paste on and once with it off, sends a photo from the composer's camera, and
+leaves, then opens the terminal of a shell's card on a second pane, which must offer no camera; the run checks the pane
+read exactly
 ESC [ Z, then "hello world" and CR, then the two lines inside ESC [ 200 ~ and ESC [ 201 ~ with one CR after them, then
-the two lines bare, each break and the end a CR; that the tmux client takes the size the app shows; and that leaving
-ends the client at once. It shoots the terminal light and dark into <screenshot folder>. Everything the run makes goes
+the two lines bare, each break and the end a CR; that the photo's path went as one stroke to the card's iTerm2 pane,
+not the tmux pane; that the tmux client takes the size the app shows; and that leaving ends the client at once. It shoots the terminal light and dark into <screenshot folder>. Everything the run makes goes
 when it ends; <log folder> keeps the listeners' starts and stops, the load every 15 s, the xcodebuild, gateway and
 daemon logs and the pane's last screen."""
 import asyncio
@@ -29,15 +31,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from panel_actions_e2e import (FRAME, Listeners, Panes, booted, isolated, lan_address, link_up, load_settled,  # noqa: E402
-                               new_simulator, pairing_link, run_ui_test, sample_load, taken_down, watch_row)
+                               new_simulator, pairing_link, photo_folders, photo_in_library, photo_typed, run_ui_test,
+                               sample_load, taken_down, watch_row)
 
 import pytest  # noqa: E402
 
 import gateway_process  # noqa: E402
 import sidebar  # noqa: E402
 from e2e_teardown import kill_tmux_server  # noqa: E402
-from gateway_peer import TOKEN, until  # noqa: E402
+from gateway_peer import TOKEN, StandInLaunchd, until  # noqa: E402
 from gateway_process import free_port, launched_gateway, spare_home  # noqa: E402
+from stand_in_agent import agent_on_a_terminal  # noqa: E402
 from test_gateway_e2e import turned_on  # noqa: E402
 from test_phone_switch import mac_status  # noqa: E402
 from test_phone_terminal import CLEAN_ENV, Server  # noqa: E402
@@ -64,13 +68,18 @@ BARE = "one\rtwo\r".encode().hex()
 ON, OFF = "<on>", "<off>"
 
 
-def staged(fixture, socket):
-    """The fixture frame with one card, in pane %0 of the scratch server at `socket`, in the Simulator's appearance."""
+def staged(fixture, socket, tty):
+    """The fixture frame with two cards, in the Simulator's appearance: an agent in pane %0 of the scratch server at
+    `socket`, whose iTerm2 pane is the terminal `tty`, and a shell in the server's pane %1."""
     frame = copy.deepcopy(fixture)
     frame["groups"] = [{"name": "AGENTS", "rows": [{
         "depth": 0, "label": "term-e2e", "position": "t1", "remote": None, "session_id": "s-term", "tab_id": "t1",
         "window_id": "w1", "state": "idle", "idle_since": int(time.time()) - 60, "model": "Opus 5",
-        "link_refusal": "linking is off in Settings", "tmux_pane": "%0", "tmux_socket": socket}]}]
+        "link_refusal": "linking is off in Settings", "tmux_pane": "%0", "tmux_socket": socket, "tty": tty}]},
+        {"name": "SESSIONS", "rows": [{
+            "depth": 0, "label": "shell-e2e", "position": "t2", "remote": None, "session_id": "s-shell",
+            "tab_id": "t2", "window_id": "w1", "link_refusal": "linking is off in Settings", "tmux_pane": "%1",
+            "tmux_socket": socket}]}]
     # No terminal colour of the Mac's: the panel follows the Simulator's own appearance, light or dark, for the shots.
     frame["terminal_background"] = None
     return frame
@@ -99,10 +108,10 @@ def shoot(udid, path):
 
 
 #: The steps the UI test asks the host for, in its order.
-STEPS = ("link", "attached", "key", "typed", "paste-on", "pasted", "paste-off", "bare", "left")
+STEPS = ("link", "attached", "key", "typed", "paste-on", "pasted", "paste-off", "bare", "photo", "left", "shell")
 
 
-async def take_steps(env, tmux, steps, shots, listeners):
+async def take_steps(env, tmux, steps, shots, listeners, done):
     """Takes each step the UI test asks for: the pairing link, then a look at the pane after each thing it types."""
     for name in STEPS:
         while not (steps / name).exists():
@@ -141,9 +150,17 @@ async def take_steps(env, tmux, steps, shots, listeners):
             await pane_reads(tmux, SHIFT_TAB + LINE + ON + PASTED + OFF)
         elif name == "bare":
             await pane_reads(tmux, SHIFT_TAB + LINE + ON + PASTED + OFF + BARE)
+        elif name == "photo":
+            # The photo's path goes to the card's iTerm2 pane, never to the terminal's tmux pane.
+            assert done == [photo_typed(done, "s-term")], f"the daemon did {done} to the stand-in panes"
+            await pane_reads(tmux, SHIFT_TAB + LINE + ON + PASTED + OFF + BARE)
         elif name == "left":
             # The close goes at once, so the client ends now, not when the gateway's 35 s without a pong run out.
             await until(lambda: tmux.clients() == {}, 25)
+        elif name == "shell":
+            # The shell's terminal came and went with no photo sent.
+            await until(lambda: tmux.clients() == {}, 25)
+            assert done == [photo_typed(done, "s-term")], f"the daemon did {done} to the stand-in panes"
         env.taken.append(name)
         (steps / f"{name}.done").write_text(written)
 
@@ -153,11 +170,13 @@ async def main(derived, logs, shots):
     shots.mkdir(parents=True, exist_ok=True)
     listeners = Listeners(logs / "listeners.log")
     done = []
-    with pytest.MonkeyPatch.context() as patch, spare_home() as home:
+    with (pytest.MonkeyPatch.context() as patch, spare_home() as home,
+          agent_on_a_terminal(False) as (agent_pid, agent_tty)):
         folder = Path(tempfile.mkdtemp(prefix="term-e2e-"))
         # A Unix socket's path has about 104 bytes, so the scratch server's folder sits directly under /private/tmp.
         tmux_folder = Path(tempfile.mkdtemp(prefix="te-", dir="/private/tmp"))
         isolated(patch, folder)
+        photo_folders(patch, home)
         tmux = Server(env={**CLEAN_ENV, "TMUX_TMPDIR": str(tmux_folder), "HOME": str(home)})
         # The gateway's tmux reaches only the socket the row names; its default server, under this folder, runs none.
         started = gateway_process.Gateway
@@ -180,7 +199,8 @@ async def main(derived, logs, shots):
         app = sidebar.Sidebar(TOKEN, page, lambda: bridge.frame(),
                               lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
                                                                                               asker)),
-                              settings_path=env.settings)
+                              settings_path=env.settings,
+                              photo_fn=lambda session_id, name, asker: bridge.type_photo(session_id, name, asker))
         env.app, env.server = app, sidebar.Server(app)
         bridge = env.bridge = sidebar.Bridge(None, env.server)
         bridge.rows = []
@@ -193,27 +213,32 @@ async def main(derived, logs, shots):
 
         try:
             tmux.run("new-session", "-d", "-s", "main", "-x", "120", "-y", "40", PYTHON, "-I", "-c", PRINTER)
+            tmux.run("new-window", "-d", "-t", "main", "/bin/cat")
             listeners.say(f"tmux server {tmux.name} started under {tmux_folder}")
             socket = tmux.run("display-message", "-p", "#{socket_path}").strip()
             env.pane_pid = int(tmux.run("display-message", "-p", "-t", "%0", "#{pane_pid}"))
-            frame = staged(json.loads(FRAME.read_text()), socket)
-            bridge.app = Panes(frame, done)
+            frame = staged(json.loads(FRAME.read_text()), socket, agent_tty)
+            bridge.app = Panes(frame, done, agent_pid)
             bridge.latest = frame
             env.udid = new_simulator(listeners, name="terminal-ui-e2e")
             await booted(env.udid)
             listeners.say(f"simulator {env.udid} booted")
             await load_settled(listeners)
+            await photo_in_library(env.udid, folder, listeners)
             env.port = await env.server.start()
             env.server.heartbeat_task.cancel()
             listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
+            # launchd names the gateway's process once it is spawned.
+            env.launchd = StandInLaunchd(None)
             await link_up(env)
             env.gateway = launched_gateway(home, env.bin, env.panel, env.pairing, tailscale_status_file=status)
+            env.launchd.pid = env.gateway.process.pid
             listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
                           f"{env.address}:{env.pairing} (pairing) once turned on")
             watching = asyncio.ensure_future(watch_row(env, logs / "phone-row.log"))
             steps = folder / "steps"
             steps.mkdir()
-            stepping = asyncio.ensure_future(take_steps(env, tmux, steps, shots, listeners))
+            stepping = asyncio.ensure_future(take_steps(env, tmux, steps, shots, listeners, done))
             status = await run_ui_test(env, derived, env.udid, steps, logs / "xcodebuild.log",
                                        only="AgentsSidebarUITests/TerminalUITests")
             if stepping.done() and stepping.exception() is not None:
@@ -222,7 +247,7 @@ async def main(derived, logs, shots):
             await asyncio.wait_for(stepping, 5)
             watching.cancel()
             assert env.taken == list(STEPS), env.taken
-            assert done == [], f"the daemon did {done} to the stand-in panes"
+            assert done == [photo_typed(done, "s-term")], f"the daemon did {done} to the stand-in panes"
             print("TERMINAL-E2E: passed", flush=True)
         finally:
             # The tmux server goes whether or not the run read anything from it: it is killed through its socket.

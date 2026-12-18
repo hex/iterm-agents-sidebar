@@ -376,6 +376,11 @@ def test_a_hidden_hotkey_window_is_summoned_with_the_profile_hotkey():
         'tell application "System Events" to key code 49 using {shift down, control down, option down, command down}']
 
 
+def test_a_hotkey_profile_that_stays_visible_on_resign_is_not_toggled():
+    assert sidebar.hotkey_summon([{"Has Hotkey": 1, "HotKey Key Code": 53, "HotKey Modifier Flags": 262144,
+                                   "HotKey Window AutoHides": False}]) is None
+
+
 def test_no_hotkey_profile_or_a_modifier_only_hotkey_summons_nothing():
     assert sidebar.hotkey_summon([]) is None
     assert sidebar.hotkey_summon([{"Name": "Default", "Has Hotkey": 0}]) is None

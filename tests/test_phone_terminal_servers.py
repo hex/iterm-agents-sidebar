@@ -17,9 +17,11 @@ from test_phone_terminal import CLEAN_ENV, TMUX, Server, home_of_the_tests_own  
 
 
 @pytest.fixture
-def tmux_here(monkeypatch):
+def tmux_here(monkeypatch, lets_into_this_machines_home):
     """A tmux server of the test's own in this user's tmux folder, under a TMUX_TMPDIR the daemon and the server
-    share and nothing else uses."""
+    share and nothing else uses. The daemon asks its socket through a tmux client it hands no HOME, and a client
+    that starts no server writes nothing under the one it finds."""
+    lets_into_this_machines_home(sidebar.local_tmux())
     folder = tempfile.mkdtemp(prefix="pt-", dir="/private/tmp")  # a socket path has ~104 bytes at most
     monkeypatch.setenv("TMUX_TMPDIR", folder)
     for name in ("TMUX", "TMUX_PANE"):
@@ -40,12 +42,13 @@ def tmux_here(monkeypatch):
 
 
 @pytest.fixture
-def asks(tmp_path, monkeypatch):
+def asks(tmp_path, monkeypatch, lets_into_this_machines_home):
     """The tmux the daemon runs: one that notes each run and the environment it was handed, then is the real tmux."""
     log, seen = tmp_path / "asked", tmp_path / "environment"
     tmux = tmp_path / "tmux"
     tmux.write_text(f"#!/bin/sh\necho asked >> '{log}'\nenv > '{seen}'\nexec '{TMUX}' \"$@\"\n")
     tmux.chmod(0o755)
+    lets_into_this_machines_home(str(tmux))
     monkeypatch.setattr(sidebar, "TMUX_PATHS", (str(tmux),))
     # These tests judge an answer, not its time: a loaded machine can take over a second to start a tmux client.
     monkeypatch.setattr(sidebar, "TMUX_TABLE_SECONDS", 10)

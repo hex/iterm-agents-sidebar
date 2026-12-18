@@ -56,7 +56,8 @@ You need Xcode 27.2, an iOS 27 Simulator runtime, and Zig 0.17.x (`zig version`)
        ONLY_ACTIVE_ARCH=YES ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO build
    ```
 
-A device build signs with the team in `phone-app/Local.xcconfig` (see `phone-app/README.md`) and the
+A device build signs with the team in `phone-app/Local.xcconfig` (see
+[Phone builds](../../docs/development.md#phone-builds)) and the
 bundle id `com.hexul.agents-sidebar.termbench` from `Bench.xcconfig`.
 
 ## Run
@@ -70,7 +71,8 @@ screenshots to the output folder:
 ```
 
 - `suite` (the default) runs every workload for every engine in one launch. Its report is
-  `<out-dir>/termbench-results.json`, its console `console-suite.log`, and its screenshots `screens/`.
+  `<out-dir>/termbench-results.json`, its console `console-suite.log`, and its screenshots
+  `<out-dir>/screens/` from a Simulator or `<out-dir>/Documents/screens/` from an iPhone.
 - `memory` launches the app once per engine. Each launch mounts one view, streams Claude Code into it for
   60 s and samples the footprint every second. The reports are `termbench-memory-<engine>.json` and
   the consoles `console-memory-<engine>.log`.

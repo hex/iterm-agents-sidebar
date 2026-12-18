@@ -18,11 +18,16 @@ type World = {
   redraws: number
   id: string
   refuse: string | null
+  // The prompt box's text.
+  box: string
+  // How the rename that puts a draft report in place goes: it lands, mv exits 1, or the call itself throws, which
+  // the engine does when a hook under it throws and nothing else answers.
+  draftMv: 'lands' | 'fails' | 'throws'
 }
 
 // Everything beneath the mod: its folder as a map of paths, mkdir/chmod/mv/rm, the session id, the prompt box.
 function world(on: On): World {
-  const w: World = { files: new Map(), moves: [], submitted: [], filled: [], toasts: [], redraws: 0, id: 'sess-1', refuse: null }
+  const w: World = { files: new Map(), moves: [], submitted: [], filled: [], toasts: [], redraws: 0, id: 'sess-1', refuse: null, box: '', draftMv: 'lands' }
   const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/'))
   mock.env(on, { HOME })
   on('session.id', () => ({ value: w.id }))
@@ -47,7 +52,9 @@ function world(on: On): World {
       const [from, to] = args
       if (from === undefined || to === undefined) throw new Error(`mv needs two paths: ${e.argv.join(' ')}`)
       const text = w.files.get(from)
-      if (text === undefined) exitCode = 1
+      const report = to.endsWith('/draft.json')
+      if (report && w.draftMv === 'throws') throw new Error('spawn EAGAIN')
+      if (text === undefined || (report && w.draftMv === 'fails')) exitCode = 1
       else {
         w.files.delete(from)
         w.files.set(to, text)
@@ -68,6 +75,16 @@ function world(on: On): World {
   on('prompt.fill', ($, e) => {
     w.filled.push(e.text)
     return { isFilled: true }
+  })
+  on('prompt.read', () => ({ value: { text: w.box, cursor: w.box.length } }))
+  // The editor's own splice, and the echo core gives a change.
+  on('prompt.edit', ($, e) => {
+    w.box = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
+    return { text: w.box, cursor: e.start + e.inputText.length }
+  })
+  on('prompt.change', ($, e) => {
+    w.box = e.text
+    return { text: e.text }
   })
   on('ui.toast', ($, e) => {
     w.toasts.push(e.text)
@@ -97,6 +114,9 @@ function dropFile(w: World, link: string, role: 'ask' | 'deliver', expires = 200
   w.files.set(`${F}/ask-${link}.json`, JSON.stringify({ link, nonce: NONCE, role, text, from: 'alpha', to: 'bravo', expires, ...colours }))
 }
 
+// The renames that took a drop: a draft report is renamed into place too, and is not one.
+const drops = (w: World) => w.moves.filter(([, to]) => !to.endsWith('/draft.json'))
+
 const start = ($: any) => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 const turnStart = ($: any, turnId: string, text: string) => $.turn.start({ turnId, text })
 const turnEnd = ($: any, turnId: string, answer: string, extra: Record<string, unknown> = {}) =>
@@ -123,7 +143,7 @@ test('a tick takes an unexpired ask once and submits its text once', async ($, o
   await start($)
   dropFile(w, 'L1', 'ask')
   await clock.advance(1000)
-  expect(w.moves).toEqual([[`${F}/ask-L1.json`, `${F}/taken-L1.json`]])
+  expect(drops(w)).toEqual([[`${F}/ask-L1.json`, `${F}/taken-L1.json`]])
   expect(w.submitted).toEqual([ASK])
   await clock.advance(1000)
   expect(w.submitted).toEqual([ASK])
@@ -136,7 +156,7 @@ test('an expired or cut-off drop is neither taken nor submitted', async ($, on) 
   dropFile(w, 'L1', 'ask', 999)
   w.files.set(`${F}/ask-L2.json`, '{"link": "L2", "ro')
   await clock.advance(1000)
-  expect(w.moves).toEqual([])
+  expect(drops(w)).toEqual([])
   expect(w.submitted).toEqual([])
 })
 
@@ -421,4 +441,139 @@ test('the receiving session is told by toast when the hand-off starts there', as
   expect(w.toasts).toEqual([])
   await turnStart($, 't2', text)
   expect(w.toasts).toEqual(['“alpha” handed you its latest result'])
+})
+
+// One edit of the prompt box: `inputText` put over `text`'s span from `start` to `end`.
+const edited = ($: any, text: string, start: number, end: number, inputText: string) =>
+  $.prompt.edit({ origin: { kind: 'composer' }, text, cursor: start, start, end, inputText })
+const changed = ($: any, text: string, kind: string) => $.prompt.change({ text, cursor: text.length, origin: { kind } })
+// The draft report in a session's folder, and how many times it was put there.
+const report = (w: World, id = 'sess-1') => w.files.get(`${folderOf(id)}/draft.json`)
+const reports = (w: World, id = 'sess-1') => w.moves.filter(([, to]) => to === `${folderOf(id)}/draft.json`).length
+
+test('the draft report follows the prompt box, written only when unsent text appears or goes', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  expect(await edited($, '', 0, 0, 'h')).toEqual({ text: 'h', cursor: 1 })
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+  const once = reports(w)
+  await edited($, 'h', 1, 1, 'i')
+  await clock.advance(0)
+  expect(reports(w)).toBe(once)
+  await edited($, 'hi', 0, 2, '')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+  expect(reports(w)).toBe(once + 1)
+})
+
+test('a prompt sent, cleared or stashed reports no draft, and a recalled one reports a draft', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await edited($, '', 0, 0, 'h')
+  expect(await changed($, '', 'clear')).toEqual({ text: '' })
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+  await changed($, 'an earlier prompt', 'history')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+})
+
+test('a key typed and deleted at once leaves the report on the later of the two', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await Promise.all([edited($, '', 0, 0, 'h'), edited($, 'h', 0, 1, '')])
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+})
+
+test("a conversation's new id gets the report in its own folder, the same value or not", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await edited($, '', 0, 0, 'h')
+  await clock.advance(0)
+  w.id = 'sess-2'
+  await edited($, 'h', 1, 1, 'i')
+  await clock.advance(0)
+  expect(report(w, 'sess-2')).toBe('{"draft":true}')
+  expect(reports(w, 'sess-2')).toBe(1)
+})
+
+test('a session that starts with text in its prompt box reports it', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  w.box = 'left from before the reload'
+  await start($)
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+})
+
+test('a session that starts with an empty prompt box corrects a report that says it holds text', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  w.files.set(`${F}/draft.json`, '{"draft":true}')
+  await start($)
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+})
+
+test('a session that starts with an empty prompt box reports it', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+})
+
+test("a conversation's new id gets the box's report in its own folder with no edit, once", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await clock.advance(1000)
+  // A report an earlier visit to the folder left.
+  w.files.set(`${folderOf('sess-2')}/draft.json`, '{"draft":true}')
+  w.id = 'sess-2'
+  await clock.advance(1000)
+  expect(report(w, 'sess-2')).toBe('{"draft":false}')
+  w.box = 'left unsent'
+  w.id = 'sess-3'
+  await clock.advance(1000)
+  expect(report(w, 'sess-3')).toBe('{"draft":true}')
+  await clock.advance(1000)
+  expect([reports(w), reports(w, 'sess-2'), reports(w, 'sess-3')]).toEqual([1, 1, 1])
+})
+
+test('a draft report that fails is said by one toast until a report lands, and the next edit files it', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  w.draftMv = 'fails'
+  await edited($, '', 0, 0, 'h')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+  expect(w.toasts).toEqual(["The panel can't see this prompt's unsent text: mv exited 1"])
+  await edited($, 'h', 1, 1, 'i')
+  await clock.advance(0)
+  expect(w.toasts).toEqual(["The panel can't see this prompt's unsent text: mv exited 1"])
+  w.draftMv = 'lands'
+  await edited($, 'hi', 2, 2, '!')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+  w.draftMv = 'throws'
+  await edited($, 'hi!', 0, 3, '')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+  expect(w.toasts).toEqual([
+    "The panel can't see this prompt's unsent text: mv exited 1",
+    "The panel can't see this prompt's unsent text: HooksError: no implementation for process.run",
+  ])
+  w.draftMv = 'lands'
+  await edited($, '', 0, 0, 'h')
+  await edited($, 'h', 0, 1, '')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
 })

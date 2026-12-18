@@ -83,10 +83,21 @@ def test_a_prompt_to_a_session_waiting_on_you_is_refused_with_the_reason(tmp_pat
     assert calls == []
 
 
-def test_a_prompt_to_an_idle_session_carries_its_text(tmp_path):
-    server, calls = record(tmp_path, snapshot_of("idle"))
-    status, _, _ = server.handle("POST", f"/action?token={TOKEN}",
-                                 b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
+def record_landed(tmp_path, snapshot=None):
+    server, calls = record(tmp_path, snapshot)
+    recording = server.action_fn
+    # The daemon's dispatch hands the route the action's task; this one has ended with every key typed.
+    landed = asyncio.get_running_loop().create_future()
+    landed.set_result(None)
+    server.action_fn = lambda *args: recording(*args) or landed
+    return server, calls
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_to_an_idle_session_carries_its_text(tmp_path):
+    server, calls = record_landed(tmp_path, snapshot_of("idle"))
+    status, _, _ = await server.handle("POST", f"/action?token={TOKEN}",
+                                       b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
     assert status == 200
     assert calls == [("abc", "prompt", "/compact\n")]
 
@@ -103,11 +114,12 @@ def test_a_prompt_to_a_pane_whose_agent_has_left_is_refused(tmp_path):
     assert calls == []
 
 
-def test_a_prompt_to_an_agent_that_has_reported_no_state_yet_carries_its_text(tmp_path):
-    """A Codex TUI before its first report is an AGENTS row with no state."""
-    server, calls = record(tmp_path, {"groups": [{"name": "AGENTS", "rows": [{"session_id": "abc"}]}]})
-    status, _, _ = server.handle("POST", f"/action?token={TOKEN}",
-                                 b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
+@pytest.mark.asyncio
+async def test_a_prompt_to_an_agent_that_has_reported_no_state_yet_carries_its_text(tmp_path):
+    """An agent before its first report is an AGENTS row with no state."""
+    server, calls = record_landed(tmp_path, {"groups": [{"name": "AGENTS", "rows": [{"session_id": "abc"}]}]})
+    status, _, _ = await server.handle("POST", f"/action?token={TOKEN}",
+                                       b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
     assert status == 200
     assert calls == [("abc", "prompt", "/compact\n")]
 
@@ -143,9 +155,15 @@ def test_alerts_are_the_daemons_to_decide_so_a_page_cannot_ask_for_one(tmp_path,
 
 
 def test_answer_verb_carries_the_pick_and_its_question(tmp_path):
-    server, calls = record(tmp_path)
-    status, _, _ = server.handle("POST", f"/action?token={TOKEN}",
-                                 b'{"session_id": "abc", "verb": "answer", "text": "{\\"pick\\": 2, \\"question\\": \\"Q?\\"}"}')
+    async def answered():
+        server, calls = record_landed(tmp_path)
+        reply = server.handle("POST", f"/action?token={TOKEN}",
+                              b'{"session_id": "abc", "verb": "answer", "text": "{\\"pick\\": 2, \\"question\\": \\"Q?\\"}"}')
+        # As Server.answer reads it: an answer's reply comes once its keys are typed.
+        status, _, _ = await reply if asyncio.iscoroutine(reply) else reply
+        return status, calls
+
+    status, calls = asyncio.run(answered())
     assert status == 200
     assert calls == [("abc", "answer", '{"pick": 2, "question": "Q?"}')]
 

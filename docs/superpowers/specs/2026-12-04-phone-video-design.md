@@ -2,8 +2,11 @@
 
 Drafted 2026-12-04, for section 7 and section 5 item 9 of the phone access
 design (`2026-11-05-phone-access-design.md`, "the phone access spec" below).
-Nothing of it is built but a decoder spike, `phone-app/Spikes/VideoDecode/`,
-measured on the Simulator (section 8). The owner ruled on its questions on
+No part of it exists but its measuring spikes: the decoder spike,
+`phone-app/Spikes/VideoDecode/`, run on the Simulator and the iPhone
+(section 8), the capture helper, `phone-app/Spikes/CaptureMeasure/`, and the
+link spike, `phone-app/Spikes/LinkLatency/`, the last two measured for
+section 6. The owner ruled on its questions on
 2026-12-04, and on what the live session changed on 2026-12-07; each ruling
 sits in the decision it settles, with the alternative it beat, and what is
 still open is under Open questions.
@@ -422,8 +425,9 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
    crop (ruled out 2026-12-07).
 3. **Encoder settings, and a regular keyframe every 2 s** (the regular
    keyframe, its period and the still pane's skip ruled 2026-12-04; what a
-   still pane is, and the bitrate, ruled 2026-12-07; the settings
-   proposed): H.264 High, hardware only
+   still pane is, and the bitrate, ruled 2026-12-07; the 2 s period on every
+   pane, idle ones included, and the 1 Mbit/s link the waits rest on,
+   ruled 2026-12-10; the settings proposed): H.264 High, hardware only
    (`RequireHardwareAcceleratedVideoEncoder`), real time, no frame reordering,
    so decode order is display order and each frame shows as it arrives;
    `AverageBitRate` 1500 kbit/s at every scaled size, portrait and
@@ -438,8 +442,9 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
    targets and stand as measured there: 342 kbit/s for a pane, and
    826 kbit/s for the one window stream's keyframe, 303,315 bytes at 3024
    by 1890 (section 1); the waits and link speeds they give are arithmetic
-   from those sizes. Keyframes at 1500 kbit/s were not measured (section 6,
-   item 15).
+   from those sizes. On the generator at 1500 kbit/s they were larger
+   (section 6, item 15, measured 2026-12-10), and each place below gives the
+   1500 kbit/s figure beside the earlier one, labelled with its target.
    - **When keyframes come.** At the start; at each 2 s tick of the capture's
      clock, which the gateway keeps and sends the helper as `keyframe`; at a
      change every phone of the capture needs (a new size, and the return to
@@ -480,10 +485,13 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      while it waits adds no keyframe of its own. With the largest
      phone-sized keyframe of
      the earlier runs at 342 kbit/s, 144,573 bytes at a 5 s period, a
-     keyframe a second is 1.16 Mbit/s (arithmetic). No keyframe at
-     1500 kbit/s was measured, so its size at the ruled setting is not known
-     (section 6, item 15); what bounds it is the gateway's 1 MiB ceiling on
-     a unit it forwards (decision 7), 8.39 Mbit/s at one a second
+     keyframe a second is 1.16 Mbit/s (arithmetic). At 1500 kbit/s the
+     largest phone-sized keyframe on the generator was 159,194 bytes, at the
+     2 s period, so a keyframe a second is 1.27 Mbit/s (arithmetic), and a
+     phone-sized stream with a keyframe every second sent 1,297 kbit/s idle
+     and 1,519 scrolling, against 765 and 1,521 at the 2 s period (section 6,
+     item 15, measured). What bounds it at any size is the gateway's 1 MiB
+     ceiling on a unit it forwards (decision 7), 8.39 Mbit/s at one a second
      (arithmetic). A join is rare and a gap is a bug (decision
      11), so this draft keeps the request for them (proposed, Open
      questions, 1). The gateway ignores `{"keyframe"}` from a phone it has
@@ -508,8 +516,12 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      second just over it. These are the largest of ten ticks, not bounds
      (section 6, item 10, from the spike's
      `phone-app/Spikes/VideoDecode/results/encoder-2026-12-06-run2.log`;
-     arithmetic; Open questions, 3). What a kept keyframe's picture looks like
-     was not measured.
+     arithmetic; Open questions, 3). At 1500 kbit/s it reached 151,316 bytes
+     phone-sized, about 605 kbit/s, 178,605 and 321,816 bytes at 1890 by
+     3024, idle and scrolling, about 714 and 1,287 kbit/s, and 224,063 and
+     336,260 at 3024 by 1890, about 896 and 1,345 kbit/s, all under the
+     1500 kbit/s target (section 6, item 15, generator; arithmetic). What a kept
+     keyframe's picture looks like was not measured.
    - **Its worst wait** is the 500 ms age bound; then the longer of the
      time to the next tick and the time the socket's send buffer takes to
      drain what it held at the drop, since the buffer drains while the
@@ -517,7 +529,9 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      1 Mbit/s link, with the default send buffer of 131,072 bytes (1.05 s,
      decision 7) and the largest phone-sized keyframe at 2 s, 83,941 bytes
      (0.67 s, section 1), that is 0.5 + 2 + 0.67 s, about 3.2 s, with keys
-     refused throughout (decision 8). The sum leaves out the encode: the
+     refused throughout (decision 8); at 1500 kbit/s, with the generator's
+     largest phone-sized keyframe at 2 s, 159,194 bytes (1.27 s), about
+     3.8 s (section 6, item 15; arithmetic). The sum leaves out the encode: the
      tick's keyframe is the kept buffer, encoded when the `keyframe` line
      arrives, inside the settle window or past it (decision 2), and that
      encode takes time. At 30 fps a stream's median encode was 3.0 to
@@ -534,10 +548,17 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      the regular keyframes at 2 s were up to 196,350 bytes at 1890 by 3024
      (1.57 s on such a link) and 108,037 at 3024 by 1890 (0.86 s), so the wait
      there is about 4.1 and 3.4 s (section 6, item 10, from the spike's
-     `results/encoder-2026-12-06-run2.log`; arithmetic; Open questions, 4). A send
+     `results/encoder-2026-12-06-run2.log`; arithmetic; Open questions, 4). At
+     1500 kbit/s they were up to 510,548 and 345,451 bytes (4.08 and 2.76 s),
+     so about 6.6 and 5.3 s (section 6, item 15; arithmetic). A send
      buffer grown to 4,194,304 bytes takes
-     33.6 s on that link before the keyframe, at any period (section 6,
-     item 9).
+     33.6 s on that link before the keyframe, at any period. On the owner's
+     iPhone, with the generator's scrolling phone-sized stream at
+     1500 kbit/s, which sent 1,619 kbit/s, the measured worst wait was 3.6 to
+     6.7 s on a link throttled to 1000 kbit/s and 8.3 to 16.3 s at 500, the
+     send buffer reaching 361,144 to 634,120 bytes (section 6, item 9); the
+     sums above stay arithmetic. Decision 3 keeps working its waits on a
+     1 Mbit/s link (ruled 2026-12-10; Open questions, 9).
    - **What the period costs**, measured at 30 fps over 30 s, seed 1, one
      run per period (section 1), in kbit/s with no period, at 5 s and at
      2 s: a scrolling pane scaled to a phone 349, 349 and 354; a scrolling
@@ -550,7 +571,12 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      the rate held, on the scrolling phone-sized pane, the encoder paid in
      keyframe size instead: its regular keyframes were 24,674 to 33,450
      bytes at 2 s against 35,020 to 39,077 at 5 s, and the owner judges
-     what that does to the text on the phone (section 6, item 8). A flood
+     what that does to the text on the phone (section 6, item 8). At
+     1500 kbit/s, on the generator, the same four sent 1,521, 1,453, 1,219
+     and 765 kbit/s at 2 s against 1,522, 1,352, 688 and 398 at 5 s (no run
+     without a period), and the scrolling phone-sized pane's regular
+     keyframes were 76,309 to 87,091 bytes at 2 s against 84,116 to 88,872
+     at 5 s (section 6, item 15). A flood
      moved by at most 3.2% at any period.
    No encoder setting is relied on to hold a flood of new text: at 30 fps
    `AverageBitRate` alone let a pane's run 6.6 to 10 times over its target, and
@@ -576,7 +602,7 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
    lets one phone's link decide when every watcher of the capture pays for a
    keyframe (ruled out 2026-12-04 with the period for a pane that changes; the
    skip, ruled separately, keeps it for a still pane, where that cost is at most
-   a keyframe every 2 s, above); a 5 s period (ruled out 2026-12-04), which
+   a keyframe every 2 s, above); a 5 s period (ruled out 2026-12-04, and on idle panes again 2026-12-10), which
    costs 5 to 79 kbit/s less, but whose keyframes, up to 144,573 bytes
    phone-sized against 83,941, need 2.31 Mbit/s rather than 1.34 to arrive
    within the age bound, so a link between the two can fall behind at a regular
@@ -584,14 +610,22 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
    1 Mbit/s link is about 6.7 s (0.5 + 5 + 1.16 s), 7.2 and 7.9 s at the larger
    sizes (with the keyframes forced 5 s into a 10 s stream, 213,864 bytes at
    1890 by 3024 and 303,315 at 3024 by 1890 in a window stream at its
-   826 kbit/s target, section 1); a 10 s period, which costs less again (the idle phone-sized pane
+   826 kbit/s target, section 1), and at 1500 kbit/s, on the generator,
+   whose keyframes idle were no larger than the 2 s period's (159,185 bytes
+   phone-sized against 159,194, both needing 2.55 Mbit/s) but scrolling were
+   up to 88,872 phone-sized against 87,091 and 300,244 at 1600 by 1000
+   against 216,502 (4.80 Mbit/s rather than 3.46), and whose wait is about
+   6.8 s phone-sized and 7.9 s at 1600 by 1000 (section 6, item 15; Open
+   questions, 9); a 10 s period, which costs less again (the idle phone-sized pane
    172 kbit/s less than at 2 s) but leaves a phone that fell behind waiting
    about 11.7 s on that link (0.5 + 10 + 1.16 s, its largest phone-sized
-   keyframe 144,561 bytes); a tick on every pane every 2 s, still or not (ruled
+   keyframe 144,561 bytes), 11.8 s at 1500 kbit/s (159,171 bytes); a tick on every pane every 2 s, still or not (ruled
    out 2026-12-04 with the skip), which costs a still pane a keyframe of its
    kept buffer every 2 s for nobody, up to 30,519 bytes phone-sized in ten
    ticks, about 122 kbit/s, and about 551 to 574 kbit/s at 1890 by 3024
-   (section 6, item 10, from the spike's `results/encoder-2026-12-06-run2.log`);
+   (section 6, item 10, from the spike's `results/encoder-2026-12-06-run2.log`),
+   and at 1500 kbit/s up to 151,316 bytes, about 605 kbit/s, and 714 to
+   1,287 kbit/s at 1890 by 3024 (section 6, item 15);
    and `DataRateLimits` as the bound, which the
    measurement does not support.
 4. **The Mac scales the pane to fit the encoder and the phone's screen; the
@@ -739,9 +773,39 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      bytes and buffers grow up to `net.inet.tcp.autosndbufmax`, 4,194,304
      bytes (`sysctl`, 2026-12-04), which at 342 kbit/s, the pane's earlier
      target (decision 3), are 3.1 s
-     and 98 s. Whether `TCP_NOTSENT_LOWAT` keeps unsent bytes in the
-     gateway's queue instead, on macOS, is measured before the build
-     (section 6, item 9).
+     and 98 s. On macOS `send()` takes bytes up to the send buffer whatever
+     `TCP_NOTSENT_LOWAT` says, and only `select()` and kqueue honour the
+     mark, so a writer that writes and then drains, as the gateway's
+     `written()` does, lets unsent bytes leave its queue past the mark
+     (section 6, item 9). On the owner's iPhone, over a link throttled to
+     1000 or 500 kbit/s, no unit waited in the queue much past 500 ms while
+     the median unit decoded 1.2 to 5.4 s after its record (section 6,
+     item 9).
+   - **The writer, and the bytes in flight** (ruled 2026-12-10). The
+     gateway takes a unit from a phone's queue only when that phone's
+     socket is writable, with `TCP_NOTSENT_LOWAT` set, so the bytes not yet
+     sent wait in the queue, where the age bound counts them; this draft
+     proposes the spike's mark, 16,384 bytes. On the owner's iPhone
+     that writer held the fewest unsent bytes and the lowest median on every
+     throttled link and the lowest worst wait at 1000 kbit/s, but not at
+     500, and the lowest p99 on none (section 6, item 9). What it leaves outside the bound is the bytes sent and not yet
+     acknowledged, 279,280 to 515,344 bytes on those links, 2.3 to 7.7 s at
+     the rate each run carried (arithmetic), so before the build a spike
+     measures a cap on them, a small `SO_SNDBUF` or the gateway pacing on
+     what the phone acknowledges (ruled 2026-12-10; Open questions, 10).
+     Measured on one Mac standing in for the phone (section 6, item 9),
+     this draft proposes the pacing: the gateway takes a unit only while
+     the bytes of the units the phone has not yet acknowledged are under
+     131,072, one unit over that going out alone, for the rate and the
+     units it relays. A 32 KB `SO_SNDBUF` had a lower p99 but delivered 60
+     to 62% of the rate at 1000 kbit/s, a 32 KB budget relayed keyframes
+     alone, and a `SO_SNDBUF` of the budget's size was not measured (not
+     ruled; Open questions, 10).
+     Beat: write then drain, under which the mark held no unsent bytes back
+     on loopback (on the iPhone it lowered their peak, one run each) and
+     unsent bytes reached 172,784 to 345,602 bytes on the iPhone; and the
+     gated writer with no cap, whose p99 was the lowest on no throttled link
+     and whose worst wait at 500 kbit/s was over write then drain's.
    - **The memory guard, 2 MiB a phone.** The highest rate measured in any
      one second, at either frame rate, is 13,997 kbit (a window flood at
      60 fps, section 1), so
@@ -750,7 +814,9 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      the age bound.
    - **A unit over 1 MiB ends the capture's videos** with 1011 `frame too
      large`. The largest measured is 303,315 bytes, a window's keyframe at
-     826 kbit/s (section 1).
+     826 kbit/s (section 1). At 1500 kbit/s the largest on the generator is
+     563,740 bytes, a keyframe forced 5 s into an idle 1890 by 3024 pane, 54%
+     of the ceiling (section 6, item 15; Open questions, 9).
    - **What a slow link sees.** A keyframe is sent whole once queued, but
      units that queue behind it age while it goes. A phone-sized keyframe
      was up to 83,941 bytes at the 2 s period (section 1), which needs
@@ -763,14 +829,25 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
      from the spike's `results/encoder-2026-12-06-run2.log`; arithmetic; Open
      questions, 4). At a 5 s period that took
      2.31 Mbit/s (144,573 bytes), one reason for the 2 s period (decision
-     3). Whether the units behind a keyframe age in the gateway's queue,
-     where the bound counts them, or in the send buffer, where it does
-     not, section 6, item 9, measures.
+     3). At 1500 kbit/s, on the generator, a phone-sized keyframe was up to
+     159,194 bytes at 2 s and 159,185 at 5 s, both needing 2.55 Mbit/s; a
+     1600 by 1000 pane's, the size a landscape phone's box takes whole, up to
+     279,878 bytes idle at 2 s (4.48 Mbit/s), and scrolling 216,502 at 2 s
+     against 300,244 at 5 s (3.46 and 4.80 Mbit/s); and at the bounds
+     510,548 and 345,451 bytes at 2 s, needing 8.17 and 5.53 Mbit/s (section
+     6, item 15; arithmetic; Open questions, 9). On the owner's iPhone,
+     behind the scrolling phone-sized stream at 1500 kbit/s, the units aged
+     outside the queue: under write then drain the unsent bytes peaked at
+     172,784 to 345,602 while the queue held at most 189,708, and under the
+     gated writer the unsent bytes fell to 73,573 to 106,264 while the bytes
+     in flight rose (section 6, item 9).
    - **How soon the phone hears.** `{"catching_up"}` goes to the head of
      the emptied queue, so it is the next thing the socket takes; bytes the
      send buffer already holds go before it, 131,072 bytes by default and
      up to 4,194,304 as the buffer grows (above), so on a slow link it
-     arrives seconds late (section 6, item 9).
+     arrives seconds late: on the owner's iPhone 176 ms to 3.4 s after the
+     queue took it at 1000 kbit/s, and up to 11.6 s at 500 (section 6,
+     item 9).
      The app marks the picture "catching up" when it arrives (decision 11).
      Beat: no message, which leaves the picture frozen with no sign until a
      key is refused.
@@ -1027,7 +1104,9 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
       `suspended` to `complete` and back shows the video for those frames
       and hides it again: through Mission Control and a move to another
       Space the owner's Mac gave 11 complete frames between two suspensions
-      (section 4; section 6, item 5).
+      (section 4; section 6, item 5). A capture started, or resumed after
+      `pause`, on a minimised window got one `suspended` frame and then none
+      until the window showed (section 6, item 14).
       On the owner's Mac `SCWindow.isOnScreen` read true through Mission
       Control and a move to another Space and back while the stream was
       suspended, and reading `SCShareableContent` once a second for it cost
@@ -1136,8 +1215,9 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
         (section 4). Each match again drops the kept buffer (decision 2). A
         move needs no match: it reaches the daemon only at the
         2 s poll, and `sourceRect` is in the window's own points (section 6,
-        item 1). That the capture goes on after a move is expected, since the
-        filter names the window, and was not measured (section 6, item 13).
+        item 1). On the owner's Mac the capture went on through a move by
+        script and a drag by hand, its crop following the window (section 6,
+        item 13).
         Beat: matching again on a new frame, as the earlier draft did, which
         refuses a window iTerm2's id says is the same one when another
         window ties with it at the new frame and the titles cannot break the
@@ -1275,16 +1355,19 @@ the one capture a session has, shared by every phone watching it
   suspension. Which states of Mission Control and the move suspended the
   stream, and which gave those frames, was not separated, and item 5
   does not record what the frames showed. A display asleep without a lock was not
-  measured. Whether a capture started or resumed on a window already hidden
-  gets a `suspended` frame was not measured (section 6, item 14).
+  measured. A capture started or resumed on a minimised window got one
+  `suspended` frame and then none until the window showed; one on a Space
+  not shown was not measured (section 6, item 14).
 - The watched tab is moved to another window, even one of the same frame: the
   target line carries iTerm2's window id, and a new id makes the helper match
   the window again (decision 13) and drop its kept buffer (decision 2), so
   the capture follows the session and its next keyframe shows the new
   window. A window
   moved on the screen keeps its id and its match (decision 13, ruled
-  2026-12-07); that its capture goes on is expected, since the filter names
-  the window, and was not measured (section 6, item 13).
+  2026-12-07); on the owner's Mac its capture went on through a move by
+  script and a drag by hand, the crop following the window, while a resize
+  left the old `sourceRect` on part of the other pane until the new target
+  line (section 6, item 13).
 - The pane is resized, split or moved, or a phone with another screen size
   starts or stops watching: the size the capture is encoded at can change
   (decision 4). When it does, the gateway sends every watching phone
@@ -1451,7 +1534,10 @@ the one capture a session has, shared by every phone watching it
   default 131,072 bytes take 1.05 s, so the keyframe waits on them only
   when the tick comes sooner than that, and the worst wait, a full 2 s to
   the tick, does not grow; a buffer grown to 4,194,304 bytes takes 33.6 s
-  whatever the period (decision 3).
+  whatever the period (decision 3). On the owner's iPhone over a throttled
+  link the notice reached the phone up to 3.4 s after the gateway's queue
+  took it at 1000 kbit/s and up to 11.6 s at 500, and the worst wait
+  reached 6.7 and 16.3 s (section 6, item 9).
 - A phone's queue reaches its 2 MiB memory guard before any unit in it is
   500 ms old, which no measured stream does (decision 7): the gateway drops
   the queue as at the age bound.
@@ -1804,6 +1890,186 @@ code on 2026-12-04:
    queue, where the 500 ms bound sees them; how large the send buffer
    grows on such a link; and, with it, the worst wait of decision 3 for a
    phone that fell behind, against the 3.2 s it works out.
+
+   **Measured on the owner's iPhone, 2026-12-10**, with the link latency
+   spike (`phone-app/Spikes/LinkLatency`, its runbook; one 60 s run for each
+   link and writer, the spike's `results/2026-12-10-<link>-<writer>.summary.json`).
+   A sender on the Mac paced the generator's scrolling phone-sized stream at
+   1500 kbit/s (1180 by 738, 30 fps, 10 s of it looped, a keyframe every
+   2 s of 59,442 to 90,458 bytes; it sent 1,619 kbit/s) through decision 7's queue (the
+   500 ms age drop, one `catching_up` notice at the head, nothing until the
+   next keyframe) to the spike's app over plain TCP on the Mac's Wi-Fi, and
+   the app decoded each unit with VideoToolbox and echoed when. The iPhone's
+   Network Link Conditioner throttled the downlink only: no throttle, then
+   1000 and 500 kbit/s, each with 0 and 50 ms of delay. Three writers on
+   each link: write then `drain()`, as the gateway's `written()` does, with
+   `TCP_NOTSENT_LOWAT` unset (drain-off) and at 16,384 bytes (drain-on), and
+   a writer that takes the head unit from the queue only once `select()`
+   says the socket is writable, its age still counting, polled every 2 ms,
+   with the mark at 16,384 (gated). The mark's value and the poll are the
+   spike's choices. The spike mapped the two clocks to within 3 to 35 ms; every
+   unit relayed decoded with its own marker, at a median under 2 ms a unit
+   on the phone. Of 1,800 units queued in each run (record to decode in ms;
+   bytes):
+
+   | Link | Writer | Median | p99 | Max | Worst wait | Relayed | Dropped | Unsent peak | In flight peak |
+   | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+   | none | drain-off | 7 | 91 | 95 | - | 1,800 | 0 | 53,201 | 90,474 |
+   | none | drain-on | 6 | 90 | 108 | - | 1,800 | 0 | 13,986 | 90,474 |
+   | none | gated | 6 | 88 | 96 | - | 1,800 | 0 | 13,262 | 91,081 |
+   | 1000, 0 ms | drain-off | 2,206 | 3,639 | 4,323 | 4,513 | 965 | 260 | 234,129 | 281,425 |
+   | 1000, 0 ms | drain-on | 1,585 | 3,972 | 4,260 | 5,730 | 948 | 249 | 194,168 | 379,688 |
+   | 1000, 0 ms | gated | 1,200 | 3,946 | 4,102 | 3,639 | 807 | 279 | 94,678 | 388,793 |
+   | 1000, 50 ms | drain-off | 2,149 | 6,438 | 6,722 | 6,713 | 948 | 251 | 345,602 | 418,488 |
+   | 1000, 50 ms | drain-on | 1,674 | 4,530 | 4,784 | 5,454 | 993 | 218 | 269,560 | 423,784 |
+   | 1000, 50 ms | gated | 1,303 | 6,113 | 6,364 | 4,543 | 852 | 255 | 106,264 | 515,344 |
+   | 500, 0 ms | drain-off | 3,908 | 7,260 | 7,674 | 8,305 | 281 | 446 | 209,816 | 279,280 |
+   | 500, 0 ms | drain-on | 4,115 | 13,314 | 14,172 | 16,289 | 314 | 448 | 172,784 | 286,592 |
+   | 500, 0 ms | gated | 2,241 | 12,222 | 12,254 | 12,317 | 195 | 473 | 82,853 | 323,712 |
+   | 500, 50 ms | drain-off | 5,351 | 8,604 | 9,253 | 10,063 | 358 | 433 | 233,400 | 462,720 |
+   | 500, 50 ms | drain-on | 4,460 | 14,211 | 14,359 | 15,364 | 363 | 446 | 207,872 | 382,272 |
+   | 500, 50 ms | gated | 3,020 | 13,116 | 13,178 | 14,608 | 266 | 437 | 73,573 | 389,701 |
+
+   The sender skipped the rest of the 1,800 while the phone waited for a
+   keyframe. The worst wait is decision 3's, from the first dropped unit's
+   queue stamp to the decode of the keyframe that resumed the phone.
+   - **The queue's bound held; the picture was late anyway.** On every
+     throttled link no unit waited in the queue much past 500 ms (its
+     oldest peaked at 489 to 532 ms, holding at most 189,708 bytes), yet the
+     median unit decoded 1.2 to 2.2 s after its record at 1000 kbit/s and
+     2.2 to 5.4 s at 500, and the p99 3.6 to 6.4 s and 7.3 to 14.2 s. The
+     bytes sent and not yet acknowledged peaked at 279,280 to 515,344, which
+     at the rate each run relayed (424 to 985 kbit/s) is 2.3 to 7.7 s
+     (arithmetic), and the send buffer grew to 361,144 to 634,120 bytes.
+     Where those bytes waited, in the Wi-Fi link or the conditioner's queue
+     on the phone, was not measured. The unsent figure is the bytes handed
+     to the socket less those TCP reports sent, and takes TCP's count to
+     include retransmissions from the header's names, not a measurement;
+     each throttled run retransmitted 224,428 to 855,923 bytes.
+   - **Decision 3's worst wait.** At 1000 kbit/s it reached 3.6 to 6.7 s across
+     the writers, against the 3.2 s decision 3 works out at 342 kbit/s and
+     3.8 s at 1500 kbit/s (arithmetic, on a 1 Mbit/s link), and 8.3 to
+     16.3 s at 500 kbit/s. The stream sent more than either link carries, and
+     the phone fell behind between keyframes too, not only at them (Open
+     questions, 9): 10 to 18 notices a minute at 1000 kbit/s, 15 to 28 at
+     500, with 218 to 279 and 433 to 473 units dropped. Of those drops, 32 of
+     87 at 1000 kbit/s and 33 of 127 at 500 began at the unit just after a
+     keyframe, and the rest later in the 2 s.
+   - **How soon the phone heard.** A `catching_up` reached the phone 176 ms
+     to 3.4 s after the queue took it at 1000 kbit/s, and 633 ms to 11.6 s
+     at 500: it waits behind every byte the socket already holds
+     (decision 7).
+   - **The writers.** The gated writer held the fewest unsent bytes on every
+     throttled link (73,573 to 106,264, against 172,784 to 345,602 under
+     write then drain), had the lowest median (1,200 to 3,020 ms, against
+     1,585 to 5,351), and its socket emptied 44 to 925 ms after the last
+     unit, against 688 to 2,565 ms. It relayed fewer units on every
+     throttled link (807 against 965 and 948 at 1000 kbit/s with no delay;
+     195 against 281 and 314 at 500), and its median counts only the units
+     relayed. Its bytes in flight were not fewer (323,712 to 515,344, the
+     most of the three writers on three of the four links). Its worst wait
+     was the lowest at 1000 kbit/s (3.6 and 4.5 s, against 4.5 to 6.7 s) and
+     not at 500, where write then drain with the mark unset had the lowest
+     (8.3 and 10.1 s), and its p99 was the lowest on no throttled link (at
+     500 kbit/s write then drain with the mark unset had 7.3 and 8.6 s). Under write then drain the mark lowered the unsent peak
+     on every link (13,986 against 53,201 bytes with no throttle; 194,168
+     against 234,129 at 1000 kbit/s), where on loopback the two read alike
+     (171,564 bytes, the spike's `results/loopback-2026-12-10-*.summary.json`,
+     since macOS's `send()` takes bytes up to the send buffer whatever the
+     mark and only `select()` and kqueue honour it); with one run each, this
+     section gives no cause for the difference.
+   - **How far to trust it.** One run for each link and writer, so the
+     figures are those observed, not bounds; at 500 kbit/s each p99 rests on
+     195 to 363 units. In two runs the sender fell behind real time, its
+     latest unit queued 718 ms late at 500 kbit/s with no delay (drain-off)
+     and 412 ms late at 1000 kbit/s with no delay (drain-on); in the others
+     at most 182 ms. The spike is not the gateway: plain TCP and not the WebSocket,
+     one phone, no keys, no keyframe requests and no 2 MiB guard. A first
+     run at 1000 kbit/s with 50 ms ran with the conditioner off and the spike
+     keeps it apart in `results/void/`.
+
+   Ruled (2026-12-10): decision 7 takes the gated writer, and a spike
+   measures a cap on the bytes in flight before the build (Open questions,
+   10).
+
+   The cap, measured on one Mac with no phone (2026-12-10; the spike's
+   `shaped-run.sh`, `results/mac-2026-12-10-*`). The spike's sender and
+   the app's `Link.swift` with its decode, built for macOS, ran over
+   loopback at a 1500-byte MTU on a second Mac (M4, macOS 27.2.1), the
+   sender's data shaped by a dummynet pipe, the mechanism Network Link
+   Conditioner uses, with the same four throttled profiles and a
+   512 KB queue. These figures come from that stand-in, not from the phone.
+   Five 60 s runs a profile, all on the gated writer with the 16,384-byte
+   mark: the writer alone twice (first and last), a 32 KB `SO_SNDBUF`,
+   and the gateway sending only while the bytes of the units not yet echoed
+   stay under a budget of 32,768 or of 131,072 bytes (one unit over the
+   budget goes out alone when they are under it). Delivered is the bytes
+   the phone echoed over the time from the first unit taken to the last
+   echo; one run each, the writer's two runs show the spread:
+
+   | Link | Arm | Relayed | Delivered kbit/s | p99 ms | Worst wait ms | Longest gap ms | In flight peak |
+   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | 1000, 0 ms | gated, twice | 992, 1,021 | 947, 950 | 10,742, 11,532 | 9,597, 8,357 | 4,844, 7,718 | 950,968 |
+   | 1000, 0 ms | `SO_SNDBUF` 32 KB | 326 | 586 | 965 | 2,525 | 1,702 | 32,768 |
+   | 1000, 0 ms | budget 32 KB | 105 | 380 | 779 | 2,723 | 2,168 | 90,474 |
+   | 1000, 0 ms | budget 128 KB | 826 | 864 | 1,802 | 2,724 | 1,532 | 211,792 |
+   | 1000, 50 ms | gated, twice | 1,027, 995 | 956, 957 | 8,577, 8,690 | 8,928, 8,940 | 4,358, 4,326 | 950,968 |
+   | 1000, 50 ms | `SO_SNDBUF` 32 KB | 329 | 578 | 1,011 | 2,674 | 1,901 | 32,768 |
+   | 1000, 50 ms | budget 32 KB | 30 | 317 | 807 | 2,774 | 2,257 | 90,474 |
+   | 1000, 50 ms | budget 128 KB | 826 | 864 | 1,852 | 2,776 | 1,532 | 213,250 |
+   | 500, 0 ms | gated, twice | 362, 406 | 419, 479 | 23,431, 23,625 | 25,460, 25,321 | 16,616, 8,792 | 991,928, 1,008,312 |
+   | 500, 0 ms | `SO_SNDBUF` 32 KB | 112 | 390 | 1,901 | 3,460 | 2,401 | 32,768 |
+   | 500, 0 ms | budget 32 KB | 30 | 313 | 1,508 | 3,475 | 2,514 | 90,474 |
+   | 500, 0 ms | budget 128 KB | 201 | 479 | 2,810 | 4,223 | 1,534 | 160,344 |
+   | 500, 50 ms | gated, twice | 361, 414 | 478, 472 | 21,245, 25,014 | 20,965, 24,933 | 12,949, 16,218 | 983,736, 975,544 |
+   | 500, 50 ms | `SO_SNDBUF` 32 KB | 80 | 364 | 1,934 | 3,542 | 2,533 | 32,768 |
+   | 500, 50 ms | budget 32 KB | 30 | 313 | 1,555 | 3,522 | 2,514 | 90,474 |
+   | 500, 50 ms | budget 128 KB | 198 | 478 | 2,852 | 4,148 | 1,525 | 151,033 |
+
+   - **The stand-in is harsher than the phone for the uncapped writer.**
+     Its bytes in flight reached 950,968 to 1,008,312, the send buffer's
+     own peak, against 323,712 to 515,344 on the iPhone, and its p99 8.6 to
+     25.0 s against 3.9 to 13.1 s (1.8 to 3.1 times the bytes, link by
+     link), so a cap set against this table's gated
+     runs looks better than it would on the phone. The three caps held their
+     bytes in flight under the pipe's queue (the `SO_SNDBUF` and the 128 KB
+     budget retransmitted nothing), so the queue's size did not bind them. Against
+     the iPhone's own gated runs above, the 128 KB budget's p99 was 1.8 s
+     against 3.9 at 1000 kbit/s, 1.9 against 6.1 with 50 ms, 2.8 against
+     12.2 at 500 and 2.9 against 13.1 with 50 ms: a different machine and
+     link, the same stream and profiles. The stand-in has no Wi-Fi jitter or
+     loss, no radio queue, and a faster decode before the echo.
+   - **A 32 KB budget relays keyframes alone.** It relayed 30 units on three
+     of the four links, one every 2 s: each keyframe (59,442 to 90,458
+     bytes) goes out over the budget, and the P-frames behind it age out
+     before its echo returns.
+   - **A 32 KB `SO_SNDBUF` had the lowest p99 and the lowest rate.** macOS
+     kept the size set in every sample. Its p99, 965 to 1,934 ms, was under
+     the 128 KB budget's on every link, but it delivered 60 to 62% of the
+     gated writer's rate at 1000 kbit/s and relayed 326 and 329 units there
+     and 112 and 80 at 500, keyframes making 54% and 80 to 86% of their
+     bytes. With the socket full the gate let units into asyncio's
+     transport: the sender took 47 to 232 units while earlier ones were
+     still there, up to 79,012 bytes (the gated writer alone held up to
+     64,748), so the bytes past the queue reached 104,389 to 111,780,
+     outside the age bound.
+   - **A 128 KB budget kept the rate and the gaps short.** It delivered 90
+     to 91% of the gated writer's rate at 1000 kbit/s and the same rate at
+     500, and no gap between decodes passed 1,534 ms. It relayed fewer
+     units than the gated writer (826 against 992 to 1,027 at 1000 kbit/s;
+     198 and 201 against 361 to 414 at 500); keyframes made 34% of its bytes
+     at 1000 kbit/s and 64% at 500, against the gated writer's 26 to 27% and
+     42 to 43%. The unechoed bytes peaked at 195,259 to 213,250, past the
+     budget by up to one keyframe. No `SO_SNDBUF` of its size ran.
+   - **The worst waits of the caps sit near a floor.** A drop waits for the
+     next keyframe, up to 2 s, and that keyframe's time on the link, 0.72 s
+     for 90,458 bytes at 1000 kbit/s and 1.45 s at 500: 2.7 and 3.4 s.
+     The caps' worst waits were 2.5 to 2.8 s at 1000 kbit/s and 3.5 to
+     4.2 s at 500.
+   - **On a link that is not throttled** every arm relayed all 1,800 units
+     at 1,620 kbit/s with a p99 of 4 to 5 ms; loopback's round trip is under
+     1 ms, so no cap's window bound came into play and the rate a cap leaves
+     such a link stays the arithmetic of Open questions, 10.
 10. The sizes decision 4's bound allows. On the iPhone, the spike's
     `pane-tall` streams at 1890 by 3024, the builder's bound, which the
     Simulator confirmed by counts only (section 8), with their decode times,
@@ -1869,16 +2135,136 @@ code on 2026-12-04:
 13. Whether a window capture goes on delivering the pane after the window
     moves on the screen, its match kept (decision 13): the filter names the
     window and `sourceRect` is in the window's own points, so it is
-    expected to. Not done.
+    expected to.
+
+    **Measured on the owner's Mac, 2026-12-10**, in the capture helper's
+    second live session (`phone-app/Spikes/CaptureMeasure`, its runbook's
+    step 15, at bbddc983; results git-ignored), on the right pane of a split
+    scratch window of 2000 by 1000 points on a virtual display, the pane
+    repainting changing text, encoded for 20 s or more with
+    ScreenCaptureKit's scaler and the dirty-rect filter off:
+    - **A move by the script**, 300 points right and 200 down at 7.7 s, the
+      size kept: `SCWindow.frame` read the new origin from the next
+      once-a-second read; the frames either side were `complete` with the
+      same content rect and buffer (1180 by 1134), 350 complete frames came
+      after it, and the difference of two stills 6 s apart was dark but for
+      the changing text and the status bar's figures. The capture went on
+      and its crop followed the window. `check_stream.py` passed: 577
+      frames, 178 kbit/s.
+    - **A drag by hand**, about 8 s, the window's origin read at nine places
+      spread over 371 by 257 points: 27 to 30 complete frames every second through the drag and one
+      `idle` frame; `check_stream.py` passed, 766 frames. The gesture also
+      widened the window by 200 points (iTerm2's size overlay shows in the
+      stream), so its later stills carry the shift below. Two earlier
+      attempts moved nothing and are void.
+    - **A resize**, 200 points wider at 8 s, the origin kept: the frames went
+      on `complete` with the same content rect and buffer, but the split
+      moved inside the wider window, so the old `sourceRect` then showed
+      about 100 points of the left pane. The crop follows the window, not
+      the pane inside it; decision 1 answers a resize with a new target line
+      at the layout notification iTerm2 gives for it (section 6, item 1).
+      While the window resized, `SCWindow.title` read its title with
+      iTerm2's size after it (`<title> — 150✕41`); the helper matches a
+      window once (decision 13), so a title read later changes nothing.
 14. Whether a capture started, or resumed after `pause`, on a window already
     hidden (minimised, or on a Space not shown) gets a `suspended` frame, from
     which the helper reports `hidden` (decision 13), or no frame at all.
-    Not done.
+
+    **Measured on the owner's Mac, 2026-12-10** (same session, the runbook's
+    steps 16 and 17), the scratch window minimised and shown again by script:
+    - **Started on a minimised window** (30 s, shown about 15 s in): one
+      `suspended` frame, before the counted interval (`beforeStart`), then no frame while
+      the window stayed minimised, `isOnScreen` false; complete frames from
+      the moment it showed, with 14 `idle` frames among those of the first
+      5 s or so.
+    - **Resumed**: first a control with the window shown throughout, paused
+      at 5.05 s, `resume` called at 10.00 s and returned at 10.26 s, and
+      complete frames after it, so the same `SCStream` starts again (no
+      `resume_failed`). Then paused at 5.16 s, minimised at 10.1 s, `resume`
+      called at 20.53 s and returned at 20.62 s, shown at 30.0 s: one
+      `suspended` frame at 20.60 s, none while the window stayed minimised,
+      and complete frames from 30.18 s. No complete frame came while the
+      window was hidden.
+    - **On another Space**: not measured. On the virtual display, switching
+      Spaces left the scratch window on screen (`isOnScreen` true, frames
+      unbroken), and the owner skipped those runs. Open: a capture started or
+      resumed on a window on a Space not shown.
 15. Keyframes at 1500 kbit/s (decision 3): the keyframe sizes of
     decisions 3 and 7 and Open questions 3 and 4 were measured at the
     earlier targets, 342 kbit/s for a pane and 826 kbit/s for the window
     stream's 303,315 bytes (section 1), and their waits and link speeds are
-    arithmetic from those sizes. Not done.
+    arithmetic from those sizes.
+
+    **Measured 2026-12-10, generator part**, on the second Mac (Apple M4), with
+    the spike's `measure-keyframes.sh` at 368826b5, whose generator takes
+    `BITRATE` in place of each size's own target (the spike's
+    `results/keyframes-2026-12-10.log`; seed 1, 30 fps, every stream 30.0 or
+    10.0 s of wall time, one-minute load average 1.8 to 2.6). The same script
+    with `BITRATE` unset first gave, byte for byte, every keyframe list of
+    the earlier runs at the same settings, compared list by list against the
+    spike's `results/encode-keyframe-period.log` and
+    `results/encoder-2026-12-06-run2.log` (kept-buffer keyframes included),
+    and the two forced keyframes section 1 quotes from
+    `results/encode-30fps.log` (213,864 and 303,315 bytes). The new input
+    changed nothing else and the encoder gave the same bytes four days
+    apart. The 1 s period and the forced keyframes of the 3024 by 1890 pane
+    had no earlier run to compare. Like item 10's, the figures below are the
+    largest keyframes of one seed, not bounds. At 1500 kbit/s, generator
+    figures, each with the rate the encoder sent:
+    - Phone-sized, 1180 by 738 (the 1600 by 1000 pane scaled to a portrait
+      phone's width; this and the landscape reading below are this draft's): the regular keyframes at 2 s, the first frame's aside,
+      were 111,229 to 159,194 bytes idle (765 kbit/s sent) and 76,309 to
+      87,091 scrolling (1,521 kbit/s), against 83,941 and 33,450 at
+      342 kbit/s. The same pane unscaled, 1600 by 1000, which a landscape
+      phone's box takes whole: up to 279,878 bytes idle (1,219 kbit/s) and
+      216,502 scrolling (1,453).
+    - At the bounds: 1890 by 3024, up to 425,506 bytes idle (1,479 kbit/s)
+      and 510,548 scrolling (2,110); 3024 by 1890, up to 301,730 idle (1,510)
+      and 345,451 scrolling (1,818); against 196,350 and 108,037 at 342.
+    - The kept buffer's keyframe, ten ticks 2 s apart: phone-sized up to
+      151,316 bytes idle and 89,973 scrolling (30,496 and 30,519 at 342);
+      1600 by 1000 up to 256,828 and 241,277; 1890 by 3024 up to 178,605 and
+      321,816; 3024 by 1890 up to 224,063 and 336,260. Scrolling, phone-sized
+      and at 1600 by 1000, it was larger than every regular keyframe of its
+      stream (89,973 bytes against 87,091; 241,277 against 216,502), which at
+      342 kbit/s it never was.
+    - Other periods, phone-sized: the largest regular keyframe was 159,151
+      bytes at 1 s, 159,185 at 5 s and 159,171 at 10 s idle (144,573 and
+      144,561 at 5 and 10 s at 342), and 82,035, 88,872 and 88,335
+      scrolling. A keyframe every second sent 1,297 kbit/s idle and 1,519
+      scrolling, against 765 and 1,521 at 2 s.
+    - One keyframe forced 5 s into a 10 s stream: 563,740 bytes for an idle
+      1890 by 3024 pane, the largest unit of any run, and 477,762 scrolling;
+      352,778 and 336,666 at 3024 by 1890; and the window stream at 3024 by
+      1890, 354,404 idle and 338,123 scrolling (303,315 and 224,932 at its
+      826 kbit/s).
+
+    From those sizes (arithmetic, printed by the spike's
+    `keyframe_arithmetic.py` from that log): a regular keyframe at 2 s needs
+    2.55 Mbit/s phone-sized to arrive within the 500 ms age bound (1.34 at
+    342 kbit/s), 8.17 Mbit/s at 1890 by 3024 and 5.53 at 3024 by 1890 (3.14
+    and 1.73); decision 3's worst wait on a 1 Mbit/s link is 0.5 + 2 + 1.27 s,
+    about 3.8 s phone-sized (3.2), 6.6 s at 1890 by 3024 and 5.3 s at 3024 by
+    1890 (4.1 and 3.4); a keyframe a second of the largest phone-sized one is
+    1.27 Mbit/s (1.16 from the 5 s period's at 342); the kept buffer's tick
+    every 2 s costs up to 605 kbit/s phone-sized (122), 714 and 1,287 at 1890
+    by 3024 and 896 and 1,345 at 3024 by 1890. At 1600 by 1000, the
+    landscape box, the largest regular keyframe at 2 s, 279,878 bytes, needs
+    4.48 Mbit/s for the age bound, gives a worst wait of about 4.7 s and a
+    keyframe a second of 2.24 Mbit/s, and the kept tick costs up to
+    1,027 kbit/s (256,828 bytes). What moves, each left to the owner (Open
+    questions, 9): the scrolling phone-sized stream itself sent more than the
+    1 Mbit/s link decision 3 works its waits on; idle, the 5 s period's
+    keyframes were no larger than the 2 s period's, while scrolling at 1600
+    by 1000 they were 39% larger (300,244 bytes against 216,502); and the largest unit,
+    563,740 bytes, is 54% of decision 7's 1 MiB ceiling, where 303,315 was
+    29%. These are the generator's figures: on a real pane the encoder sent
+    far less at the same target, 349 kbit/s at 1180 by 610 and 668 at 2260 by
+    1170 against 1500 (item 11), where the generator's scrolling phone-sized
+    text sent 1,521, so its drawn text likely costs more than a real pane's
+    (inferred). No run measured a keyframe of a real capture at 1500 kbit/s,
+    and the A/B's streams were not found under the phone app's spike folders. The flood (item 6) and decision 7's highest
+    second were not measured again at 1500 kbit/s.
 16. The pane rect in other layouts (decision 1): the daemon builds it only
     for the layout item 1 measured, the tab bar at the top, and refuses the
     others with `window layout not supported` (ruled 2026-12-07). To
@@ -2617,10 +3003,15 @@ code on 2026-12-04:
    request for a keyframe when it joins or finds a gap, at most one a second for
    a capture, which a phone that asked every second could turn into a keyframe a
    second for every watcher: 1.16 Mbit/s with the largest phone-sized
-   keyframe of the earlier runs at 342 kbit/s, 144,573 bytes. No keyframe
-   at 1500 kbit/s was measured, so what that costs at the ruled setting is
-   not known; the gateway's 1 MiB ceiling on a unit bounds it at
-   8.39 Mbit/s (decision 3; section 6, item 15; arithmetic).
+   keyframe of the earlier runs at 342 kbit/s, 144,573 bytes. At the ruled
+   1500 kbit/s the largest phone-sized keyframe on the generator was 159,194
+   bytes, so 1.27 Mbit/s, and 2.24 Mbit/s with the largest 1600 by 1000 one,
+   279,878 bytes, the size a landscape phone's box takes whole (arithmetic),
+   and a phone-sized stream with a
+   keyframe every second sent 1,297 kbit/s idle and 1,519 scrolling,
+   against 765 and 1,521 at the 2 s period (section 6, item 15, measured);
+   the gateway's 1 MiB ceiling on a unit bounds it at 8.39 Mbit/s at any
+   size (decision 3; arithmetic).
 2. **Custody of the release's signing** (decision 13), for the owner to
    decide at the helper's build (ruled 2026-12-04). Where the Developer ID
    Application key and the notary credentials (`notarytool`'s stored
@@ -2642,23 +3033,36 @@ code on 2026-12-04:
    was 83,941 bytes, about 336 kbit/s. At the same bounds the 2 s period
    itself averaged 827 and 736 kbit/s over each 30 s stream for the tall
    pane, idle and scrolling, and 559 and 541 for the wide one (section 6,
-   item 10, from the spike's `results/encoder-2026-12-06-run2.log`). What a kept keyframe's
-   picture looks like was not measured: phone-sized it is 30,496 bytes idle,
+   item 10, from the spike's `results/encoder-2026-12-06-run2.log`). At 1500 kbit/s (section 6,
+   item 15, generator) the kept keyframe reached 151,316 bytes phone-sized
+   idle and 89,973 scrolling, about 605 and 360 kbit/s, 178,605 and 321,816
+   at 1890 by 3024 (714 and 1,287 kbit/s) and 224,063 and 336,260 at 3024 by
+   1890 (896 and 1,345), all under the 1500 kbit/s target, and 256,828 and
+   241,277 at 1600 by 1000 (1,027 and 965 kbit/s); scrolling,
+   the kept keyframe was larger than every regular one of its stream,
+   89,973 bytes against 87,091 phone-sized and 241,277 against 216,502 at
+   1600 by 1000. What a kept keyframe's
+   picture looks like was not measured: phone-sized it is 30,496 bytes idle at 342 kbit/s,
    where the idle pane's regular keyframes reach 83,941, and a phone waiting
    on a still pane after the settle window gets that picture with nothing
    after it to sharpen it.
 
 4. **The link a keyframe needs at the bounds** (decisions 3, 4 and 7). To
    arrive within the 500 ms age bound, the largest regular keyframe observed
-   at 2 s needs about 1.34 Mbit/s phone-sized (83,941 bytes), 3.14 Mbit/s at
+   at 2 s at 342 kbit/s needs about 1.34 Mbit/s phone-sized (83,941 bytes), 3.14 Mbit/s at
    1890 by 3024 (196,350 bytes) and 1.73 Mbit/s at 3024 by 1890 (108,037
    bytes) (section 6, item 10, from the spike's `results/encoder-2026-12-06-run2.log`; arithmetic); a smaller keyframe
-   needs less. On a slower link a phone can show one picture per regular
+   needs less. At 1500 kbit/s, on the generator, it needs about 2.55 Mbit/s
+   phone-sized (159,194 bytes), 4.48 Mbit/s at 1600 by 1000 (279,878 bytes),
+   8.17 Mbit/s at 1890 by 3024 (510,548 bytes)
+   and 5.53 Mbit/s at 3024 by 1890 (345,451 bytes) (section 6, item 15;
+   arithmetic). On a slower link a phone can show one picture per regular
    keyframe, when the keyframes are that large (section 4). On a 1 Mbit/s
    link the worst wait of decision 3 for a phone that fell behind, with the
    largest keyframe observed, is about 3.2 s phone-sized, 4.1 s at 1890 by
-   3024 and 3.4 s at 3024 by 1890, before the encode, whose measured median
-   decision 3 gives (decision 3; arithmetic).
+   3024 and 3.4 s at 3024 by 1890 at 342 kbit/s, and about 3.8, 6.6 and
+   5.3 s at 1500 kbit/s (4.7 s at 1600 by 1000), before the encode, whose measured median decision 3
+   gives (decision 3; section 6, item 15; arithmetic).
 
 5. **A flood beyond the settings tried** (decision 3; section 6, item 6). On
    the generator at 30 fps, `DataRateLimits` at 2, 1.5 and 1.25 times the
@@ -2706,3 +3110,69 @@ code on 2026-12-04:
    own mark, so with no phone waiting a tick inside the settle window
    brings the still picture's keyframe only when such a unit came, and on
    a pane that stays still the tick after it is skipped.
+
+9. **What 1500 kbit/s moves** (decisions 3, 4 and 7; section 6, item 15).
+   On the generator at the ruled 1500 kbit/s, four things the decisions
+   lean on read differently, and this draft changes none of them. The
+   scrolling phone-sized stream itself sent 1,521 kbit/s, more than the
+   1 Mbit/s link decision 3 works its waits on, so on such a link a
+   phone falls behind between keyframes too, not only at them. Idle, the
+   5 s period's keyframes were no larger than the 2 s period's (159,185
+   against 159,194 bytes phone-sized, both needing 2.55 Mbit/s), so there
+   decision 3's size reason for 2 s over 5 s falls away and only the shorter
+   wait holds (about 3.8 against 6.8 s on a 1 Mbit/s link); scrolling, they
+   were 2% larger phone-sized and 39% larger at 1600 by 1000 (300,244
+   against 216,502 bytes, 4.80 against 3.46 Mbit/s), so there it still
+   holds. The kept buffer's keyframe outgrew every regular one of its
+   stream on a scrolling pane (89,973 against 87,091 bytes phone-sized,
+   241,277 against 216,502 at 1600 by 1000), and a still pane's tick costs
+   up to about 605 kbit/s phone-sized and 1,027 at 1600 by 1000. The largest unit, 563,740 bytes, is 54% of
+   decision 7's 1 MiB ceiling. A real pane sent far less at the same target
+   (section 6, item 11: 349 kbit/s at 1180 by 610), so each may not hold on
+   a real capture; the build's live check can read real keyframe sizes at
+   1500 kbit/s from the helper's manifests (proposed). Ruled (2026-12-10):
+   decision 3 keeps working its waits on a 1 Mbit/s link, and the period
+   stays 2 s on every pane, idle ones included, for its shorter wait; a
+   1.5 Mbit/s link and a 5 s period on idle panes were not taken. On the
+   owner's iPhone the generator's scrolling phone-sized stream, 10 s of it
+   looped, which sent 1,619 kbit/s, put a
+   phone behind on a 1000 kbit/s link 10 to 18 times a minute, 55 of 87
+   drops beginning between keyframes rather than just after one, with a worst wait of 3.6 to 6.7 s against the 3.8 s worked out
+   (section 6, item 9).
+
+10. **A cap on the bytes in flight** (decision 7; section 6, item 9). On the
+    owner's iPhone over a throttled link the gated writer kept the unsent
+    bytes in the gateway's queue, but the bytes sent and not yet
+    acknowledged reached 279,280 to 515,344, 2.3 to 7.7 s of the rate each
+    run carried (arithmetic), and its p99 from record to decode was 3.9 to
+    6.1 s at 1000 kbit/s and 12.2 to 13.1 s at 500. Ruled (2026-12-10):
+    before the build, a spike measures a cap on those bytes, under the same
+    conditioner profiles and the same stream. Two ways, both proposed: a
+    small `SO_SNDBUF` on the video socket, or the gateway sending only
+    while the bytes the phone has not yet acknowledged, in a message of the
+    app's own, stay within a budget. To measure for each: the p99 and worst
+    wait against the gated writer's, the rate it leaves a link that is not
+    throttled, and, for the socket buffer, whether macOS keeps the size
+    set. Where the bytes in flight wait was not measured.
+    Measured on one Mac standing in for the phone, a dummynet pipe in the
+    conditioner's place (section 6, item 9): a 32 KB budget relayed
+    keyframes alone. A 32 KB `SO_SNDBUF`, which macOS kept, had the lowest
+    p99, 1.0 to 1.9 s, but delivered 60 to 62% of the uncapped rate at
+    1000 kbit/s and relayed 40 to 56% of the units the 131,072-byte budget did
+    (326 and 329 against 826 at 1000 kbit/s; 112 and 80 against 201 and 198
+    at 500). The 131,072-byte budget delivered 90 to 91% of the uncapped
+    rate at 1000 kbit/s and the whole rate at 500, with a p99 of 1.8 to
+    2.9 s and no gap between decodes over 1,534 ms. This draft proposes
+    the budget at 131,072 bytes, for the rate and the units it relays, the
+    acknowledgement being a message the app sends for each unit it
+    decodes, as the spike's echo. Still open: a `SO_SNDBUF` of the
+    budget's size, not run, which would need no message from the app; the
+    figures on the phone itself (the stand-in let the uncapped writer hold
+    1.8 to 3.1 times the iPhone's bytes in flight, and has no Wi-Fi); the
+    rate the budget leaves a link that is not throttled, arithmetic only
+    (the budget times 8 over the round trip, phone decode included;
+    loopback's round trip under 1 ms bound nothing); and keyframes over the
+    budget: the stream's largest was 90,458 bytes, and the generator's
+    largest at 1500 kbit/s is 563,740, a keyframe of an idle 1890 by 3024
+    pane (section 6, item 15), behind which a 131,072-byte budget would, by
+    its rule, hold the P-frames as the 32 KB budget did here.

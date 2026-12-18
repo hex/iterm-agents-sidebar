@@ -114,15 +114,25 @@ def launchd_trace(home):
     return path.read_text().splitlines() if path.exists() else []
 
 
-def run(script, home, *args, runtime=True, **extra_env):
+@pytest.fixture(params=["/bin/bash", "bash5"], ids=["system-bash", "bash-5"])
+def bash(request):
+    if request.param == "/bin/bash":
+        return request.param
+    for path in ("/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
+        if os.access(path, os.X_OK) and subprocess.run([path, "-c", '[[ ${BASH_VERSINFO[0]} = 5 ]]']).returncode == 0:
+            return path
+    pytest.skip("Bash 5 not found at /opt/homebrew/bin/bash or /usr/local/bin/bash")
+
+
+def run(script, home, *args, runtime=True, bash="bash", **extra_env):
     """`script` under the spare `home`, every command it could reach the machine with logged and faked. An
     install.sh finds the gateway's Python already in place unless `runtime` is False."""
     if Path(script).name == "install.sh" and runtime:
         seed_runtime(home)
     env = script_env(home, **extra_env)
     # A kill that is not the logged one would reach real processes, the developer's own daemon among them.
-    return subprocess.run(["bash", "-c", 'enable -n kill; [ "$(type -p kill)" = "$1" ] || exit 99; shift; '
-                                         'script=$1; shift; source "$script" "$@"',
+    return subprocess.run([bash, "-c", 'enable -n kill; [ "$(type -p kill)" = "$1" ] || exit 99; shift; '
+                                       'script=$1; shift; source "$script" "$@"',
                            "bash", str(home.parent / "commands" / "kill"), str(REPO / script), *args],
                           env=env, capture_output=True, text=True, timeout=60)
 
@@ -196,7 +206,8 @@ def script_env(home, **extra_env):
     # These name omp's agent directory outside HOME; set in the shell running
     # the tests, the install would write into the real one.
     # CODEX_HOME moves Codex's config the same way, and `codex mcp` would write the real one.
-    outside_home = {"OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"}
+    outside_home = {"OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME",
+                    "TEST_KILLABLE", "TEST_RESTART_PYTHON"}
     commands = home.parent / "commands"
     commands.mkdir(exist_ok=True)
     (commands / "launchctl-jobs.sh").write_text(LAUNCHCTL)
@@ -208,7 +219,8 @@ printf '\\t%s' "$@" >> "$TEST_COMMAND_LOG"
 printf '\\n' >> "$TEST_COMMAND_LOG"
 case "${0##*/}" in
   pgrep)
-    if [ "$1" = -x ]; then [ "${TEST_ITERM:-0}" = 1 ];
+    if [ "$*" = "-a -x iTerm2" ]; then [ "${TEST_ITERM:-0}" = 1 ];
+    elif [ "$*" = "-x iTerm2" ]; then exit 1;
     elif [ -n "${TEST_REAL_PROCESSES:-}" ]; then exec /usr/bin/pgrep "$@";
     elif [ -n "${TEST_PIDS:-}" ]; then printf '%s\\n' "$TEST_PIDS";
     else exit 1; fi ;;
@@ -217,8 +229,24 @@ case "${0##*/}" in
     elif [ "$2" = comm= ]; then printf '%s\\n' "${TEST_COMM:-python3}";
     else printf '%s\\n' "${TEST_ARGS:-python3 $HOME/.config/iterm2/AppSupport/Scripts/AutoLaunch/agents_sidebar.py}"; fi ;;
   osascript)
-    if [ -n "${TEST_LAUNCH_ERROR:-}" ]; then printf '%s\\n' "$TEST_LAUNCH_ERROR" >&2; exit 1; fi ;;
-  kill) exit 0 ;;
+    if [ -n "${TEST_LAUNCH_ERROR:-}" ]; then printf '%s\\n' "$TEST_LAUNCH_ERROR" >&2; exit 1; fi
+    if [ -n "$TEST_RESTART_PYTHON" ]; then
+      if [ -n "$TEST_OLD_PID" ] && /bin/kill -0 "$TEST_OLD_PID" 2>/dev/null; then
+        echo alive >> "$HOME/launches"
+      else
+        echo gone >> "$HOME/launches"
+      fi
+      "$TEST_RESTART_PYTHON" "$HOME/.config/iterm2/AppSupport/Scripts/AutoLaunch/agents_sidebar.py" \\
+        "$TEST_REPLACEMENT" </dev/null >"$HOME/replacement.log" 2>&1 &
+    fi ;;
+  kill)
+    if [ "$#" = 1 ]; then pid=$1
+    elif [ "$#" = 2 ] && [[ "$1" =~ ^-[a-zA-Z0-9]+$ ]]; then pid=$2
+    else exit 0; fi
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 0
+    if [ "$1" = -0 ]; then exec /bin/kill "$@"; fi
+    case " $TEST_KILLABLE " in *" $pid "*) exec /bin/kill "$@" ;; esac
+    exit 0 ;;
   swiftc) printf 'not compiled in script tests\\n' >&2; exit 1 ;;
   launchctl)
     case "$*" in *"$TEST_PRODUCTION_LABEL"*)
@@ -363,12 +391,12 @@ def test_the_scripts_reach_launchd_the_network_and_the_architecture_only_through
                      f"launchctl\tprint\tgui/{os.getuid()}/{PRODUCTION_GATEWAY_LABEL}"]
 
 
-def test_install_puts_the_command_in_local_bin_and_says_when_that_is_off_path(tmp_path):
+def test_install_puts_the_command_in_local_bin_and_says_when_that_is_off_path(tmp_path, bash):
     """The run here has a PATH without ~/.local/bin, as a fresh Mac does."""
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
 
-    result = run("install.sh", home, "--no-codex", "--no-statusline")
+    result = run("install.sh", home, "--no-codex", "--no-statusline", bash=bash)
 
     assert result.returncode == 0, result.stderr
     link = home / ".local" / "bin" / "agents-sidebar"
@@ -407,10 +435,10 @@ def test_a_home_that_never_had_a_statusline_gets_the_key_removed(tmp_path):
     assert json.loads((home / ".claude" / "settings.json").read_text()) == {"theme": "dark"}
 
 
-def test_an_install_that_insists_on_omp_where_there_is_none_writes_nothing(tmp_path):
+def test_an_install_that_insists_on_omp_where_there_is_none_writes_nothing(tmp_path, bash):
     home = tmp_path / "home"
     home.mkdir()
-    result = run("install.sh", home, "--omp", runtime=False)
+    result = run("install.sh", home, "--omp", runtime=False, bash=bash)
     assert (result.returncode, result.stderr.strip()) == (
         1, "error: --omp, but omp is not on PATH and ~/.omp/agent does not exist; nothing installed.")
     assert list(home.iterdir()) == []
@@ -453,6 +481,37 @@ def test_a_second_uninstall_is_quiet(tmp_path):
     again = run("uninstall.sh", home)
     assert again.returncode == 0 and again.stderr == ""
     assert "not installed" in again.stdout
+
+
+PHOTO_PARTS = ("Library", "Application Support", "agents-sidebar")
+
+
+@pytest.mark.parametrize("linked", [None, *PHOTO_PARTS])
+def test_the_photo_folder_goes_only_along_real_folders(tmp_path, linked):
+    """The gateway reaches its photos through real folders alone; through a link on the way, rm -rf would delete
+    whatever the link leads to, so that folder is left and said."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    parent = home
+    for part in PHOTO_PARTS:
+        if part == linked:
+            (elsewhere / part).mkdir(parents=True)
+            (parent / part).symlink_to(elsewhere / part)
+        else:
+            (parent / part).mkdir(exist_ok=True)
+        parent = parent / part
+    photo = parent / "phone-photos" / ("a" * 20 + ".jpg")
+    photo.parent.mkdir()
+    photo.write_bytes(b"photo")
+    result = run("uninstall.sh", home)
+    assert result.returncode == 0
+    if linked is None:
+        assert not parent.exists() and result.stderr == ""
+    else:
+        assert photo.read_bytes() == b"photo"
+        assert result.stderr == ("  ! photos      ~/Library/Application Support/agents-sidebar is reached through a "
+                                 "link or is not yours; left in place\n")
 
 
 def test_install_makes_the_links_folder_private_and_uninstall_removes_it(tmp_path):
@@ -762,7 +821,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
-def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp_path):
+def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp_path, bash):
     """Through the real codex CLI under the spare HOME: the server's entry names the installed copy, a second
     install leaves one entry, the rest of config.toml stays, and this machine's own config is never touched."""
     codex = shutil.which("codex")
@@ -782,7 +841,7 @@ def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp
     installed = home / ".claude" / "skills" / "agents-sidebar" / "hooks-handlers" / "codex-task-tools.py"
 
     for _ in range(2):
-        result = run("install.sh", home, "--codex", "--no-statusline", "--no-omp", **tools_path)
+        result = run("install.sh", home, "--codex", "--no-statusline", "--no-omp", bash=bash, **tools_path)
         assert result.returncode == 0, result.stderr
         assert "  ✓ codex       task tools in ~/.codex/config.toml as the agents-sidebar MCP server\n" in result.stdout
         # The second run's sandbox edit reads the file codex mcp add rewrote.
@@ -803,14 +862,14 @@ def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp
     assert (served.returncode, served.stderr, json.loads(served.stdout)["result"]["isError"]) == (0, "", False)
     assert json.loads((home / ".claude" / "agents-sidebar-tasks" / "test-session.json").read_text())["title"] == "Fix"
 
-    result = run("uninstall.sh", home, **tools_path)
+    result = run("uninstall.sh", home, bash=bash, **tools_path)
     assert result.returncode == 0, result.stderr
     assert "  ✓ codex       task tools out of ~/.codex/config.toml\n" in result.stdout
     gone = subprocess.run([codex, "mcp", "get", "agents-sidebar", "--json"], env=codex_home,
                           capture_output=True, text=True, timeout=30)
     assert (gone.returncode, gone.stderr.strip()) == (1, "Error: No MCP server named 'agents-sidebar' found.")
     assert config.read_text().startswith('# kept\nmodel = "gpt-x"\n')
-    again = run("uninstall.sh", home, **tools_path)
+    again = run("uninstall.sh", home, bash=bash, **tools_path)
     assert (again.returncode, again.stderr) == (0, "")
     assert digest(real) == real_before
 

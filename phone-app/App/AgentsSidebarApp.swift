@@ -70,23 +70,20 @@ struct AgentsSidebarApp: App {
                         initialTray: panelTray, capturedSettings: panelSettings, actions: panelActions)
                 .environment(\.panelHeldTile, panelHold)
         case .unlocking:
-            NavigationStack {
-                ProgressView("Unlocking mobile access…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .navigationTitle("Agents Sidebar")
-                    .navigationBarTitleDisplayMode(.inline)
+            LockFrame(snapshot: flow.panel.frame ?? flow.lockFrame) {
+                ProgressView("Unlocking mobile access…").frame(maxWidth: .infinity).padding(.vertical, 8)
             }
         case .locked:
             let method = flow.unlockMethod
-            LockScreen(title: "Mobile Access Locked", identifier: "pairing.outcome.locked",
+            LockScreen(snapshot: flow.panel.frame ?? flow.lockFrame, title: "Mobile Access Locked", identifier: "pairing.outcome.locked",
                        detail: "Mobile access locked after five minutes without a touch.",
                        button: method.unlockTitle, symbol: method.symbol, action: flow.unlock)
         case let .unlockAgain(detail):
             let method = flow.unlockMethod
-            LockScreen(title: "Unlock Mobile Access", identifier: "pairing.outcome.unlockAgain",
+            LockScreen(snapshot: flow.panel.frame ?? flow.lockFrame, title: "Unlock Mobile Access", identifier: "pairing.outcome.unlockAgain",
                        detail: detail, button: method.retryTitle, symbol: method.symbol, action: flow.unlock)
         case let .scan(notice):
-            PairingSteps(step: 0) { ScanScreen(notice: notice, onCode: flow.scan) }
+            ScanScreen(notice: notice, onCode: flow.scan)
         case .connecting:
             PairingSteps(step: 1) {
                 FillingScroll {
@@ -120,25 +117,41 @@ extension Color {
     })
 }
 
-/// The pairing screens' frame: the Scan, Confirm and Done strip over the step's own content.
+/// The Scan, Confirm and Done strip in a glass capsule: a bar over each step's name, filled up to the step it is on.
+private struct PairingStepCapsule: View {
+    let step: Int
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(Array(["Scan", "Confirm", "Done"].enumerated()), id: \.offset) { index, name in
+                Text(name)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(index == step ? .primary : .secondary)
+                    .frame(minWidth: 56)
+                    .padding(.top, 9)
+                    .overlay(alignment: .top) {
+                        Capsule().fill(index <= step ? Color(.label) : Color(.tertiarySystemFill)).frame(height: 4)
+                    }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .glass(in: .capsule, interactive: false)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(step + 1) of 3")
+    }
+}
+
+/// The pairing screens' frame after the scan: the step capsule over the step's own content.
 private struct PairingSteps<Content: View>: View {
     let step: Int
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                ForEach(Array(["Scan", "Confirm", "Done"].enumerated()), id: \.offset) { index, name in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Capsule().fill(index <= step ? Color.primary : Color(.tertiarySystemFill)).frame(height: 4)
-                        Text(name).font(.caption.weight(.semibold))
-                            .foregroundStyle(index == step ? .primary : .secondary)
-                    }
-                }
-            }
-            .padding(.top, 8)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Step \(step + 1) of 3")
+            PairingStepCapsule(step: step)
             content
         }
         .frame(maxWidth: 520)
@@ -259,8 +272,9 @@ private struct PairingOutcome: View {
     }
 }
 
-/// The lock: the system's unavailable-content layout, with the one way back in.
+/// The lock: one glass slip with the lock, the reason and the one way back in, over an unreadable backdrop.
 private struct LockScreen: View {
+    let snapshot: PanelFrame?
     let title: String
     let identifier: String
     let detail: String
@@ -269,42 +283,130 @@ private struct LockScreen: View {
     let action: @MainActor () -> Void
 
     var body: some View {
-        NavigationStack {
-            FillingScroll {
-                Spacer()
-                lock
-                Spacer()
+        LockFrame(snapshot: snapshot) {
+            VStack(spacing: 18) {
+                HStack(spacing: 14) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.body.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier(identifier)
+                        Text(detail).font(.system(size: 14)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button(action: action) {
+                    Label(button, systemImage: symbol)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Color.accentColor, in: .capsule)
+                        .shadow(color: Color.accentColor.opacity(0.25), radius: 12, y: 8)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pairing.unlock")
             }
-            .navigationTitle("Agents Sidebar")
-            .navigationBarTitleDisplayMode(.inline)
         }
-    }
-
-    private var lock: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 8)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.title2.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier(identifier)
-            Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button(action: action) {
-                Label(button, systemImage: symbol).frame(minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding(.top, 8)
-            .accessibilityIdentifier("pairing.unlock")
-        }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: .infinity)
     }
 }
 
+/// The locked app's frame: the inline title, then a glass slip centred over a blurred backdrop. The system's grey
+/// shapes stand in for the list before the first frame arrives.
+private struct LockFrame<Slip: View>: View {
+    let snapshot: PanelFrame?
+    @ViewBuilder let slip: Slip
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Agents Sidebar").font(.headline).padding(.top, 12).padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
+            FillingScroll {
+                Spacer()
+                slip
+                    .padding(18)
+                    .glass(in: .rect(cornerRadius: 34), interactive: false)
+                    .frame(maxWidth: 480)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity)
+                Spacer()
+            }
+        }
+        .background {
+            LockBackdrop(snapshot: snapshot)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The list or its grey stand-in, blurred past reading under a pale veil.
+private struct LockBackdrop: View {
+    let snapshot: PanelFrame?
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+
+    var body: some View {
+        if let snapshot {
+            let ink = PanelInk(palette: .fixed(dark: scheme == .dark))
+            let now = Date().timeIntervalSince1970
+            let context = PanelContext(ink: ink, settings: snapshot.cardSettings ?? .panelDefaults, now: now)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: px(6)) {
+                    PanelListRows(frame: snapshot, buckets: PanelBuckets(snapshot, now: now), context: context)
+                }
+                .padding(.horizontal, px(8))
+                .padding(.top, 110)
+            }
+            .environment(\.panelScale, textScale)
+            .background(ink.bg)
+            .compositingGroup()
+            .blur(radius: 26 * max(1, textScale))
+            .overlay(ink.bg.opacity(0.3))
+            .clipped()
+        } else {
+            shapes
+        }
+    }
+
+    /// Each shape's height, in the list's order from the top.
+    private static let cards: [CGFloat] = [64, 150, 96, 120, 72, 96, 64, 64]
+
+    private var shapes: some View {
+        ZStack {
+            Color(.systemGroupedBackground)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(Self.cards.enumerated()), id: \.offset) { index, height in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Capsule().fill(Color(.tertiarySystemFill))
+                            .frame(width: index.isMultiple(of: 2) ? 120 : 160, height: 10)
+                        Capsule().fill(Color(.quaternarySystemFill)).frame(width: 220, height: 8)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+                    .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 110)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .blur(radius: 14)
+            .scaleEffect(1.08)
+            Color(.systemGroupedBackground).opacity(0.5)
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+/// The scan: the camera fills the screen behind a viewfinder cut out of a dimmed feed, with the steps in a glass
+/// capsule over it and the instructions on a glass panel at the foot; simulator builds paste the code there instead.
 private struct ScanScreen: View {
     let notice: PairingFlow.ScanNotice?
     let onCode: @MainActor @Sendable (String) -> Void
@@ -314,57 +416,87 @@ private struct ScanScreen: View {
     #endif
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                pairingTitle("Pair this device").padding(.top, 28)
-                Text("On your Mac, open Agents Sidebar settings and turn on Mobile access. Its code appears there.")
-                    .font(.body).foregroundStyle(.secondary).padding(.top, 8)
-                ZStack {
-                    QRScanner(onCode: onCode, onError: { cameraError = $0 })
-                        .accessibilityHidden(true)
-                    if let cameraError {
-                        Text(cameraError)
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .padding(24)
-                    }
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .background(.black)
-                .clipShape(.rect(cornerRadius: 28))
-                .padding(.top, 24)
-                if case let .linkRefused(refusal) = notice {
-                    Label(message(for: refusal), systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.red)
-                        .padding(.top, 12)
-                        .accessibilityAddTraits(.updatesFrequently)
-                        .accessibilityIdentifier("pairing.scanRefusal")
-                }
-                #if targetEnvironment(simulator)
-                PairingLinkField(text: $pastedCode)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, 12)
-                    .background(.quaternary, in: .rect(cornerRadius: 10))
-                    .padding(.top, 16)
-                Button {
-                    onCode(pastedCode)
-                } label: {
-                    Text("Use pairing code")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.primary)
-                .buttonBorderShape(.roundedRectangle(radius: 16))
-                .disabled(pastedCode.isEmpty)
-                .padding(.top, 12)
-                .accessibilityIdentifier("pairing.useCode")
-                #endif
+        ZStack {
+            Color.black.ignoresSafeArea()
+            QRScanner(onCode: onCode, onError: { cameraError = $0 })
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            FillingScroll {
+                PairingStepCapsule(step: 0)
+                Spacer(minLength: 24)
+                viewfinder
+                Spacer(minLength: 24)
+                panel
             }
-            .padding(.bottom, 20)
+            .padding(.horizontal, 8)
+            .backgroundPreferenceValue(ViewfinderBounds.self) { bounds in
+                // Over the whole screen, so the dim reaches under the bars, with the hole where the viewfinder is.
+                GeometryReader { proxy in
+                    if let bounds { ViewfinderDim(hole: proxy[bounds]) }
+                }
+                .ignoresSafeArea()
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The square the code is held in: clear, with white corner brackets, and the camera's error inside it.
+    private var viewfinder: some View {
+        ZStack {
+            Color.clear
+            if let cameraError {
+                Text(cameraError)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+            }
+        }
+        .frame(width: 281, height: 281)
+        .overlay { ViewfinderCorners().stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round)) }
+        .anchorPreference(key: ViewfinderBounds.self, value: .bounds) { $0 }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Pair this device").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("On your Mac, open Agents Sidebar settings and turn on Mobile access. Its code appears there.")
+                .font(.subheadline).foregroundStyle(.secondary).padding(.top, 6)
+            if case let .linkRefused(refusal) = notice {
+                Label(message(for: refusal), systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+                    .padding(.top, 12)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .accessibilityIdentifier("pairing.scanRefusal")
+            }
+            #if targetEnvironment(simulator)
+            PairingLinkField(text: $pastedCode)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal, 12)
+                .background(.quaternary, in: .rect(cornerRadius: 10))
+                .padding(.top, 16)
+            Button {
+                onCode(pastedCode)
+            } label: {
+                Text("Use pairing code")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 54)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.primary)
+            .buttonBorderShape(.roundedRectangle(radius: 16))
+            .disabled(pastedCode.isEmpty)
+            .padding(.top, 12)
+            .accessibilityIdentifier("pairing.useCode")
+            #endif
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 24)
+        .glass(in: .rect(cornerRadius: 34), interactive: false)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 8)
     }
 
     private func message(for refusal: PairingLinkRefusal) -> String {
@@ -387,6 +519,55 @@ private struct ScanScreen: View {
         case let .notBase64url(field): "The \(field.rawValue) field contains invalid base64url text."
         case let .wrongDecodedLength(field): "The \(field.rawValue) field has the wrong length."
         }
+    }
+}
+
+/// Where the viewfinder sits, for the dimmed feed around it.
+private struct ViewfinderBounds: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// The camera's feed dimmed everywhere but the viewfinder, a rounded square cut out of the dim.
+private struct ViewfinderDim: View {
+    let hole: CGRect
+
+    var body: some View {
+        Rectangle()
+            .fill(.black.opacity(0.42))
+            .overlay {
+                RoundedRectangle(cornerRadius: 34)
+                    .frame(width: hole.width, height: hole.height)
+                    .position(x: hole.midX, y: hole.midY)
+                    .blendMode(.destinationOut)
+            }
+            .compositingGroup()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The viewfinder's four corner brackets: each a 35 pt arc between arms that reach 60 pt along its sides.
+private struct ViewfinderCorners: Shape {
+    func path(in rect: CGRect) -> Path {
+        let (radius, arm) = (CGFloat(35), CGFloat(60))
+        var path = Path()
+        let corners = [
+            (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: 1, y: 1)),
+            (CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: -1, y: 1)),
+            (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: -1, y: -1)),
+            (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: 1, y: -1)),
+        ]
+        for (corner, inward) in corners {
+            path.move(to: CGPoint(x: corner.x, y: corner.y + inward.y * arm))
+            path.addArc(tangent1End: corner, tangent2End: CGPoint(x: corner.x + inward.x * arm, y: corner.y),
+                        radius: radius)
+            path.addLine(to: CGPoint(x: corner.x + inward.x * arm, y: corner.y))
+        }
+        return path
     }
 }
 

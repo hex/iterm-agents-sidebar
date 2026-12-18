@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import sidebar
-from gateway_peer import TOKEN, until
+from gateway_peer import TOKEN, StandInLaunchd, until
 from gateway_process import free_port, launched_gateway, link_folder, spare_home
 from test_integration import SAMPLE_KEY, server_message
 from test_phone import pairing_certificate, request_head
@@ -44,7 +44,7 @@ class HeldPane:
         self.typed = []
         self.first_typed, self.go_on = asyncio.Event(), asyncio.Event()
 
-    async def async_send_text(self, text):
+    async def async_send_text(self, text, suppress_broadcast=False):
         self.typed.append(text)
         if len(self.typed) == 1:
             self.first_typed.set()
@@ -103,8 +103,10 @@ async def stack(monkeypatch, tmp_path, records_write_seconds=0):
         bridge.latest = {"groups": [{"name": "AGENTS", "rows": [{"session_id": "abc", "state": "idle"}]}]}
         env.port = await env.server.start()
         env.server.heartbeat_task.cancel()
+        # launchd names the gateway's process once start_gateway has spawned it.
+        env.launchd = StandInLaunchd(None)
         env.listener = await sidebar.start_phone_link(env.server, bridge._phone_changed, env.logs.append,
-                                                      folder=link_folder(home))
+                                                      env.launchd.job_pid, folder=link_folder(home))
         env.presence = env.listener.presence
         env.gateway = None
         try:
@@ -125,6 +127,7 @@ async def stack(monkeypatch, tmp_path, records_write_seconds=0):
 def start_gateway(env):
     env.gateway = launched_gateway(env.home, env.bin, env.panel, env.pairing,
                                    records_write_seconds=env.records_write_seconds)
+    env.launchd.pid = env.gateway.process.pid
 
 
 async def row(env):
@@ -200,16 +203,27 @@ async def another_paired_phone(env):
 async def scanned_window(env, other_than=None):
     """The open window's QR, read as a phone's camera would -> its fields. With `other_than`, a scan made
     before, waits for a window whose QR reads differently."""
+    last_qr = None
+
     async def scan():
+        nonlocal last_qr
         while True:
             shown = await row(env)
-            if shown["status"] == "ready" and shown["window"] is not None and shown["window"]["qr"] is not None:
-                text = read_back(env.tmp, base64.b64decode(shown["window"]["qr"]["png"])).split("\n")[1]
+            # The gateway retries an unmade QR on its next network reading.
+            last_qr = (shown["window"] or {}).get("qr")
+            if shown["status"] == "ready" and last_qr is not None and "png" in last_qr:
+                text = read_back(env.tmp, base64.b64decode(last_qr["png"])).split("\n")[1]
                 scanned = parse_qs(urlsplit(text).query)
                 if scanned != other_than:
                     return scanned
             await asyncio.sleep(0.05)
-    scanned = await asyncio.wait_for(scan(), 20)
+
+    try:
+        scanned = await asyncio.wait_for(scan(), 20)
+    except asyncio.TimeoutError:
+        if last_qr is not None and "unmade" in last_qr:
+            raise AssertionError(f"no QR to scan within 20 s. Last drawing failed: {last_qr['unmade']}") from None
+        raise
     # No local network is turned on here, so the QR carries the tailnet address alone.
     assert (sorted(scanned), scanned["v"], scanned["t"], scanned["p"], scanned["q"]) == (
         ["c", "k", "p", "q", "t", "v"], ["2"], [str(env.address)], [str(env.panel)], [str(env.pairing)])

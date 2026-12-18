@@ -210,8 +210,10 @@ final class MacConnection: MacDialConnection, @unchecked Sendable {
         connection.cancel()
     }
 
-    /// Sends one request on the ready connection and reads the reply, within `timeout` from now.
-    func reply(to request: Data, within timeout: Duration) async throws -> HTTPReply {
+    /// Sends one request on the ready connection and reads the reply, within `timeout` from now. `written`, where
+    /// given, hears the bytes of the request written so far and its whole size after each part goes.
+    func reply(to request: Data, within timeout: Duration,
+               written: (@Sendable (Int, Int) -> Void)? = nil) async throws -> HTTPReply {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async {
@@ -227,7 +229,7 @@ final class MacConnection: MacDialConnection, @unchecked Sendable {
                     }
                     precondition(self.handshook, "A request goes on a connection MacDial made ready")
                     self.continuation = continuation
-                    self.start(request, within: timeout)
+                    self.start(request, within: timeout, written: written)
                 }
             }
         } onCancel: {
@@ -235,15 +237,30 @@ final class MacConnection: MacDialConnection, @unchecked Sendable {
         }
     }
 
-    private func start(_ request: Data, within timeout: Duration) {
+    private func start(_ request: Data, within timeout: Duration, written: (@Sendable (Int, Int) -> Void)?) {
         let (seconds, attoseconds) = timeout.components
         let delay = Double(seconds) + Double(attoseconds) / 1e18
         queue.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
             self?.finishHTTPFailure(.timedOut)
         }
-        connection.send(content: request, completion: .contentProcessed { [weak self] error in
+        write(Data(request), from: 0, written: written)
+    }
+
+    /// The most bytes handed to the connection at once, so a large request reports its progress as it goes.
+    private static let writtenAtOnce = 64 * 1024
+
+    /// Sends `request` from byte `start` a part at a time, each once the one before it was processed, then reads the
+    /// reply.
+    private func write(_ request: Data, from start: Int, written: (@Sendable (Int, Int) -> Void)?) {
+        let end = min(start + Self.writtenAtOnce, request.count)
+        connection.send(content: request.subdata(in: start..<end), completion: .contentProcessed { [weak self] error in
             guard let self, completion == nil else { return }
-            if let error { finishHTTPFailure(connectionError(error)) } else { receive() }
+            if let error {
+                finishHTTPFailure(connectionError(error))
+                return
+            }
+            written?(end, request.count)
+            if end < request.count { write(request, from: end, written: written) } else { receive() }
         })
     }
 

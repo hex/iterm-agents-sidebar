@@ -1,5 +1,6 @@
 # ABOUTME: Binds the phone app's panel requests to page.html and the daemon: each request the app's Swift tests write
 # ABOUTME: carries the keys the page sends, is admitted and routed by the daemon, and its answer is written for Swift.
+import asyncio
 import datetime
 import inspect
 import json
@@ -160,6 +161,15 @@ TYPED = {
 NOT_THE_APPS = {(400, "not a WebSocket request"), (409, "this phone already has a live stream")}
 
 
+def offer_entry(endpoint):
+    """The page's one OFFERS entry that posts to `endpoint`, as text."""
+    offers = PAGE[PAGE.index("const OFFERS = ["):]
+    offers = offers[:offers.index("\n];")]
+    entries = [entry for entry in offers.split("\n  {box: ")[1:] if f'endpoint: "{endpoint}"' in entry]
+    assert len(entries) == 1, f"{len(entries)} OFFERS entries post to {endpoint}"
+    return entries[0]
+
+
 def fixture(name):
     """-> (method, target, the head as the panel port reads it, the body)."""
     raw = (REQUESTS / f"{name}.http").read_bytes()
@@ -240,6 +250,14 @@ def no_keychain_or_network(monkeypatch):
         monkeypatch.setattr(accounts, name, reached)
 
 
+def finished(result):
+    """An action dispatched and already ended with `result`, as the daemon's own dispatch hands /action one: an
+    answer's route reads its result as why the keys were not all typed."""
+    future = asyncio.get_running_loop().create_future()
+    future.set_result(result)
+    return future
+
+
 def written(path, data):
     """Writes `data` to `path` under WRITE_PANEL_ANSWERS=1; else checks the committed file holds it."""
     if WRITING:
@@ -259,7 +277,8 @@ class Recorder:
         sessions, read_history = history(folder / "history")
         monkeypatch.setattr(past, "SESSIONS_ROOT", sessions)
         self.app = sidebar.Sidebar(
-            "panel-token-placeholder", folder / "page.html", lambda: SNAPSHOT, self.effect("/action"),
+            "panel-token-placeholder", folder / "page.html", lambda: SNAPSHOT,
+            self.recorded("/action", lambda *args: finished(None)),
             settings_path=self.settings, accounts_fn=self.recorded("/accounts", AccountOps(folder / "accounts")),
             update_fn=self.effect("/update", (True, "")), statusline_fn=self.effect("/statusline"),
             hand_over_fn=self.effect("/tab-status", 3), context_fn=self.effect("/context", {"rows": []}),
@@ -318,7 +337,11 @@ def test_each_request_carries_the_keys_and_target_the_page_sends(name):
         assert path in page_targets
     if method == "GET" or source in ("takeRelease", "takeOffer", "rebuild"):
         assert body == b""
-        assert "JSON.stringify" not in code or source == "push"
+        if source == "takeOffer":
+            # takeOffer posts a body only for an offer whose entry names what it acts on.
+            assert "names:" not in offer_entry(path)
+        else:
+            assert "JSON.stringify" not in code or source == "push"
         return
     if source == "push":
         # The change itself is the body; the schema test checks its keys and values.
@@ -354,7 +377,9 @@ async def test_the_daemon_admits_and_routes_each_request_and_its_answer_is_writt
         asker = phone_pairing.FromPhone(env.access, pairing.pairing_id, env.access.generation)
         (tmp_path / "daemon").mkdir()
         recorder = Recorder(tmp_path / "daemon", monkeypatch)
-        status, content_type, answer = recorder.route(method, target, body, asker)
+        reply = recorder.route(method, target, body, asker)
+        # As Server.answer reads it: an answer's reply comes once its keys are typed.
+        status, content_type, answer = await reply if asyncio.iscoroutine(reply) else reply
         assert (status, content_type) == (200, "application/json"), answer
         # Each action reached its effect, or saved its settings.
         assert recorder.calls != [] or recorder.settings.exists() or method == "GET"

@@ -5,6 +5,22 @@ import Testing
 
 private func hex(_ value: UInt32) -> String { String(format: "#%06x", value) }
 
+@Test func darkDeviceWithLightTerminalUsesFixedDarkColours() {
+    let frame = PanelFrame(groups: [], terminalBackground: "#fdf6e3")
+    #expect(PanelPalette.of(terminalBackground: frame.terminalBackground, systemDark: true).theme == .light)
+    let palette = PanelPalette.fixed(dark: true)
+    #expect(palette.theme == .dark)
+    #expect(palette.bg == 0x1c1c1e)
+}
+
+@Test func lightDeviceWithDarkTerminalUsesFixedLightColours() {
+    let frame = PanelFrame(groups: [], terminalBackground: "#151728")
+    #expect(PanelPalette.of(terminalBackground: frame.terminalBackground, systemDark: false).theme == .dark)
+    let palette = PanelPalette.fixed(dark: false)
+    #expect(palette.theme == .light)
+    #expect(palette.bg == 0xf2f2f7)
+}
+
 // Read off page.html in Chrome beside a terminal background of #fdf6e3 (the design lab's round 3 probe).
 @Test func aLightTerminalGivesTheCanvasAndCardsPageHtmlDerives() {
     let palette = PanelPalette.of(terminalBackground: "#fdf6e3", systemDark: true)

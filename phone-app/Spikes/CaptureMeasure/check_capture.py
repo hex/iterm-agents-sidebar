@@ -49,10 +49,11 @@ def test_encode_sizes(tmp_path):
 def test_helper_rules(tmp_path):
     binary = tmp_path / "helper-check"
     subprocess.run(["swiftc", "-module-cache-path", str(tmp_path / "modules"), "-o", str(binary),
-                    *(str(HERE / "Sources" / name) for name in ("FrameInfo.swift", "ScratchWindow.swift", "Results.swift", "StreamClock.swift")),
+                    *(str(HERE / "Sources" / name) for name in ("FrameInfo.swift", "ScratchWindow.swift", "Results.swift", "StreamClock.swift",
+                                                                     "PauseSchedule.swift")),
                     str(HERE / "HelperCheck" / "main.swift")], check=True)
     out = subprocess.run([str(binary)], capture_output=True, text=True)
-    assert (out.returncode, out.stdout) == (0, "OK 36 checks\n")
+    assert (out.returncode, out.stdout) == (0, "OK 43 checks\n")
 
 
 @pytest.mark.parametrize("text, seconds", [
@@ -314,3 +315,60 @@ def test_cpu_summary_reads_windowserver_past_a_lone_spike():
             line["percent"] = 75
     summary = summarize(lines, {"start": 10.0, "end": 14.0, "helperStarted": 9.5}, helper_pid=50, mode="encode")
     assert (summary["WindowServer"]["overBaseline"], summary["pathPercent"]) == (10.0, 17.0)
+
+
+# The scratch window through iTerm2's API, as move_window.py sees it, and the helper's last windows read beside it: a
+# main display 1169 points high, and above it a virtual one where the scratch window sits. Item 1's worked figures: an
+# iTerm2 y of 2789 and a height of 1410 under that main display give the SCWindow's y of -3030.
+MAIN = {"displayID": 1, "isMain": True, "cgBounds": [0, 0, 1800, 1169]}
+VIRTUAL = {"displayID": 2, "isMain": False, "cgBounds": [-200, -3100, 2560, 1500]}
+HELPER_READ = {"displays": [MAIN, VIRTUAL], "windows": [SCRATCH | {"frame": [100, -3030, 1200, 1410]}, NOTES]}
+ITERM_SCRATCH = {"id": "pty-scratch", "title": "cm-scratch-7f3a", "frame": [100, 2789, 1200, 1410]}
+ITERM_NOTES = {"id": "pty-notes", "title": "notes", "frame": [0, 269, 1440, 875]}
+
+
+def move_problem(helper_read=HELPER_READ, iterm=(ITERM_SCRATCH, ITERM_NOTES), iterm_id="pty-scratch",
+                 targets=([300, -3000, 1000, 800],), win_id=11, marker="cm-scratch-7f3a"):
+    from move_window import move_problem as problem
+    return problem(helper_read, list(iterm), win_id, marker, iterm_id, list(targets))
+
+
+def test_move_window_converts_iterm2_frames_with_the_main_display_height():
+    from move_window import to_cocoa, to_screen
+    assert to_screen([100, 2789, 1200, 1410], 1169) == [100, -3030, 1200, 1410]
+    assert to_cocoa([100, -3030, 1200, 1410], 1169) == [100, 2789, 1200, 1410]
+
+
+def test_move_window_takes_the_marked_window_the_helper_read_names():
+    assert move_problem() is None
+
+
+def test_move_window_refuses_any_window_but_the_one_picked():
+    marked_notes = ITERM_NOTES | {"title": "notes cm-scratch-7f3a"}
+    assert move_problem(iterm=(ITERM_SCRATCH | {"title": "~"}, marked_notes), iterm_id="pty-notes") == (
+        "iTerm2 window pty-notes carries 'cm-scratch-7f3a', but the helper's read gives that marker to window 11 "
+        "at [100, -3030, 1200, 1410], and iTerm2 window pty-notes is at [0, 25, 1440, 875]")
+    assert move_problem(iterm=(ITERM_SCRATCH, marked_notes)) == (
+        "2 of iTerm2's windows carry 'cm-scratch-7f3a' in their title, windows ['pty-scratch', 'pty-notes']; "
+        "exactly one must")
+    assert move_problem(iterm_id="pty-notes") == (
+        "iTerm2 window pty-notes was named, but 'cm-scratch-7f3a' is in the title of iTerm2 window pty-scratch")
+    assert move_problem(helper_read=HELPER_READ | {"windows": [SCRATCH | {"frame": [100, -3029, 1200, 1410]}, NOTES]}) == (
+        "iTerm2 window pty-scratch carries 'cm-scratch-7f3a', but the helper's read gives that marker to window 11 "
+        "at [100, -3029, 1200, 1410], and iTerm2 window pty-scratch is at [100, -3030, 1200, 1410]")
+    assert move_problem(win_id=12) == (
+        "window 12's title 'notes' in the helper's read does not carry 'cm-scratch-7f3a'")
+    assert move_problem(marker="cm") == "the marker 'cm' is under 8 characters, too easily in another title"
+
+
+def test_move_window_keeps_the_window_on_its_display():
+    assert move_problem(targets=([300, -3000, 1000, 800], [300, -900, 1000, 800])) == (
+        "the step to [300, -900, 1000, 800] leaves display 2's [-200, -3100, 2560, 1500], where window 11 is")
+
+
+def test_move_window_stops_when_the_window_is_not_where_it_was_left():
+    from move_window import drift_problem
+    assert drift_problem("pty-scratch", [300, -3000, 1000, 800], [300, -3000.4, 1000, 800], step=2) is None
+    assert drift_problem("pty-scratch", [300, -3000, 1000, 800], [320, -3000, 1000, 800], step=2) == (
+        "iTerm2 window pty-scratch is at [320, -3000, 1000, 800], not the [300, -3000, 1000, 800] it was left at; "
+        "stopped before step 2")

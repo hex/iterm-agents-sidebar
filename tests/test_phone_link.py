@@ -4,6 +4,7 @@ import ast
 import os
 import socket
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -81,6 +82,41 @@ def test_the_peer_of_an_accepted_unix_socket_reads_as_this_user(short_folder):
         with accepted:
             assert phone_link.peer_uid(accepted) == os.getuid()
             assert phone_link.peer_uid(client) == os.getuid()
+
+
+#: A peer in a process of its own: it connects to the socket at argv[1], says so, and holds the connection until
+#: its stdin ends.
+CONNECTING_PROCESS = """
+import socket, sys
+client = socket.socket(socket.AF_UNIX)
+client.connect(sys.argv[1])
+print("connected", flush=True)
+sys.stdin.read()
+"""
+
+
+def test_the_peer_of_an_accepted_unix_socket_reads_as_the_process_that_connected(short_folder):
+    path = str(short_folder / "s.sock")
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen(2)
+        child = subprocess.Popen([sys.executable, "-c", CONNECTING_PROCESS, path], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True)
+        try:
+            assert child.stdout.readline() == "connected\n"
+            from_child, _ = listener.accept()
+            with from_child:
+                assert phone_link.peer_pid(from_child) == child.pid
+        finally:
+            child.stdin.close()
+            child.wait(10)
+            child.stdout.close()
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(path)
+            accepted, _ = listener.accept()
+            with accepted:
+                assert phone_link.peer_pid(accepted) == os.getpid()
+                assert phone_link.peer_pid(client) == os.getpid()
 
 
 def test_the_link_module_imports_only_the_standard_library():

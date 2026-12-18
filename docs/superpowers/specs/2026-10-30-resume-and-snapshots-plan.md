@@ -2,7 +2,11 @@
 
 Drafted 2026-10-30 on `feat/mask-and-keepalive`, after a look at another
 Toolbelt panel for AI agents that ships both. This is a plan with its
-questions open, not a design that was decided. Nothing here is built.
+questions open, not a decided design. On that date nothing here existed.
+Both parts shipped later in other forms (noted 2026-12-16): past Claude Code
+conversations, not Codex's, as the Sessions tab of History with Reopen, and
+window snapshots as the Restore of closed windows
+(`2026-12-09-restore-closed-windows.md`).
 
 ## Problem
 

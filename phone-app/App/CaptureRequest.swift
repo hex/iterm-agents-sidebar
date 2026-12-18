@@ -22,7 +22,7 @@ struct CaptureRequest {
     let hold: String?
 
     /// CAPTURE_SCREEN names the screen; the panel's also take CAPTURE_FRAME (a frame's JSON), CAPTURE_NOW (epoch
-    /// seconds), CAPTURE_PICK ("limits" or a session id) and CAPTURE_STATUS ("stale", "unreachable" or "relocked"); confirm takes
+    /// seconds), CAPTURE_PICK ("limits") and CAPTURE_STATUS ("stale", "unreachable" or "relocked"); confirm takes
     /// CAPTURE_NUMBER, the outcomes CAPTURE_DETAIL.
     static func fromLaunch() -> CaptureRequest? {
         let environment = ProcessInfo.processInfo.environment
@@ -49,7 +49,10 @@ struct CaptureRequest {
                 fatalError("CAPTURE_FRAME was refused: \(error)")
             }
         }
-        let pick: PanelPick? = environment["CAPTURE_PICK"].map { $0 == "limits" ? .limits : .session($0) }
+        let pick: PanelPick? = environment["CAPTURE_PICK"].map { name in
+            guard name == "limits" else { fatalError("CAPTURE_PICK names no pick: \(name)") }
+            return .limits
+        }
         let status = environment["CAPTURE_STATUS"]
         if let status, !["stale", "unreachable", "relocked"].contains(status) {
             fatalError("CAPTURE_STATUS is none of stale, unreachable, relocked: \(status)")

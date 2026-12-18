@@ -665,6 +665,7 @@ async def serve() -> int:
     # Only once gateway.lock is this gateway's: one that finds another running must not name its own copy.
     name_running_copy()
     runtime.start()
+    sweeping = asyncio.ensure_future(phone_ports.photo_sweeps(log, stop))
     presence = asyncio.ensure_future(link.presence(runtime.state, stop_if_replaced))
     log(f"started, version {version}")
     await stop.wait()
@@ -674,7 +675,7 @@ async def serve() -> int:
             await runtime.stop()
         finally:
             presence.cancel()
-            await asyncio.gather(presence, return_exceptions=True)
+            await asyncio.gather(presence, sweeping, return_exceptions=True)
             await control.stop()
 
     try:

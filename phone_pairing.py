@@ -506,16 +506,19 @@ class PhoneAccess:
             return False
         self._notify(self._pairings_changed)
         self._close_window()
+        self._forgetting[pairing_id] = record
+        self._revoke(pairing_id)
+        self._queue_write()
+        self._notify(self._row_changed)
+        return True
+
+    def _revoke(self, pairing_id):
         self._generation += 1
         self._shut(Revocation.FORGET, {pairing_id})
-        self._forgetting[pairing_id] = record
         self._landed_seen.pop(pairing_id, None)
-        self._queue_write()
         for task, owner in self.tasks.items():
             if owner == pairing_id:
                 task.cancel()
-        self._notify(self._row_changed)
-        return True
 
     def seen(self, pairing_id):
         record = self._records.get(pairing_id)
@@ -571,7 +574,15 @@ class PhoneAccess:
                 record = phone_records.Record(secrets.token_urlsafe(16), request.certificate, request.label, now, now)
             elif request.ended is None:
                 self._end(request, RequestState.EXPIRED)
-        snapshot = list(self._records.values()) + ([record] if record is not None else [])
+        snapshot = list(self._records.values())
+        replaced = None
+        if record is not None:
+            for item in self._records.values():
+                if hmac.compare_digest(item.certificate.sha256, record.certificate.sha256):
+                    replaced = item.pairing_id
+                    snapshot.remove(item)
+                    break
+            snapshot.append(record)
         forgetting = list(self._forgetting)
         self._writing = request
         on_disk = [self._as_written(item) for item in snapshot]
@@ -594,6 +605,10 @@ class PhoneAccess:
                 self._notify(self._row_changed)
             if record is not None:
                 if self._writable(request):
+                    if replaced is not None:
+                        del self._records[replaced]
+                        self._verified.discard(replaced)
+                        self._revoke(replaced)
                     self._records[record.pairing_id] = record
                     self._notify(self._pairings_changed)
                     self._end(request, RequestState.PAIRED)

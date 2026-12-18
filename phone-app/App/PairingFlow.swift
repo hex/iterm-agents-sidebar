@@ -119,6 +119,8 @@ final class PairingFlow {
     @ObservationIgnored private var inactivityTimer: Task<Void, Never>?
 
     let panel = PanelSession()
+    /// Only for the blurred lock backdrop. Never restore this to the live panel or save it on disk.
+    private(set) var lockFrame: PanelFrame?
     private(set) var screen: Screen = .unlocking
 
     init() {
@@ -226,6 +228,7 @@ final class PairingFlow {
         stopInactivityTimer()
         operation?.cancel()
         operation = nil
+        if let frame = panel.frame { lockFrame = frame }
         panel.suspend()
         context?.invalidate()
         context = nil
@@ -279,6 +282,7 @@ final class PairingFlow {
         operation?.cancel()
         operation = nil
         defaults.removeObject(forKey: Self.savedMacKey)
+        lockFrame = nil
         panel.reset()
         screen = .scan(nil)
     }
@@ -314,6 +318,7 @@ final class PairingFlow {
             screen = .scanAgain("The saved pairing could not be read. Scan the pairing code on your Mac again.")
         } catch {
             guard self.context === context, !Task.isCancelled else { return }
+            lockFrame = nil
             panel.reset()
             screen = .scanAgain(error.localizedDescription)
         }

@@ -96,29 +96,37 @@ def made_up_name():
 @pytest.mark.asyncio
 async def test_a_local_only_registration_is_browsed_at_its_port_and_its_withdrawal_is_seen():
     name, port = made_up_name(), 40000 + secrets.randbelow(20000)
-    seen = browse()
     changes = []
+    changed = asyncio.Event()
+
+    def on_change():
+        changes.append(advertisement.reading())
+        changed.set()
+
+    advertisement = phone_bonjour.Advertisement(name, port, LOCAL_ONLY, "local only", phone_bonjour.DnsSd(),
+                                                on_change=on_change)
+    seen = browse()
     try:
-        advertisement = phone_bonjour.Advertisement(name, port, LOCAL_ONLY, "local only", phone_bonjour.DnsSd(),
-                                                    on_change=lambda: changes.append(advertisement.reading()))
         advertisement.start()
         # Only the advertisement holds its callback now: one collected with its ref still live would crash here.
         gc.collect()
-        await seen.until(lambda replies: ("add", name) in replies)
+        # The browse and registration replies arrive on independent sockets, in either order.
+        async with asyncio.timeout(5):
+            await seen.until(lambda replies: ("add", name) in replies)
+            await changed.wait()
         found = resolve(name)
         try:
             await found.until(lambda replies: replies)
             assert found.replies[0] == (0, port)
         finally:
             found.close()
-        await asyncio.sleep(0)
         assert advertisement.reading() == {"state": "registered", "cause": None, "renamed": None}
         advertisement.withdraw()
         await seen.until(lambda replies: ("remove", name) in replies)
         assert changes == [{"state": "registered", "cause": None, "renamed": None}]
+    finally:
         # A second withdrawal deallocates nothing a second time.
         advertisement.withdraw()
-    finally:
         seen.close()
 
 

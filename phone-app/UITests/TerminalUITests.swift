@@ -1,5 +1,6 @@
 // ABOUTME: Pairs with the test Mac that terminal_e2e.py runs, opens a terminal on its one card's tmux pane, sends a key
-// ABOUTME: bar key, a composer line and two lines twice, holds the view for the host's shots, and leaves; the host reads the pane.
+// ABOUTME: bar key, a composer line, two lines twice and a photo, holds the view for the host's shots, and leaves;
+// ABOUTME: then opens the terminal of a shell's card, which offers no photo.
 import Darwin
 import XCTest
 
@@ -57,10 +58,33 @@ final class TerminalUITests: XCTestCase {
             try await step(sent, in: steps)
         }
 
+        // A photo from the composer's camera: the menu and the library leave the terminal open, and the line above the
+        // controls says what the toast beneath says.
+        app.buttons["terminal.photoButton"].tap()
+        try await chooseHostPhoto(in: app)
+        let line = app.staticTexts["terminal.photo"]
+        try await until("the photo line to say the Mac typed it", upTo: .seconds(60),
+                        showing: { [line.exists ? line.label : "no photo line"] }) {
+            line.exists && line.label == "photo typed; add your words and send"
+        }
+        XCTAssertTrue(shiftTab.exists && shiftTab.isEnabled, "choosing a photo closed the terminal")
+        try await step("photo", in: steps)
+
         app.buttons["terminal.done"].tap()
         let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
         try await until("the tray under the terminal", upTo: .seconds(10)) { tray.exists }
         try await step("left", in: steps)
+
+        // A shell's terminal: the Mac types a photo's path only into an agent's prompt, so it has no camera.
+        try await closeTray(in: app)
+        try await openTray(of: "shell-e2e", in: app)
+        try await until("the shell's Open terminal tile", upTo: .seconds(10)) { open.exists && open.isHittable }
+        open.tap()
+        try await until("the shell's terminal to open", upTo: .seconds(60)) { shiftTab.exists && shiftTab.isEnabled }
+        XCTAssertFalse(app.buttons["terminal.photoButton"].exists, "a shell's terminal offers a photo")
+        app.buttons["terminal.done"].tap()
+        try await until("the shell's tray under the terminal", upTo: .seconds(10)) { tray.exists }
+        try await step("shell", in: steps)
         print("TERMINAL-UI: done")
         fflush(nil)
     }

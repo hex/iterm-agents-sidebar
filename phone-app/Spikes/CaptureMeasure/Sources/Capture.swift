@@ -64,14 +64,18 @@ func streamConfiguration(output: PixelSize, fps: Int, sourceRect: CGRect?) -> SC
 }
 
 /// Runs a stream for the counts' seconds, ending early if ScreenCaptureKit stops it; with `watchOnScreen`, reads the
-/// window's `isOnScreen` once a second (section 6, item 5). The interval it measures starts when startCapture returns
-/// and ends after its last second, on one clock for the frame counts, `began` and `ended` (the encoder's frame slots
-/// and CPU), and the `interval_start` and `interval_end` lines the CPU sampler reads.
+/// window's `isOnScreen` and frame once a second (section 6, items 5 and 13). The interval it measures starts when
+/// startCapture returns and ends after its last second, on one clock for the frame counts, `began` and `ended` (the
+/// encoder's frame slots and CPU), the pause's lines, and the `interval_start` and `interval_end` lines the CPU
+/// sampler reads. With `pause`, the stream stops at its `pauseAt` and the same stream starts again at its
+/// `resumeAt` (section 6, item 14); a start that throws there is written as `resume_failed` and the run counts on.
 func run(_ stream: SCStream, tap: StreamTap, queue: DispatchQueue, counts: SecondCounts, window: SCWindow, watchOnScreen: Bool,
-         results: Results, began: (Double) -> Void = { _ in }, ended: (Double) -> Void = { _ in },
+         results: Results, pause: PauseSchedule? = nil, began: (Double) -> Void = { _ in }, ended: (Double) -> Void = { _ in },
          failure: () -> String?) async throws {
     try await stream.startCapture()
     let start = monotonic()
+    var capturing = true
+    var paused = false, resumeTried = false
     queue.sync {
         counts.begin(at: start)
         began(start)
@@ -88,6 +92,26 @@ func run(_ stream: SCStream, tap: StreamTap, queue: DispatchQueue, counts: Secon
                 "window": match.map(describe) ?? NSNull(),
             ])
         }
+        if let pause, !paused, monotonic() - start >= pause.pauseAt {
+            let called = monotonic() - start
+            try await stream.stopCapture()
+            capturing = false
+            paused = true
+            results.write("paused", ["calledAt": called, "returnedAt": monotonic() - start])
+        }
+        if let pause, paused, !resumeTried, monotonic() - start >= pause.resumeAt {
+            resumeTried = true
+            let called = monotonic() - start
+            // Written before the call, so a frame that arrives while startCapture is awaited lands after it.
+            results.write("resume_called", ["calledAt": called])
+            do {
+                try await stream.startCapture()
+                capturing = true
+                results.write("resumed", ["calledAt": called, "returnedAt": monotonic() - start])
+            } catch {
+                results.write("resume_failed", ["calledAt": called, "returnedAt": monotonic() - start, "error": String(describing: error)])
+            }
+        }
         try await Task.sleep(nanoseconds: 50_000_000)
     }
     let end = monotonic()
@@ -97,13 +121,16 @@ func run(_ stream: SCStream, tap: StreamTap, queue: DispatchQueue, counts: Secon
     }
     results.write("interval_end", ["seconds": end - start])
     if let error = tap.stopError { throw UsageError("ScreenCaptureKit stopped the stream: \(error)") }
-    try await stream.stopCapture()
+    if capturing { try await stream.stopCapture() }
 }
 
 /// Section 6, items 1, 2 and 5: what ScreenCaptureKit delivers for one window, with or without a sourceRect.
 func runCapture(_ options: Options, _ results: Results) async throws -> Outcome {
     let seconds = try options.integer("seconds"), fps = try options.integer("fps", default: 30)
     let rect = try options.rect("rect")
+    let pause = try PauseSchedule.parse(pauseAt: options.optionalString("pause-at") == nil ? nil : try options.number("pause-at"),
+                                        resumeAt: options.optionalString("resume-at") == nil ? nil : try options.number("resume-at"),
+                                        seconds: seconds)
     let window = try await scratchWindow(options)
     let filter = SCContentFilter(desktopIndependentWindow: window)
     let scale = Double(filter.pointPixelScale)
@@ -111,6 +138,7 @@ func runCapture(_ options: Options, _ results: Results) async throws -> Outcome 
     results.write("capture_start", [
         "window": describe(window), "filterContentRect": json(filter.contentRect), "pointPixelScale": scale,
         "rect": rect.map(json) ?? NSNull(), "output": [output.width, output.height], "fps": fps,
+        "pause": pause.map { ["pauseAt": $0.pauseAt, "resumeAt": $0.resumeAt] } ?? NSNull(),
     ])
     let queue = DispatchQueue(label: "capture")
     let counts = SecondCounts(seconds: seconds)
@@ -123,7 +151,7 @@ func runCapture(_ options: Options, _ results: Results) async throws -> Outcome 
     let stream = SCStream(filter: filter, configuration: streamConfiguration(output: output, fps: fps, sourceRect: rect), delegate: tap)
     try stream.addStreamOutput(tap, type: .screen, sampleHandlerQueue: queue)
     try await run(stream, tap: tap, queue: queue, counts: counts, window: window, watchOnScreen: options.flag("watch-onscreen"),
-                  results: results) { nil }
+                  results: results, pause: pause) { nil }
     return queue.sync {
         counts.write(to: results)
         return .ok(counts.summary)
@@ -193,7 +221,8 @@ func runEncode(_ options: Options, _ results: Results) async throws -> Outcome {
     ticks.setEventHandler { pipeline.tick() }
     ticks.resume()
     defer { ticks.cancel() }
-    try await run(stream, tap: tap, queue: queue, counts: counts, window: window, watchOnScreen: false, results: results,
+    try await run(stream, tap: tap, queue: queue, counts: counts, window: window, watchOnScreen: options.flag("watch-onscreen"),
+                  results: results,
                   began: { time in
                       pipeline.begin(at: time)
                       ticks.schedule(deadline: .now() + keyframeSeconds, repeating: keyframeSeconds)

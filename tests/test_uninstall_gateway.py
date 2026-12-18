@@ -55,10 +55,31 @@ def test_a_gateway_still_loaded_long_after_its_bootout_keeps_its_files_for_anoth
     assert result.returncode == 1
     assert "  ✓ data        settings, state and the account store removed\n" in result.stdout
     assert not (home / ".claude" / "skills" / "agents-sidebar").exists()
-    assert result.stderr == (f"  ! gateway     {label()} still loaded 10 s after its bootout; its files are left "
-                             "for another uninstall\n")
+    assert result.stderr == (f"  ! gateway     {label()} still loaded 10 s after its bootout; leaving its files, "
+                             "the photos, the paired devices, this Mac's phone key and gateway.log for another uninstall\n")
     assert sorted(os.listdir(share(home))) == ["gateway", "python"]
     assert (home / "Library" / "LaunchAgents" / f"{label()}.plist").exists()
+
+
+@pytest.mark.parametrize("flags", [(), ("--keep-accounts",)])
+def test_loaded_gateway_keeps_phone_records_identity_and_log(tmp_path, flags):
+    home = tmp_path / "home"
+    home.mkdir()
+    assert run("install.sh", home, *FLAGS).returncode == 0
+    config = home / ".config" / "agents-sidebar"
+    status = home / ".claude" / "agents-sidebar-status"
+    (config / "phone-identity").mkdir(parents=True)
+    (config / "accounts.json").write_text('{"accounts":[]}')
+    kept = [config / "phones.json", config / "phones.lock", config / "phone-identity" / "key", status / "gateway.log"]
+    for path in [*kept, config / "other", status / "other"]:
+        path.write_text(path.name)
+    result = run("uninstall.sh", home, *flags, TEST_STOP_PRINTS="1000")
+    assert result.returncode == 1
+    assert [path.name for path in kept if path.exists()] == ["phones.json", "phones.lock", "key", "gateway.log"]
+    assert all(path.read_text() == path.name for path in kept)
+    assert sorted(os.listdir(config)) == (["accounts.json"] if flags else []) + ["phone-identity", "phones.json", "phones.lock"]
+    assert os.listdir(status) == ["gateway.log"]
+    assert "the photos, the paired devices, this Mac's phone key and gateway.log" in result.stderr + result.stdout
 
 
 def daemon_calls(tmp_path):

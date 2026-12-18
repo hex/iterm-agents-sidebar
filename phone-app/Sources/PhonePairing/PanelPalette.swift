@@ -68,8 +68,8 @@ public struct PanelPalette: Equatable, Sendable {
                      childName: childName)
     }
 
-    /// page.html's :root palette, or its dark block when macOS is dark.
-    private static func fixed(dark: Bool) -> PanelPalette {
+    /// The phone and iPad use page.html's fixed colours for the device appearance, independent of the Mac frame.
+    public static func fixed(dark: Bool) -> PanelPalette {
         let tokens = dark ? Tokens.dark : Tokens.light
         return build(dark ? .dark : .light, tokens,
                      bg: RGB(packed: dark ? 0x1c1c1e : 0xf2f2f7), card: RGB(packed: dark ? 0x2c2c2e : 0xffffff),

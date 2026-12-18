@@ -1,0 +1,17 @@
+{
+ "baseline.jpg": null,
+ "baseline-icc.jpg": null,
+ "edge-2576.jpg": null,
+ "exif-app1.jpg": "the photo carries metadata (APP1)",
+ "iptc-app13.jpg": "the photo carries metadata (APP13)",
+ "comment.jpg": "the photo carries metadata (COM)",
+ "progressive.jpg": "the photo is not a baseline JPEG",
+ "edge-2577.jpg": "the photo is larger than 2576 pixels",
+ "cut.jpg": "the photo is cut short",
+ "after-end.jpg": "the photo has bytes after its end",
+ "png.jpg": "not a JPEG",
+ "two-scans.jpg": "the photo has more than one scan",
+ "empty-dqt.jpg": "the photo's structure is broken at byte 20",
+ "empty-dht.jpg": "the photo's structure is broken at byte 20",
+ "short-dht.jpg": "the photo's structure is broken at byte 39"
+}

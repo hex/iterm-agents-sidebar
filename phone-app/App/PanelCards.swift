@@ -1,10 +1,10 @@
 // ABOUTME: The Mac panel's session card, drawn from a /live frame row the way page.html draws it in the cards style
-// ABOUTME: with the name anatomy and the provider mark in the corner; page.html's lengths scaled by iOS body / its 13px.
+// ABOUTME: with the name anatomy and the provider mark in the corner; page.html's lengths scaled by 14/13.
 import PhonePairing
 import SwiftUI
 
-/// Every page.html length is multiplied by this: the panel's body text is 13px, iOS body text is 17pt.
-private let k: CGFloat = 17.0 / 13.0
+/// Every page.html length is multiplied by this: the panel's 13px body text draws at 14pt on the phone.
+private let k: CGFloat = 14.0 / 13.0
 func px(_ value: CGFloat) -> CGFloat { value * k }
 
 extension EnvironmentValues {

@@ -6,6 +6,16 @@ replaces that sender with one of our own so the notice can carry the
 question's options as buttons and a reply field, and so a click lands on the
 exact session. Approved on 2026-09-16.
 
+> Design record. Changed since (noted 2026-12-16): the notifier no longer
+> exits after one response. macOS hands every response for the bundle to one
+> running process, so each line carries the notice's `id`, and a process
+> prints a response for another notice for the daemon to route, without
+> exiting (`assets/notifier.swift`). The daemon keeps one process per standing
+> notice in `Notices` and routes each line by its id (`response_target`). A
+> reply in a finished turn's notice goes as `prompt`, so `act` refuses it once
+> the session waits on a question or its agent has exited, and a button sends the
+> keys `option_keys` gives for its option.
+
 ## What the user sees
 
 A session asks a question (Claude Code's `AskUserQuestion`):
@@ -57,8 +67,9 @@ Codex has no `AskUserQuestion`; its gates carry `tool` and `summary` only.
 
 `assets/notifier.swift`, compiled by `install.sh` with `swiftc` into
 `~/.local/share/agents-sidebar/Agents.app/Contents/MacOS/agents-notifier`.
-The bundle keeps its id (`com.hex.agents-sidebar.notifier`), so the permission
-already granted carries over; `LSUIElement` keeps it out of the Dock.
+The bundle kept the id the terminal-notifier copy had, so the permission
+already granted carried over; since 2026-09-17 `install.sh` gives it the id
+`com.hexul.agents-sidebar.notifier`. `LSUIElement` keeps it out of the Dock.
 `UNUserNotificationCenter` refuses to run outside a bundle, which is the other
 reason the bundle exists. Homebrew's terminal-notifier drops out.
 

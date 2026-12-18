@@ -221,8 +221,10 @@ final class PanelSession {
     /// Sends one of the panel's requests (PanelRequest) on the panel port with this device's identity, dialling the
     /// candidates the panel dials (MacDial.panel), each with its 5 s to become ready, then waits the request's own
     /// reply limit -> how it ended. A reply counts as the Mac reachable only while the run that sent it goes on.
-    /// Throws only CancellationError, when the task that sent it is cancelled.
-    func send<Answer: Sendable>(_ request: PanelRequest<Answer>) async throws(CancellationError) -> PanelResult<Answer> {
+    /// Throws only CancellationError, when the task that sent it is cancelled. `written` hears the request's bytes
+    /// written so far and its whole size, as MacConnection.reply tells them.
+    func send<Answer: Sendable>(_ request: PanelRequest<Answer>, written: (@Sendable (Int, Int) -> Void)? = nil)
+        async throws(CancellationError) -> PanelResult<Answer> {
         guard let reach else { return .notSent(Self.notLooking) }
         let (endpoint, identity, prompt, run) = (reach.endpoint, reach.identity, reach.prompt, reach.run)
         return try await PanelSending.send(request, for: run, runs: { runs }, exchange: {
@@ -231,7 +233,7 @@ final class PanelSession {
                                     make: { try MacConnection.panel(endpoint, at: $0, identity: identity) }) {
                 connection, candidate in
                 try await connection.reply(to: request.bytes(to: candidate, port: endpoint.port),
-                                           within: request.replyLimit)
+                                           within: request.replyLimit, written: written)
             }
         }, replied: { receivedReply() })
     }

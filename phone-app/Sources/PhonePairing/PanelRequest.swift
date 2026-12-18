@@ -11,22 +11,29 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
     /// The body the page's `JSON.stringify` sends, with the same keys and values, the keys in sorted order where the
     /// page writes them in its own; empty where the page sends none.
     public let body: Data
+    /// The body's media type: application/json for every POST but a photo's; nil for a request with no body.
+    public let contentType: String?
     /// How long the reply may take once the connection is ready (PanelReplyLimit).
     public let replyLimit: Duration
     private let answer: @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer
+    private let isShot: Bool
 
-    init(_ method: String, _ path: String, body: Data = Data(), replyLimit: Duration = PanelReplyLimit.onTheLoop,
+    init(_ method: String, _ path: String, body: Data = Data(), contentType: String = "application/json",
+         replyLimit: Duration = PanelReplyLimit.onTheLoop,
+         isShot: Bool = false,
          answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) {
         self.method = method
         self.path = path
         self.body = body
+        self.contentType = method == "POST" ? contentType : nil
         self.replyLimit = replyLimit
         self.answer = answer
+        self.isShot = isShot
     }
 
     /// The request's bytes for `candidate`; only the Host line differs from one candidate to the next.
     public func bytes(to candidate: MacCandidate, port: UInt16) -> Data {
-        let type = method == "POST" ? "Content-Type: application/json\r\n" : ""
+        let type = contentType.map { "Content-Type: \($0)\r\n" } ?? ""
         let head = "\(method) \(path) HTTP/1.1\r\nHost: \(candidate.host):\(port)\r\n\(type)"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         return Data(head.utf8) + body
@@ -45,15 +52,33 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
             guard let reason = fields["error"] as? String else {
                 throw .unexpectedFields(fields.keys.sorted())
             }
-            if let ended = PanelResult<Answer>.panelUnanswered(status: reply.status, reason: reason) { return ended }
-            guard let refusal = PanelRefusal(status: reply.status, reason: reason) else {
-                throw .unknownRefusal(status: reply.status, error: reason)
+            if isShot, fields["photo"] != nil {
+                guard reply.status == 503 || reply.status == 504 else { throw .unexpectedFields(fields.keys.sorted()) }
+                return .retained(try shotName(fields), try refusal(reply.status, reason))
             }
-            return .refused(refusal)
+            if reply.status == 409, fields["code"] as? String == "draft" {
+                return .refused(.draft(reason))
+            }
+            return try refusal(reply.status, reason).result()
         } catch {
             return .unexpected(error)
         }
     }
+}
+
+private func refusal(_ status: Int, _ reason: String) throws(PanelAnswerProblem) -> GatewayFailure {
+    if let ended = GatewayFailure.panelUnanswered(status: status, reason: reason) { return ended }
+    guard let refusal = PanelRefusal(status: status, reason: reason) else {
+        throw .unknownRefusal(status: status, error: reason)
+    }
+    return .refused(refusal)
+}
+
+private func shotName(_ fields: [String: Any]) throws(PanelAnswerProblem) -> ShotName {
+    guard let text = fields["photo"] as? String, let name = ShotName(text) else {
+        throw .unexpectedFields(fields.keys.sorted())
+    }
+    return name
 }
 
 /// How long a panel request's reply may take once its connection is ready. The spec gives the panel port no reply
@@ -72,6 +97,9 @@ public enum PanelReplyLimit {
     /// request (PHONE_FORWARD_SECONDS), so the app reads the gateway's 504 that the panel did not answer rather than
     /// giving up as it arrives.
     public static let update: Duration = .seconds(930)
+    /// A photo: the gateway reads its body within 60 s (PHOTO_BODY_SECONDS) and then waits 30 s for the daemon to type
+    /// it (PHOTO_TYPE_SECONDS); 10 s past both, so the app reads the gateway's 504 rather than giving up as it arrives.
+    public static let photo: Duration = .seconds(100)
 }
 
 /// `{"ok": true}`, whatever keys the Mac adds to it: the Mac took the request; an action's keys, a tab or a page it
@@ -247,12 +275,52 @@ extension PanelRequest where Answer == PanelDone {
         post("/github", ["page": .text(page.rawValue)], PanelReplyLimit.inAWorker)
     }
 
+    /// Sends `photo` to the Mac, which keeps it and puts its path into the prompt of `session`'s card: typed as an @
+    /// mention and a space for a photo of at most 256 KiB, else pasted; the owner adds the words and sends them.
+    public static func photo(_ session: PanelSessionID, _ photo: PanelPhoto) -> Self {
+        upload(session, photo, answer: done)
+    }
+
     /// A failure to draw a frame, for the daemon's log.
     public static func pageError(_ error: String) -> Self { post("/page-error", ["error": .text(error)]) }
 
     private static func post(_ path: String, _ fields: [String: JSONBody],
                              _ limit: Duration = PanelReplyLimit.onTheLoop) -> Self {
         PanelRequest("POST", path, body: Data(jsonText(fields).utf8), replyLimit: limit, answer: done)
+    }
+}
+
+extension PanelRequest {
+    private static func upload(_ session: PanelSessionID, _ photo: PanelPhoto,
+                               isShot: Bool = false,
+                               answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) -> Self {
+        let kind = isShot ? "&kind=shot" : ""
+        return PanelRequest("POST", "/photo?session=\(queryValue(session.text))\(kind)", body: photo.jpeg,
+                            contentType: "image/jpeg", replyLimit: PanelReplyLimit.photo, isShot: isShot, answer: answer)
+    }
+}
+
+extension PanelRequest where Answer == ShotName {
+    /// Uploads a camera shot. A named refusal lets the camera follow a path that may have landed.
+    public static func shot(_ session: PanelSessionID, _ photo: PanelPhoto) -> Self {
+        upload(session, photo, isShot: true) { fields throws(PanelAnswerProblem) in
+            _ = try done(fields)
+            return try shotName(fields)
+        }
+    }
+}
+
+extension PanelRequest where Answer == ShotReply {
+    /// Reads the answer for this session's shot, keeping the marks the camera can draw.
+    public static func shotReply(_ session: PanelSessionID, _ photo: ShotName) -> Self {
+        let path = "/shot?session=\(queryValue(session.text))&photo=\(photo.text)"
+        return PanelRequest("GET", path) { fields throws(PanelAnswerProblem) in
+            guard let text = fields["text"] as? String, let cut = fields["cut"].flatMap(strictBool),
+                  let marks = fields["marks"] as? [Any] else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return ShotReply(text: text, cut: cut, marks: ShotMarks.parse(marks))
+        }
     }
 }
 
@@ -300,8 +368,8 @@ extension PanelRequest where Answer == PanelHandOver {
 
 extension PanelRequest where Answer == PanelContextRead {
     /// Reads what fills the session's context window, with a fresh fork of its agent.
-    public static func context(_ session: String) -> Self {
-        PanelRequest("POST", "/context", body: Data(jsonText(["session_id": .text(session)]).utf8),
+    public static func context(_ session: PanelSessionID) -> Self {
+        PanelRequest("POST", "/context", body: Data(jsonText(["session_id": .text(session.text)]).utf8),
                      replyLimit: PanelReplyLimit.inAWorker) { fields throws(PanelAnswerProblem) in
             guard fields["ok"].flatMap(strictBool) == true, let context = fields["context"],
                   let json = try? JSONSerialization.data(withJSONObject: context, options: [.fragmentsAllowed, .sortedKeys]) else {
@@ -314,8 +382,8 @@ extension PanelRequest where Answer == PanelContextRead {
 
 extension PanelRequest where Answer == PanelLink {
     /// Links the card with session id `from` to the card with session id `to`.
-    public static func link(from: String, to: String) -> Self {
-        PanelRequest("POST", "/link", body: Data(jsonText(["from": .text(from), "to": .text(to)]).utf8)) {
+    public static func link(from: PanelSessionID, to: PanelSessionID) -> Self {
+        PanelRequest("POST", "/link", body: Data(jsonText(["from": .text(from.text), "to": .text(to.text)]).utf8)) {
             fields throws(PanelAnswerProblem) in
             guard fields["ok"].flatMap(strictBool) == true, let link = fields["link"] as? [String: Any] else {
                 throw .unexpectedFields(fields.keys.sorted())
@@ -416,6 +484,13 @@ extension PanelListener {
 @Sendable private func done(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelDone {
     guard fields["ok"].flatMap(strictBool) == true else { throw .unexpectedFields(fields.keys.sorted()) }
     return PanelDone()
+}
+
+/// `text` as a query value: every byte but the unreserved letters, digits and `-._~` percent-encoded, so `+`, `&`, `=`
+/// and a space reach the Mac's parse_qsl as themselves.
+private func queryValue(_ text: String) -> String {
+    let unreserved = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~".utf8)
+    return text.utf8.map { unreserved.contains($0) ? String(UnicodeScalar($0)) : String(format: "%%%02X", $0) }.joined()
 }
 
 /// A Content-Type's media type, its parameters aside, in lower case: "application/json; charset=utf-8" is

@@ -28,6 +28,10 @@ class RouteKind(Enum):
     TERM = "term"
     #: GET /term/<id>/ws: that terminal's WebSocket.
     TERM_SOCKET = "term socket"
+    #: POST /photo: a JPEG the gateway checks, keeps and has the daemon type the path of.
+    PHOTO = "photo"
+    #: GET /shot: an answer for a shot this pairing uploaded.
+    SHOT = "shot"
 
 
 @dataclass(frozen=True)
@@ -162,13 +166,19 @@ def admit_request(port: Port, head: bytes, peer: Peer) -> Admitted | PairRequest
             return _refusal("uninstall stays on the Mac", 403)
         terminal = TERM_SOCKET_PATH.fullmatch(path) if method == "GET" else None
         kind = (RouteKind.TERM_SOCKET if terminal is not None else
-                RouteKind.TERM if (method, path) == ("POST", "/term") else ROUTES.get((method, path)))
+                RouteKind.TERM if (method, path) == ("POST", "/term") else
+                RouteKind.PHOTO if (method, path) == ("POST", "/photo") else
+                RouteKind.SHOT if (method, path) == ("GET", "/shot") else ROUTES.get((method, path)))
     if kind is None:
         return _refusal("not found", 404)
     if kind in (RouteKind.ACTION, RouteKind.PAIR, RouteKind.TERM):
         content_types = headers.get("content-type", [])
         if len(content_types) != 1 or content_types[0].split(";", 1)[0].strip().lower() != "application/json":
             return _refusal("expected application/json", 415)
+    if kind is RouteKind.PHOTO:
+        content_types = headers.get("content-type", [])
+        if len(content_types) != 1 or content_types[0].split(";", 1)[0].strip().lower() != "image/jpeg":
+            return _refusal("expected image/jpeg", 415)
     if kind is RouteKind.PAIR:
         return PairRequest()
     if kind is RouteKind.POLL:

@@ -109,7 +109,7 @@ def test_the_launch_agents_log_folder_is_made_by_the_install_even_without_the_st
     home.mkdir()
     assert run("install.sh", home, *FLAGS).returncode == 0
     status = home / ".claude" / "agents-sidebar-status"
-    assert oct(status.stat().st_mode & 0o777) == "0o755"
+    assert oct(status.stat().st_mode & 0o777) == "0o700"
 
 
 

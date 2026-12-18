@@ -1,5 +1,7 @@
 # API Credits Fallback Implementation Plan
 
+> The panel dropped the API fallback on 2026-12-02, since promotional API credits do not cover Claude Code.
+
 > **For agentic workers:** one owner builds this task by task, test first. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** When every account is full, running sessions move to prepaid API credits through `apiKeyHelper`, behind one off-by-default setting, and move back at the first reading that shows room, with a notice and a Not now before each flip.

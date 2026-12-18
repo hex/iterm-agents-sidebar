@@ -26,7 +26,7 @@ STYLE_WRITERS = {
     # a worktree stem's measured lengths and where a cut title's fade ends, written only when one changed
     "paintStems", "markCutEnd",
     # the floating menu, the details card and its context breakdown, and the tooltip
-    "openMenuAt", "showCard", "moveCard", "ctxItemList", "breakdownBar", "tinted", "showTip",
+    "openMenuAt", "refitMenu", "showCard", "moveCard", "ctxItemList", "breakdownBar", "tinted", "showTip",
     # FLIP's holders for what left, and the drag with its ghost, tether and landings
     "animateRows", "ghostOf", "moveDrag", "placeFixed", "placeRefusal", "drawTether", "seam", "unseam",
     "confirmLink", "stepLanding",

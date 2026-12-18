@@ -23,6 +23,15 @@ def test_a_daemon_built_in_a_test_reads_no_settings_of_this_machine():
     assert Path.home() / ".claude" not in sidebar.SETTINGS_FILE.parents
 
 
+def test_private_panel_settings_on_creation_and_replacement(tmp_path):
+    path = tmp_path / "agents-sidebar-settings.json"
+    save_settings({}, path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)
+    save_settings({"phone_access": True}, path)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
 def test_missing_file_yields_the_defaults(tmp_path):
     assert load_settings(tmp_path / "nope.json") == DEFAULT_SETTINGS
 
@@ -340,6 +349,17 @@ def test_a_way_of_marking_the_agent_that_is_not_one_of_them_is_refused():
     """Refused as a number that is not one is: the default stands."""
     for junk in ("stripe", "", None, 3, True, ["tag"]):
         assert sidebar._clean({"provider_mark": junk})["provider_mark"] == "groups"
+
+
+def test_project_commands_show_in_the_menu_and_on_the_card_with_a_confirming_click_until_changed(tmp_path):
+    """One of four: off, where no project is read, the card's menu, chips on the card, or both."""
+    store = tmp_path / "settings.json"
+    assert (DEFAULT_SETTINGS["project_commands"], DEFAULT_SETTINGS["project_commands_confirm"]) == ("both", True)
+    for choice in ("off", "menu", "card", "both"):
+        assert save_settings({"project_commands": choice}, store)["project_commands"] == choice
+        assert load_settings(store)["project_commands"] == choice
+    for junk in ("chips", "", None, 0, False, ["menu"]):
+        assert sidebar._clean({"project_commands": junk})["project_commands"] == "both"
 
 
 def test_shell_names_keep_the_panel_face_until_another_is_chosen(tmp_path):

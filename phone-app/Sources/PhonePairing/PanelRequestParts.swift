@@ -44,8 +44,8 @@ public struct PanelTicks: Hashable, Sendable {
     }
 }
 
-/// The settings a save names: at least one, each key once. The Mac saves nothing for a save of nothing and answers 200
-/// with the sheet; a key named twice has no JSON body that says both.
+/// The settings a save names: at least one, each key once. A save of nothing changes no setting, though the Mac still
+/// writes its sheet back, and answers 200 with the sheet; a key named twice has no JSON body that says both.
 public struct PanelSettingsChange: Equatable, Sendable {
     public let settings: [PanelSetting]
 

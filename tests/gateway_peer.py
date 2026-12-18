@@ -2,6 +2,7 @@
 # ABOUTME: short folder, a blocking client of that socket, and the gateway's presence connection.
 import asyncio
 import json
+import os
 import socket
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -60,10 +61,23 @@ async def presence_up(env, **changes):
     return client
 
 
+class StandInLaunchd:
+    """launchd as the link's tests stand it in: `pid` is the pid it names for the gateway's job, None for none. A
+    test that starts its gateway in a process of its own sets it once the process is spawned, before it awaits."""
+
+    def __init__(self, pid):
+        self.pid = pid
+
+    async def job_pid(self):
+        return self.pid
+
+
 @asynccontextmanager
-async def daemon_at(folder, phone_on=True, uid=None, restart_fn=lambda: None, gateway=False, **sidebar_fns):
+async def daemon_at(folder, phone_on=True, uid=None, launchd_pid=os.getpid(), restart_fn=lambda: None, gateway=False,
+                    **sidebar_fns):
     """A Sidebar and Server with the given route functions, and daemon.sock listening in `folder`. With `gateway`, a
-    presence connection of this daemon's protocol is up for the whole block, as leases require."""
+    presence connection of this daemon's protocol is up for the whole block, as leases require. `env.launchd` names
+    `launchd_pid` as the gateway's: by default this process, whose clients stand in for the gateway."""
     env = SimpleNamespace(folder=folder, logs=[], changes=[], built=[])
     page = folder / "page.html"
     page.write_text("<h1>agents</h1>")
@@ -74,8 +88,9 @@ async def daemon_at(folder, phone_on=True, uid=None, restart_fn=lambda: None, ga
     env.presence = sidebar.Presence(lambda: env.changes.append(env.presence.current()), env.logs.append)
     env.phone_on = env.app.phone_on
     env.phone_on.value = phone_on
-    env.listener = sidebar.LeaseListener(env.server, env.presence, env.phone_on, env.logs.append, folder=folder,
-                                         **({} if uid is None else {"uid": uid}))
+    env.launchd = StandInLaunchd(launchd_pid)
+    env.listener = sidebar.LeaseListener(env.server, env.presence, env.phone_on, env.logs.append, env.launchd.job_pid,
+                                         folder=folder, **({} if uid is None else {"uid": uid}))
     env.started = await env.listener.start()
     env.path = str(folder / "daemon.sock")
     presence = await presence_up(env) if gateway else None

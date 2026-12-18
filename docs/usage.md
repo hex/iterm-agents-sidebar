@@ -331,6 +331,69 @@ asks git for its own commit counts whatever this setting says. A card on another
 machine, a card whose folder is in no repository, and a teammate nested
 under its lead have no calendar.
 
+## Project commands
+
+A Claude Code card offers the slash commands its project defines, and a click
+types one into that session. Project commands, under Experimental in settings,
+picks the places, Menu and card to start with, or In the card's menu, On the
+card, or Off. Off, the panel reads no project folder.
+
+The commands are the project's own, read from the card's project folder:
+
+- Each `.md` file under `.claude/commands`, named by its path as Claude Code
+  names it, one colon per folder: `commands/db/migrate.md` is `/db:migrate`.
+- Each skill in `.claude/skills/<name>/SKILL.md`, as `/<name>`, unless its
+  front matter sets `user-invocable` to `false`, `no`, `off` or `0`, in any
+  letter case and quoted or not, as Claude Code reads a boolean.
+
+A `name:` field in the file changes neither name, as in Claude Code. Your own
+commands in `~/.claude` and the commands of plugins are the same on every card,
+so no card lists them.
+
+In the card's menu the commands sit under `/rotate`, above the hairline that
+guards `/clear` and Close, under the card's name. Past six, one item, Commands
+and the count, stands for them all and opens them as a list in the menu's
+place; the list's first item goes back. On the card, an idle card shows them as
+chips under it: up to three, or the first two and a `+` count that opens the
+whole list. A working card shows none, since a command typed then waits behind
+the turn. Hover a command for its description.
+
+A click types `/<name>` and Return. A command whose front matter has an
+`argument-hint`, or whose text uses `$ARGUMENTS` or `$0` to `$9`, ends in an
+ellipsis: the click types `/<name> ` without Return and brings its pane
+forward, for you to add the rest and press Return. With Confirm before sending
+on, which is how it starts, the first click arms the command, which then reads
+Run or Type and its name, and the second click types it; an armed chip goes back
+after four seconds. Off, one click types it.
+
+The daemon refuses a command as it refuses `/compact`: while the session waits on you, after
+its agent has exited, while another program is in front of the agent or its
+prompt is in vim NORMAL mode. The card says why for a few seconds, as it does
+when the daemon answers that it did not take a command for any other reason. A
+command that gets no answer at all, as when the daemon has stopped, is only
+logged, and the card shows nothing.
+
+The panel reads each project's folders at most once a minute. It shows what is
+on disk, and a session that started before someone added a command may not have
+loaded it; Claude Code then answers the click itself. It leaves out:
+
+- A name with anything but ASCII letters, digits, `-` and `_` between the
+  colons, or longer than 64 characters. The panel drops such a name and never changes it.
+- A command named `compact`, `rotate` or `clear`, which the menu already has.
+- A name Claude Code keeps for itself: an alias of one of its commands or
+  bundled skills, such as `/checkup` or `/cost`; `ship`, `ship-local` and
+  `steward`; a skill folder named `synced`; and `anthropic-skills` and the
+  names under it. The panel matches these names and those of the menu in any
+  letter case, as Claude Code compares names, and lists any other name in its
+  own case. A project's own `/doctor` or `/model` replaces Claude Code's
+  and has its chip.
+- A file over 64 KB, one that is not UTF-8, one more than three folders down,
+  and anything reached through a link that leads out of the project.
+- Past 64 commands, the rest. The list runs in alphabetical order.
+
+Codex and omp cards, a card on another machine, a plain terminal and a teammate
+nested under its lead show no project commands.
+
 ## Claude's memory index in Codex
 
 Hand Codex Claude's memory index, under Experimental in settings, gives a new
@@ -366,6 +429,10 @@ off, nothing listens beyond `127.0.0.1` and Tailscale is never asked. A process 
 devices and keeps the pairings, and this row shows its state. launchd keeps the
 gateway running from login on. The install sets it up on Apple silicon Macs
 only; on another Mac this row reads that the gateway is not running.
+The iPhone and iPad app is not available yet: neither the App Store nor
+TestFlight has it.
+On iPhone and iPad, the app follows the device's light or dark appearance
+regardless of the Mac panel's background colour.
 
 Turning it on with no device paired opens a pairing window by itself: a QR code
 with a countdown of five minutes. A gateway that starts with the setting already
@@ -375,11 +442,24 @@ matches the one your device shows. The device then reads as saved and waiting,
 until its first request reaches the panel. **Pair another device** opens a new
 window, and each device has its own **Forget**.
 
-A paired device may ask the panel for what its own page asks: a card's actions and
-answers, a settings save, an account change, an update, the History and activity
-readings and the rest. Uninstall stays on this Mac, and so does Mobile access
-itself: the panel refuses a settings save from a device that names `phone_access`
-or `phone_networks`.
+On iPhone and iPad, the slim bar at the top of the list shows how many agent
+cards match your [search](#searching) and how many of those need you. From
+iOS 26 the cards blur as they scroll under it and under the bar at the foot. It counts
+before filtering by state and leaves out plain terminals.
+
+At the foot of the list, tap **Filter** to see counts for All, Needs you,
+Working, Idle and Exited. A checkmark marks the current choice. Choose a
+state to narrow the list. Tap the × beside its name to return to All.
+**Search sessions** has its own × to clear the words. Escape clears the
+words first, then the state when the field is empty. The bar stays above
+the keyboard, with **Settings** on the right. On iPad it sits in the sidebar.
+Each device keeps its own search. Relaunching starts with an empty field and All.
+
+A paired device may ask the panel for what the app's screens offer, such as a
+card's actions and answers, a settings save, an account change, an update, and
+the History and activity readings. Uninstall stays on this Mac, and so does
+Mobile access itself: the panel refuses a settings save from a device that names
+`phone_access` or `phone_networks`.
 
 A paired device can open a terminal on a card whose session runs in a pane of
 this Mac's own tmux server, in a tab of iTerm2's tmux integration
@@ -430,18 +510,20 @@ The row says what stands in the way:
 
 | The row says | What it means |
 |---|---|
-| Checking | The gateway is reading Tailscale and the local network for the first time, or its last reading failed outright, which the row names with the error; then every address's ports close, the paired devices stay listed, and it reads again every 10 seconds. A local network read that fails reads as no local network instead, so only that address's ports close |
-| No device can reach this Mac | No network you turned on is here and Tailscale gives no address; the line of each way in says why it gives none. Nothing suspends: the paired devices stay listed with **Forget**, and you can still Allow or Deny a device that asked to pair. A pairing window no device has used closes, and **Pair a device** waits until an address listens again |
-| Port held | Another process holds 47821 at the address the row names, and no other address listens; it tries the bind again every 10 seconds, and the paired devices stay listed meanwhile |
-| Port could not be bound | Binding 47821 at the address the row names failed for another reason, which the row gives in the system's words, and no other address listens; it tries again every 10 seconds |
-| This Mac's pairing identity is unreadable | The key or certificate is missing, damaged or has the wrong permissions; nothing listens until **Reset this Mac's identity…** |
-| The pairing records cannot be read | `phones.json` or `phones.lock` in `~/.config/agents-sidebar` could not be opened, for the reason shown; a records file is read again every 10 seconds, a lock file at the next turn on |
-| Another panel holds mobile access | Another process holds `phones.lock` in `~/.config/agents-sidebar`; turn the setting off and on once it has gone |
-| The phone gateway is not running | The panel cannot reach the phone gateway, so it serves no device; the row comes back by itself when the gateway starts |
-| The phone gateway and the panel are of different versions | The two do not speak the same protocol, and the panel refuses every device's request until they do |
-| Another panel serves mobile devices | A second panel is running and holds the link to the phone gateway; this one serves no device |
-| Suspended | Mobile access is held for the cause it names: a records file that did not save, a Reset under way, or the phone gateway stopping. Devices are cut off, the panel port stays held, the paired devices stay listed, and it comes back by itself once the cause clears; a stop that did not finish holds until the next turn on |
-| Pairing ended | The last window ended denied, expired or not saved, or at every address that listens another process held 47822 or binding it failed; **Pair another device** tries again |
+| `The last reading of the networks failed. Reading again every 10 seconds.` | The gateway's last reading of Tailscale and the local network failed outright, and the error shows under the line; every address's ports close, the paired devices stay listed, and it reads again every 10 seconds. A first reading shows no line while it runs. A local network read that fails reads as no local network instead, so only that address's ports close |
+| `No device can reach this Mac.` | No network you turned on is here and Tailscale gives no address; the line of each way in says why it gives none. Nothing suspends: the paired devices stay listed with **Forget**, and you can still Allow or Deny a device that asked to pair. A pairing window no device has used closes, and **Pair a device** comes back once an address listens |
+| `Port 47821 at <address> is held by another process.` | Another process holds 47821 at that address, and no other address listens; it tries the bind again every 10 seconds, and the paired devices stay listed meanwhile |
+| `Port 47821 at <address> could not be bound.` | Binding 47821 at that address failed for another reason, which the row gives in the system's words, and no other address listens; it tries again every 10 seconds |
+| `This Mac's pairing identity is unreadable.` | The key or certificate is missing, damaged or has the wrong permissions, or reading it failed, as the line under it says, and nothing listens. The gateway reads it again at every turn on and every start, so turning the setting off and on picks up permissions you fixed by hand; a missing or damaged key or certificate needs **Reset this Mac's identity…** |
+| `The pairing records cannot be read.` | The gateway could not open `phones.json` or `phones.lock` in `~/.config/agents-sidebar`, for the reason shown; it reads a records file again every 10 seconds, and a lock file at the next turn on |
+| `Another panel holds mobile access.` | Another process holds `phones.lock` in `~/.config/agents-sidebar`; turn the setting off and on once it has gone |
+| `The phone gateway is not running.` | The panel cannot reach the phone gateway, so it serves no device; the row comes back by itself when the gateway starts |
+| `The phone gateway and the panel are of different versions.` | The two do not speak the same protocol, and the panel refuses every device's request until they do |
+| `Another panel serves mobile devices.` | A second panel is running and holds the link to the phone gateway; this one serves no device |
+| `Suspended: the pairing records were not saved.` | A write of the pairing records failed. No device gets through, but the panel port stays held and the paired devices stay listed; the gateway tries the write again every 10 seconds, the row says for how long, and mobile access comes back by itself once a write lands |
+| `Suspended: resetting this Mac's identity.` | A Reset is under way: it has closed every port and forgotten every paired device, and the row reads so until the records save; see **Reset this Mac's identity…** below |
+| `Suspended: the phone gateway is stopping.` | The phone gateway is stopping and closes its ports. A stop that did not finish holds this line, with no device listed, until the next turn on |
+| `Pairing denied.`, `Pairing timed out.`, `Allowed, but the pairing was not saved.`, or a line that ends `so pairing stopped.` | The last window ended denied, expired or not saved, or at every address that listens another process held 47822 or binding it failed; **Pair another device** tries again |
 
 While mobile access is on, the row also shows the local network of this Mac's
 Wi-Fi or Ethernet. The gateway knows a network by its router's hardware and IP
@@ -485,8 +567,10 @@ the next pairing window. With Tailscale stopped or unreadable while the local
 address listens, the row stays ready and Tailscale's line names its trouble, in
 the warning colour. Tailscale gives no address when:
 
-- **Tailscale is not installed:** neither `tailscale` on your PATH nor the
-  Tailscale app is there. The gateway looks again every 30 seconds, and the
+- **Tailscale is not installed:** the gateway finds no `tailscale` in
+  `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/opt/homebrew/bin` or
+  `/usr/local/bin`, and no Tailscale app in `/Applications`. The gateway
+  looks again every 30 seconds, and the
   **tailscale.com/download** button at the end of Tailscale's line has the
   daemon open Tailscale's download page.
 - **Tailscale is signed out or disconnected:** Tailscale is stopped, signed out,
@@ -501,7 +585,7 @@ on a busy Mac, closes nothing at first. The gateway keeps the address it read
 last, its ports and every connection on them, and Tailscale's line reads
 **Listening at** that address **· Tailscale did not answer, address read … ago**
 with the read's words, in the warning colour. The third such read in a row,
-about 75 seconds after the first, closes the ports as a signed-out Tailscale
+about 60 to 75 seconds after the first, closes the ports as a signed-out Tailscale
 does. Any read that Tailscale answers ends the hold: a good one goes back to
 **Listening at** alone, at the new address if it changed, and one with no
 address closes the ports at once. A hold never opens a port: with nothing
@@ -546,12 +630,14 @@ looks for this Mac at every one, at its `.local` hostname and at the devices
 Bonjour finds under this Mac's name, all at once: the one named exactly so, and
 up to 3 that Bonjour gave a number. The first to answer with this Mac's public
 key wins, and the app drops the others; a device Bonjour finds counts only at
-the panel port, 47821. When iOS refuses the app Bonjour as well as every
-address, the panel says Local Network access is off. Bonjour looks for 5
+the panel port, 47821. When no address answers with this Mac's key and iOS
+refused the Bonjour look or any one dial for Local Network access, the app says
+Local Network access is off; while you pair, that counts as no reply, and the
+checks for your answer go on until the request's deadline. Bonjour looks for 5
 seconds, or 30 while a dial on this Mac's network waits on iOS's Local
-Network prompt, and a look that finds
-no Mac ends only once that time is up. Pairing never uses Bonjour: it has the
-code you scanned. Each dial has 5 seconds to connect, except while iOS
+Network prompt, and a look that finds no Mac ends once that time is up, or
+sooner once Bonjour and every dial have ended. Pairing never uses Bonjour:
+it has the code you scanned. Each dial has 5 seconds to connect, except while iOS
 shows its Local Network prompt, which the app's first dial on this Mac's network
 raises: those dials wait up to 30 seconds for your answer. Every dial has 5
 seconds once a dial on this Mac's network has
@@ -559,13 +645,14 @@ connected, or iOS has refused one for Local Network access; until then, a look
 that finds no Mac takes up to 30 seconds. With Local Network access denied,
 the app says the access is off and points to Settings, Privacy & Security, Local
 Network. Once connected, this Mac sends the addresses it listens on, once every
-address it reads listens and a read gave its hostname, and the app saves them
+address it reads listens and, when one is on a local network, its latest read
+of the hostname succeeded, and the app saves them
 in place of those it had, so it learns an address that changed the next time it
 reaches this Mac at any of them. When no address answers
 with this Mac's public key, the app reads Mac not found, adds that on a guest or
 IoT Wi-Fi devices may not reach each other, so join the Mac's network or use
 Tailscale, keeps its pairing, shows Retry and Scan again, and looks again
-every 5 seconds; Retry looks at once. When this Mac no longer accepts this device (two connections in a row
+5 seconds after each look ends; Retry looks at once. When this Mac no longer accepts this device (two connections in a row
 closed before any reply, or the Mac answers "not paired"), the app says
 so, keeps its pairing and waits for Retry; only Scan again removes the pairing,
 since another device on the network can fake those closes. Only an address
@@ -577,12 +664,10 @@ Mac's key answering at one means the window is still open, and the checks go
 first to that address from then on; with none answering with its key, it reads
 as the Mac closing its window. A refusal at another address reads as Mac not
 found, unless every address and the hostname refused, which also reads as the
-window closed, as a refusal at a code's only address does. The app
-refuses a code drawn by an earlier release of the panel and asks you to update
-this Mac; a device paired before this release says an earlier version of the
-app paired it, so scan again. The gateway knows a paired device by
-the certificate it paired with alone, whatever address its requests come from. The gateway drops pairings made by
-a release before this one at its start; pair those devices again.
+window closed, as a refusal at a code's only address does. The gateway knows a
+paired device by the certificate it paired with alone, whatever address its
+requests come from. A device that pairs again with that certificate replaces
+its earlier pairing and ends the work it had under that pairing.
 
 A Forget that fails to save is retried every 10 seconds with mobile access
 suspended, and the row says how long it has been trying. Turning mobile access
@@ -603,58 +688,100 @@ pressed Reset is not paired.
 
 Turning the setting on or off takes effect as soon as it is saved.
 
-**Acting from the phone.** Tap a card in the app to open its tray: a sheet on
-iPhone, and the detail pane on iPad. The tray holds what the card's menu holds
-on the Mac, the link a drag makes there, and the card's listening ports:
+The app asks for Face ID, Touch ID or Optic ID each time it comes to the
+front, or for the passcode on a device without any of those set up: that
+unlocks the key that pairs it with this Mac. Five minutes without a touch locks
+it again, and its screen reads Mobile Access Locked until you unlock it. Each
+trip to the background locks it too, as when you switch apps or lock the
+device, and it asks again when you come back. While the app is in front, iOS
+does not dim or lock the screen.
 
-- A question's answers, one row each, or a reply field for an agent that is
-  neither waiting on you nor exited. Send types the reply into its pane,
-  followed by Enter.
-- Show on the Mac, which brings the pane forward in iTerm2.
-- Details.
+The unlock button sits under the lock message in the middle of the screen.
+Behind it, the app blurs the last session list and covers it with a light
+veil. You cannot tap the cards or read them with VoiceOver. The app keeps
+that snapshot in memory only. Before it has a list, it shows grey shapes.
+
+**Acting from the phone.** Tap a card to open its tray. On iPhone the sheet
+fits the message up to full height, then scrolls above the action bar. On
+iPad the same view opens in the right column. Use the up and down arrows
+to step through cards in list order with your search and filter applied.
+Each arrow dims at its end of the list. Tap the × to close.
+
+Under the session name, the tray shows the branch, model and context use
+that the Mac reports, even if the card hides the branch or model. The task
+title heads the message, followed by the last report, its age and progress
+when available. When the session asks a question, the question takes the
+title's place under a line such as “Waiting · Claude asks”.
+
+- Tap an answer under the question. Each row starts with the key the agent's
+  prompt takes for it. A multi-select has boxes to tick. A tap
+  ticks one on the phone and sends nothing, and Submit, or Next inside a set,
+  sends every ticked option in one answer and stays off until you tick one.
+  An option the agent recommends ends in a grey
+  "(Recommended)". A tapped row shows a spinner until the Mac takes the answer,
+  then a check. On iPhone the sheet closes once the Mac takes the answer to a
+  lone question or a set's Submit answers; a permission prompt's Yes or No, a
+  step inside a set and an answer the Mac refuses leave it open.
+- In the bottom bar, **Show on the Mac** brings the pane forward in iTerm2.
+  For an exited agent, **Resume** takes its place and Show moves to **More**.
+  **Open terminal**, **Camera** and **Send photo** appear where available.
+- Tap **Reply** on the right to write a message across one or more lines.
+  The up arrow turns orange when you enter text. It sends the text followed
+  by Enter. The composer closes when the Mac accepts it. A refusal leaves
+  the text in place and shows the reason. If a draft blocks the reply and
+  the session has a tmux pane, the terminal opens over the composer.
+  Reply is disabled for blocked and exited agents.
+- Under **Ports**, **Open** opens a listener in the Mac's browser. Hold
+  **Stop** to stop its process.
+
+Tap **More** (…) for the rest of the session's actions.
+
 - For a card partnered with another, Ask “partner” to review, while no task is
   open between the two and this card is not working, and Untie from “partner”.
 - Link to…, which lists the other top-level agent cards that can link. The tray
   leaves it out while the card cannot link, for example when Link cards is off
   in Settings.
-- Context for a Claude Code session: it reads what fills the context window on
-  the Mac and shows the total and each category under the tiles.
-- Resume for an exited agent, and the housekeeping commands its agent has:
-  `/compact` for Claude Code, Codex and omp, and `/rotate` for Claude Code.
-- `/clear` for Claude Code and omp, and Close. These two act only once you have
-  held the tile for a second: the tile reads Keep holding and fills while you
-  hold, and letting go sooner sends nothing. VoiceOver and Switch Control offer
-  each as an action that names what it does, such as Confirm: close this pane.
-- Under Ports, each port the session listens on, with Open, which opens it in
-  the Mac's browser, and Stop, held like Close, which stops the process.
+- Context reads what fills a Claude Code session's context window and shows
+  the total and each category in the message.
+- `/compact` for Claude Code, Codex and omp, and `/rotate` for Claude Code.
+- **/clear…** for Claude Code and omp, and **Close session…**. Each opens
+  a dialog naming the action and session. Confirm to send it or cancel
+  to leave the session alone.
 
-A plain terminal's tray offers Show on the Mac and Close only.
+A plain terminal offers Show on the Mac and, for a pane in this Mac's
+tmux, Open terminal. More offers only Close session. There is no Reply.
 
-Each request ends as a note at the foot of the screen, which VoiceOver reads
-out, under the name of the card it acted on:
+Each request shows a note at the foot of the screen, which VoiceOver reads
+out, under the name of the card it acted on, or under Settings, Panel,
+Accounts and the like for one made off a card. A settings save, Context, and
+the readings of the settings, History and Activity drop their note once the
+Mac takes them, and leave one only when they fail:
 
 | The note reads | What happened |
 |---|---|
 | `sending Close` | The request is on its way |
-| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before the action runs, so look at the Mac for the result. The note goes after 4 seconds |
-| `/compact not sent: it is waiting on you` | The Mac declined, in the words the panel uses for it |
+| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before most actions run, so look at the Mac for the result; an answer, such as Yes or an option, it confirms only once its keys are in the pane. The note goes after 4 seconds |
+| `/compact not sent: it is waiting on you`, `Yes not sent: another permission prompt stands now` | The Mac declined, in the words the panel uses for it |
+| `Yes may have happened: the phone can't read the Mac's answer (HTTP 504, "the answer was still being typed after 5 s").` | The Mac was still typing the answer's keys after 5 seconds, and goes on typing them. Look at the Mac |
 | `Play sounds failed on the Mac: could not save settings to …` | The Mac tried to save a setting and could not |
 | `Rebuild not sent: The Mac's panel is not running.` | The request never reached the panel, so nothing happened. Retry sends it again |
-| `Close not sent: The Mac's panel is not running. Hold Close again to send it.` | An action you hold, such as Close, `/clear`, Stop, Switch to or Update, never reached the panel. Its note offers no Retry, since only a hold sends it: hold the tile again |
+| `Close not sent: The Mac's panel is not running. Confirm Close again to send it.` | The request never reached the panel. Close and `/clear` require another confirmation in More. Stop, Switch to and Update require another hold. None offers Retry |
 | `Rebuild may have happened: The Mac did not reply before the connection deadline.` | No answer came that says what happened. Look at the Mac before you send it again |
 | `Close may have happened: phone access changed on the Mac.` | Mobile access changed on the Mac while the request was out, for example a Forget or a turn off. The Mac answers alike before and after the request starts, so look at the Mac first |
 
 A note other than an accepted one stays 12 seconds; tap a finished note to dismiss it.
 At most three show at once, the newest last.
 
-The gear at the top of the card list opens Settings: every row of the panel's
-settings sheet except Mobile access, each saved on the Mac as you change it,
-under a pinned card that redraws as you change what a card shows. When the phone
+The gear at the foot of the card list opens Settings. It shows every row of
+the panel's settings sheet except Mobile access and Uninstall. The Mac saves
+each change as you make it. The rows sit under a pinned card
+that redraws as you change what a card shows. When the phone
 cannot read the Mac's settings, the sheet says so and offers Read them again, and
 it lists any setting this Mac's release does not have as one the phone cannot read.
-Above the settings, Offers holds what the panel's foot offers on the Mac, each
-while the Mac offers it. Update to the release the panel found acts after a hold,
-as Close does. Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
+Above the settings, Offers holds the update to a newer release and the
+statusline and tab status offers from the panel's foot, each while the Mac
+offers it. Hold **Update** to install the release the panel found.
+Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
 tab status to the panel. Not now declines an offer, as the foot's does. Under On the Mac, History lists
 the conversations written to lately that have no card, and a tap opens one again
 in a new tab on the Mac; Activity shows the Mac's last seven days and each
@@ -663,14 +790,151 @@ iTerm2 draws it anew in every window, and two more rows open the repository and
 its releases on the Mac.
 
 Tap the limits card at the top of the list for Limits. While a stored account is
-active, each other account that needs no login offers Switch to, held like
-Close, which logs every Claude Code session in to it. Rename gives an account a
+active, each other account that needs no login offers **Switch to**.
+Hold it to log every Claude Code session in to that account. Rename gives an account a
 nickname, and an empty one goes back to its own name. While Claude Code uses a
 login no stored account holds, Add stores it. Read every account now reads each
 account's figures again.
 
-Uninstall and Mobile access stay on the Mac; every other action of the panel
-works from the phone.
+Uninstall, Mobile access, **Restore** and **Dismiss** for the windows iTerm2
+closed, running a project command from a card's chips or menu, **Auto-switch**,
+dragging cards into order, and Activity's **Uncached** and **+ cache** toggle
+stay on the Mac, with no control in the app.
+
+**A photo from the phone.** A paired device can send a photo to a Claude Code
+session on this Mac. **Send photo** in a card's tray, and the camera beside the
+terminal's composer, open **Take Photo** (on a device with a camera) and
+**Choose Photo**, under a **Full size** switch that is off each time the menu
+opens. The phone draws the photo again, turned upright, and encodes it as a
+JPEG with no metadata but its colour profile, so its location stays on the
+phone. With Full size off, it encodes at quality 0.5 and shortens the long
+side step by step from 2576 pixels down to 1024 until the photo fits in
+256 KiB, the most Claude Code takes from an `@` mention; past that it says to
+turn on Full size. With Full size on, the long side stays at most 2576 pixels
+and the phone lowers the quality step by step from 0.8 to 0.5 to fit in
+3 MiB, and past that says the photo is too large to send. The toast counts
+what has gone (`sending photo 40%`), then reads `photo typed; add your words
+and send`; the terminal shows the same words above its keys. The tray offers
+Send photo only where the Mac would type it, but the Mac reads the session
+again before it types, and its refusal is the one the toast shows. The gateway
+keeps the photo in
+`~/Library/Application Support/agents-sidebar/phone-photos`. For a photo of at
+most 256 KiB the daemon types `@"<path>"` and a space into the session's
+prompt, and Claude Code reads the image when you send the prompt. For a larger
+photo it pastes the path alone, as one bracketed paste, and Claude Code shows
+the image as `[Image #1]` as soon as it arrives. Neither presses Enter: add
+your words and send it from the Mac or with **Reply**. The Mac takes only a baseline JPEG with no
+metadata but a colour profile of at most 64 KiB, up to 3 MiB and 2576 pixels a
+side, one at a time per device, and refuses a photo, in the words the note shows, for:
+
+- a photo folder that already holds 2000 photos, or one this photo would take
+  past 1 GiB: `the Mac's photo folder is full`, until the oldest pass 7 days
+
+- a Codex or omp session, since no one has measured what `@` does there, or a
+  session on another machine, which cannot read a file on this Mac
+- a session waiting on you, exited, or with another program in front, one
+  whose process is no longer Claude Code, or one whose terminal the Mac could
+  not read right before it types
+- a session in tmux with `synchronize-panes` on, which would copy the path to
+  every pane of its window, or one whose tmux gave no answer for it
+  ([A waiting card](#a-waiting-card))
+- a prompt in vim mode's `NORMAL` mode: press `i` in the pane first. The Mac
+  refuses a reply there too, from the phone or the panel, since typed letters
+  would run as vim commands. The Mac reads the mode from the statusline bridge.
+  When the bridge's latest reading of the session names no mode (no bridge, no
+  reading since the session started, or vim mode off when the bridge read it),
+  the Mac refuses a photo while vim mode is on in Claude Code's settings or the
+  Mac cannot read those settings, and types a reply without that check. Those
+  settings are `~/.claude/settings.json`;
+  for a session started with `CLAUDE_CONFIG_DIR` set the Mac reads that file, not
+  the session's own. Claude Code reports a switch to `NORMAL` within about a
+  second, so the Mac can still type a photo sent in the second after Escape in
+  the pane, and its first characters run as vim commands
+
+A pane that closes in the moment before the stroke gets the photo refused as
+`the session has gone`, and the Mac keeps no copy. If iTerm2 does not confirm
+the stroke within 10 seconds, the note says the Mac's panel did not answer in
+time: look at the pane, since the path may be in the prompt. The Mac then
+keeps the photo until the 7-day sweep.
+
+If you submit a photo while Claude works, Claude Code queues the prompt.
+If Claude calls no more tools, the photo goes in a turn of its own when
+the running turn ends. Otherwise Claude gets the text without the photo
+at the next tool call. The gateway deletes the photo 7 days after it
+arrived. An image Claude received stays in the transcript after that.
+
+**[The camera](superpowers/specs/2026-12-10-phone-camera-loop-design.md).** Tap **Camera** in a local Claude Code card's tray to take a
+shot and see the answer on the phone. The card must offer **Send photo**
+and the session must be reporting to the camera. That takes a running mod
+with `mark_photo` registered. Link cards can stay off.
+
+Tap the name at the top to switch to another card. The shutter freezes the
+photo. **Draw** adds orange strokes. Tap **Text**, tap where the words
+go, type and tap **Done**. In **Text**, drag the words to move them or
+tap them to edit them. **Cancel** drops the edit. In **Draw**, a drag
+over the words draws a stroke unless you already have 12 text items.
+Then it moves the words. **Undo** removes the last stroke or text you
+added. **Retake** drops the shot.
+
+**Put in prompt** sends the JPEG, with your marks drawn in, to the card
+named at that tap. If the card can no longer take a shot, the button dims
+and the camera says why. **Full size** works as for **Send photo** and
+turns off again after each upload starts. The live view comes back at once.
+The shutter still works during an upload. The phone sends
+one photo or shot at a time. During either upload, **Put in prompt** dims
+and the camera says `Sending`. If you try **Send photo** from the tray
+during a shot upload, the phone says
+`Photo not sent: this phone is already sending a photo`.
+
+The strip follows the newest shot you haven't dismissed, even if you
+switch cards. **Terminal** opens that shot's session when the card has a
+tmux pane. On other cards use the terminal on the Mac.
+
+- **Sending** shows how much has gone. A refusal offers **Retake**.
+  The Mac refuses a shot with `the Mac's photo folder is full` if it
+  already holds 2,000 shots or the new shot would take them past 1 GiB.
+  If the strip says the shot may be in the prompt, look in the terminal
+  before trying again. **Send** stays dimmed while the Mac is unsure.
+- **In the prompt** means you still need to submit it. Add any words in
+  the terminal. Tap **Send** on the strip or press Enter at the Mac or
+  in the phone's terminal. **Send** presses Enter once. It submits
+  whatever the prompt holds, even if you changed or removed the shot.
+- **Send** dims while Claude works, waits on
+  you or has another program in front. It also dims in vim NORMAL mode
+  or when the Mac cannot tell whether Claude is working.
+- If you submit a shot while Claude works, it waits in Claude Code's
+  queue. The strip says
+  `Queued behind Claude's turn; it goes when the turn ends. If it does not, look at the terminal`.
+  If Claude calls no more tools, the shot goes in a turn of its own.
+  If Claude calls a tool, the running turn gets the text without the
+  photo. No new turn starts. The strip says
+  `Stopped: Claude took it mid-turn without the photo; look at the terminal`.
+  Tap **Terminal** to see what Claude did.
+- Under **Claude is looking**, `Sent 4 s ago` counts from the start of
+  the turn. The answer card counts from the start of the upload. If
+  Claude needs an answer from you, the strip says so. **Stopped** gives the
+  reason. The strip also says when the session ends or disappears.
+  If the session stops reporting or the Mac loses track of the shot,
+  follow the turn in the terminal.
+
+Once the Mac accepts **Send**, the key stays dimmed until the Mac reports
+the shot or 10 seconds pass. Before typing Enter the Mac reads the pane
+again, just as it does before typing a photo's path. A question may have
+opened, or the Mac may be unable to read the terminal or the prompt's vim
+mode. It can refuse even where Enter at the Mac would land. By then the
+phone has its reply, so that refusal appears only in `daemon.log`. If the
+strip still says **In the prompt**, check the pane. **Reply** and the
+slash commands in **More** type without that extra read.
+
+The answer appears over the live view. Tap **Retry** if the phone could
+not read it. **Open photo** shows the full text the phone received and
+the shot with Claude's white marks. If the phone shows only part of the
+text, read the rest in the terminal. **Save** asks for permission to add
+the marked shot to your photo library. Tap **Back to camera** for the
+live view. Swipe the answer down to
+dismiss it. The camera keeps the last 8 shots, including dismissed ones.
+The oldest goes first. Closing the camera clears its shots from the screen.
+Look in the terminal for an answer that comes later.
 
 ## Sessions on another machine
 
@@ -723,10 +987,16 @@ of this holds:
 Otherwise the card shows no buttons and says `Answer in the pane:` with the
 reason, a banner posted then has none either, and nothing is typed: a
 banner's button that arrives after the checks stop holding is logged in
-`daemon.log` as `typing refused`. The third check needs
+`daemon.log` as `answer refused`. The third check needs
 the other machine's prompt to set a title. On a shell that sets none the
 mark stays after the agent dies, and an answer's key can then land on that
 shell's prompt line: a single key with no Enter, so nothing runs.
+
+In a tab of iTerm2's tmux integration, an answer is also refused while the
+pane's `synchronize-panes` is on, asked over that tab's tmux connection
+([A waiting card](#a-waiting-card)). Plain tmux on the other machine the Mac
+cannot ask: while `synchronize-panes` is on there, an answer's key reaches every
+pane of that window.
 
 A reply and a slash command from the card's menu are refused on a remote
 card: `replies do not reach a remote session yet`. Resume is never offered
@@ -924,7 +1194,8 @@ A card name too long for its row fades out at the edge. Every few seconds it
 slides left to show its end, and its start comes back in from the right. It
 stays still when Reduce motion is on in macOS accessibility settings.
 In the narrowest panel it shows its end after an ellipsis instead ([A narrow
-panel](#a-narrow-panel)).
+panel](#a-narrow-panel)). Under Task first, a card at full width ends the
+session's name on its top line in an ellipsis instead.
 
 Every other line a card cuts at its edge, the task, the last report, the
 branch line, a shell's command, a teammate's line, moves the same way while
@@ -975,10 +1246,13 @@ but no buttons under them: omp draws its own prompts, so you answer in omp.
 An omp session without the extension reports only that it waits, so its card
 shows no question.
 
-A Codex session with Auto-review on (`approvals_reviewer = "auto_review"`)
-does not wait on you while its reviewer rules on a shell command: the card
-stays working. A request for any other tool shows as waiting there too, even
-when the reviewer answers it.
+A Codex session whose approval policy is `never` does not wait on you, since
+Codex asks nobody and a call that needs approval fails instead, so the card stays
+working. A Codex session with Auto-review on (`approvals_reviewer =
+"auto_review"`) does not wait on you while its reviewer rules on a shell
+command either. A request for any other tool shows as waiting only once it
+has stayed open 12 s, since the reviewer rules on most within seconds. A
+request from a machine whose clock runs ahead of this Mac's shows at once.
 
 Under a question the card lists its options, a button each. The one the agent
 suggests, whose label ends in "(Recommended)", is tinted green. Clicking one types
@@ -1013,6 +1287,77 @@ terminal, and its numbers would flip them, so tick in one place. A Codex card
 shows these options without boxes; answer it in the terminal. Under Name first, a
 card that asks drops its task line, model line and folds, so its height barely
 moves; under Task first only the folds go. They come back once you answer.
+
+After a click, the card's buttons stay greyed until the daemon answers it, so a
+second click does nothing, and a set shows its next step only once the keys of
+this one are in the pane. When the daemon types nothing for a click, the card
+says why under it for four seconds: `not answered:` and the reason, such as
+`another question stands now`, and its buttons come back on the step you
+clicked. When the question was already answered from a card, the phone's or
+another panel's, the card stays spent. When another card moved a set on, the
+card moves to the step the set waits on. When only some of the
+keys went in, for example because the pane closed while the daemon typed them, the
+card says `not answered:` and how many did, and keeps its buttons spent: answer
+the rest in the terminal. When the keys are still going into the pane after 5
+seconds, the daemon lost its connection to iTerm2 while it typed, or the panel
+lost its connection to the daemon before the reply, the card says `answer
+unconfirmed:` and keeps its buttons spent; look at the pane. A click from the
+phone or another panel that arrives while an earlier one is still typing into
+the same pane waits for it, so a set's steps never mix their keys. When the
+question on the card closes or another takes its place, the card drops the old
+one's line and stops waiting on its click, so the new question's buttons work
+at once and the late reply puts nothing under it.
+
+Claude Code holds a question or a permission prompt while its prompt box has
+text you have not sent, and a key typed then goes into that text. While that
+session's prompt holds unsent text, the daemon types nothing for an answer
+from a Claude card, from the phone or from a banner's button, nor for
+Cmd+Enter on the card. This also applies to the Mac card's `/compact`,
+`/rotate`, `/clear` and project slash commands, to a phone reply or command
+and to Reply on a finished turn's banner. None of them sends the draft.
+On the Mac, the pane comes forward when you answer from a card, press
+Cmd+Enter, choose a command or use a banner's button or Reply.
+On the phone, the card opens its terminal if the session runs in the Mac's
+tmux. Otherwise you see only the refusal.
+An answer, reply or command from the phone leaves the Mac's focus alone.
+
+For a command, the Mac card shows `not sent: Claude Code holds this until
+its prompt's unsent text is sent, cleared or stashed (Ctrl+S)` for four seconds.
+For an answer, the card says `not
+answered: Claude Code holds this until its prompt's unsent text is sent, cleared
+or stashed (Ctrl+S)`, and its buttons come back: send, clear or stash the text
+in the terminal, then click again. If you send the text while a question or
+permission prompt is open, Claude Code queues it. The card keeps showing the
+prompt and stays blocked. If you dismiss a question or permission prompt
+with Esc, the card clears it about a second later, with Code Mode on or off.
+
+When unsent text stops a banner's button or Reply, the
+panel posts another banner in its place that says the same and has no
+buttons, unless you are looking at that session. A click brings the session forward.
+A banner button types nothing after the agent exits or stops waiting
+on that same question.
+
+Only the session itself can see its prompt box, so the panel's plugin
+reports it from inside the session. A session with
+no such report gets no check, and a click there types its keys into the unsent
+text: a session started before the install (run `/reload-plugins` there), a
+Claude Code too old to run the plugin's mod or with mods turned off, and a
+session on another machine. For an answer, `daemon.log` then gets `answer`,
+the session and `no draft report`.
+
+The daemon types nothing into a pane in tmux while `synchronize-panes` is on
+for it, since tmux would copy every key to the other panes of its window.
+iTerm2's own broadcast input the daemon turns off for each key it types, but
+tmux's it cannot. The card says `not answered: tmux would copy the keys to every
+pane of its window: synchronize-panes is on`; turn the option off in tmux and
+click again. The daemon asks tmux right before it types, for a pane of iTerm2's
+tmux integration (`tmux -CC`) and for a session with plain tmux in front. When
+tmux gives no answer for the pane, as for a server started with `-S` outside
+your own tmux folder, the daemon types nothing either, and the card says `not
+answered: tmux's synchronize-panes could not be read:` and why. The same holds
+for a photo from the phone, whose note shows the reason, and for a reply, a
+slash command and resuming an exited agent, which show nothing on the card: `daemon.log` gets
+`typing refused` and the reason.
 
 A card that asks holds still under the pointer. An update that would move it,
 a card above it growing or the order changing, waits until the pointer leaves
@@ -1140,19 +1485,19 @@ still gets one, since that is exactly when you can't see it.
 
 A session has one banner at most, and going back to work takes it down, as
 does closing the session. A click brings the session forward; when it sits in
-a hotkey window that has rolled away, the panel presses that window's hotkey
-first, read from the profile that owns it (System Events needs leave to send
-keys). A hotkey that is a double-tapped modifier alone has no key to press,
-and the log says so. Banners need the app that `install.sh` builds. A
+a hotkey window that has rolled away, the panel presses the hotkey first, as
+[Focus](#focus) describes (System Events needs leave to send keys). Banners
+need the app that `install.sh` builds. A
 banner plays no sound of its own; the sound switches are separate. A session
 waiting on something other than a question or a tool it wants to run says it
 "needs you".
 
 macOS shows a single action inline and folds two or more into an Options menu,
 so a question is always a menu. The banner sends keystrokes only while its question is still open, so a prompt you already answered in the
-terminal gets nothing. A Reply to a finished turn types nothing once the
-session waits on you, its agent has exited, or another program is in front of
-its agent. omp sessions get
+terminal gets nothing, and none while a Claude session's prompt holds unsent
+text ([A waiting card](#a-waiting-card)). A Reply to a finished turn types nothing once the
+session waits on you, its agent has exited, another program is in front of
+its agent, or tmux would copy it to other panes ([A waiting card](#a-waiting-card)). omp sessions get
 no banner from the panel, since omp posts its own.
 
 ## A finish you have not seen
@@ -1237,6 +1582,21 @@ move. Go back once it resumes sits under it and hides while Bring it forward
 is off.
 It only goes back if you are still on the session it brought you to. If you
 moved somewhere yourself, you stay there. Blocks in a row unwind in order.
+
+Like a banner click, a click on a card, a tap on the phone or a `focus` through
+`/action` presses a hidden hotkey window's key first, but only if its profile
+auto-hides and iTerm2 last reported that the window resigned key, so it never
+hides the window you are in. Bring it forward presses it the same way. The
+press also needs exactly one profile with a hotkey: with more than one, the panel
+cannot tell which owns the window and presses nothing, and `daemon.log` says
+`hotkey skipped` with `multiple hotkey profiles`. A hotkey that is a
+double-tapped modifier alone has no key to press, and the log says
+`hotkey window hidden and no profile hotkey to press`.
+
+A click on the card of the session you are already in leaves the keyboard in
+the panel: click the pane before you type. iTerm2 moves the keyboard to a
+session only when its tab's active session changes, and its API has no request
+that hands it back to the one already active.
 
 ## Plain terminals
 
@@ -1370,11 +1730,18 @@ The whole message is in the daemon's log under Scripts > Manage > Console.
 ## Uninstalling
 
 Choose **Uninstall the panel…** at the bottom of Settings. It names the
-panel, hooks, settings and state it removes; the checkout stays. It also
+panel, hooks, settings and state it removes, and on a Mac with the phone
+gateway also the gateway, the photos phones sent and the paired devices; the
+checkout stays. Under `~/Library/Application Support/agents-sidebar`,
+`phone-photos` holds the photos and `phone-shots` the camera shots. Both
+stay when `Library`, `Application Support` or `agents-sidebar` is a link, is not a
+folder or is not yours, and the uninstall says so. It also
 counts the saved account logins it deletes, including those that need a new
 login. **Keep my account logins** starts off. Turn it on to keep
 `~/.config/agents-sidebar/accounts.json` and its Keychain items; the message
-changes to say the logins stay. The other panel data still goes.
+changes to say the logins stay. The other panel data still goes, the pairings
+and this Mac's phone key with it, so every device pairs again after a
+reinstall.
 Choose **Uninstall** to confirm, or **Cancel** to return. Escape or a
 click outside the confirmation also cancels before you submit.
 
@@ -1387,8 +1754,11 @@ You can also run `agents-sidebar uninstall`. Running the command confirms
 the removal; it asks nothing else and works without a running daemon.
 It deletes saved logins by default. Run `agents-sidebar uninstall --keep-accounts`
 to keep them, or `./uninstall.sh --keep-accounts` from the checkout.
-It prints the checkout path and a quoted command to delete it. See
-[what uninstall removes and keeps](integrations.md#uninstall).
+It prints the checkout path and a quoted command to delete it. When launchd
+still has the phone gateway loaded 10 seconds after the uninstall stops it, the
+uninstall leaves the gateway's files, the photos, the pairings, the phone key
+and `gateway.log` for another uninstall, says what it left, and exits with
+status 1. See [what uninstall removes and keeps](integrations.md#uninstall).
 
 Uninstall, like install, takes an `apiKeyHelper` the panel once put in
 `~/.claude/settings.json` out of it, and leaves another tool's there and says
@@ -1413,6 +1783,10 @@ forward:
 | Claude Code | `claude --resume <conversation id>` |
 | Codex | `codex resume <conversation id>` |
 
+Resume on an exited card uses the pane's existing shell. When you reopen
+a session from History instead, the panel starts a login shell in the
+session's folder even if iTerm2's default profile runs a command such as tmux.
+
 A cs session needs a cs with `--resume`, which `cs --help` lists. A cs
 without it prints `Unknown session command: --resume` and opens nothing.
 Type `cs .` at that prompt instead. It asks whether to continue, and Enter
@@ -1424,6 +1798,78 @@ before its first reply has nothing to resume), and it is not open in another pan
 a click it stays away until the agent reports again, or for a minute if the
 pane comes back to its prompt without one. An agent
 that ends with `/exit` leaves no card behind, and omp sessions have no Resume.
+
+## Restoring the windows iTerm2 closed
+
+The daemon keeps the layout of every window in `layout.json`, beside its
+status files, and writes it again whenever a window, tab, split or pane size
+changes. A window you close stays in the file for 15 seconds more, so a quit,
+which closes the windows one after another before the daemon stops, leaves
+every one of them saved. It keeps each window's frame, its tabs in order,
+each tab's splits, and each pane's size in cells and directory. For a pane
+that runs Claude Code or Codex, a cs session included, it also keeps the
+conversation. It leaves out the tabs of iTerm2's tmux integration and the
+hotkey window: tmux keeps its own windows, and iTerm2 makes the hotkey window
+again. It keeps a pane on another machine (`ssh`, `et`) as a shell in its
+directory on this Mac. A tab with a maximized pane keeps the splits the file
+held for all its panes, with the folder and conversation the maximized pane
+has now. If you maximized the pane before the daemon ever saved
+the tab whole, the daemon keeps that pane alone and says so once in
+`daemon.log`.
+
+When iTerm2 quits or crashes with windows open, the daemon goes with it. At
+its next start it compares the saved windows with what iTerm2 has open. A
+window none of whose panes is open now closed with iTerm2, and the foot of
+the panel offers it, for example **6 sessions in 2 windows were open when
+iTerm2 closed**, with **Restore** and **Dismiss**. Nothing opens before the
+click. A window with one pane still open is not offered, so a daemon restart
+while iTerm2 runs, as after an update, offers nothing. The offer lasts
+through another restart until you click a button. Either button takes it
+away, along with its windows' entries in `layout.json`, so no later start
+offers them again, and the daemon refuses a second click. Each button names
+the offer the panel showed; if another offer stands by the time of the click,
+the daemon refuses it, the panel says so, and its next frame shows the offer
+that stands. When the daemon cannot take the windows out of `layout.json`, it
+refuses the click with the error, opens nothing, and keeps the offer. When it
+cannot write the offer at start, it says so once in `daemon.log`, keeps the
+closed windows in `layout.json`, and tries again at each rebuild until the
+write lands. iTerm2's own window restoration is neither read nor changed.
+
+Restore opens each window again in saved order. It makes the tabs, splits
+each tab and sizes each pane as saved. Each pane starts a login shell in
+its own directory even if iTerm2's default profile runs a command such as
+tmux. Restore moves the window to its frame when a display still shows the
+frame's middle. Otherwise iTerm2 places it. A pane that ran an agent gets the command Resume
+types ([Resuming an exited agent](#resuming-an-exited-agent)) once its shell
+is up. Every other pane is a shell in its directory. The restored agents get
+their cards through their hooks, as any new session does.
+
+A pane that ran an agent stays a shell when:
+
+| The panel says | Why |
+| --- | --- |
+| its directory is gone | the directory no longer exists; the pane opens in your home folder instead, and so does a plain shell whose directory no longer exists |
+| no conversation to resume | the agent had published no conversation id |
+| its conversation saved no transcript | the agent never saved a reply, so there is nothing to resume |
+| its conversation is open in another pane | the conversation already runs in a pane |
+| an earlier pane of this restore resumed its conversation | two panes held one conversation; the first resumes it |
+| no shell prompt after 10 s | the pane's shell took longer than 10 seconds to start, so the daemon typed nothing |
+| typing refused | the daemon's typing rules turned the keys down |
+| typing failed: the error | iTerm2 failed to type into the pane, for example because it closed |
+
+Afterwards the offer says how many windows and panes opened, how many agents
+resumed, and each pane left a shell with its reason. `daemon.log` gets the
+same lines. If iTerm2 refuses a window, a split or a frame, the restore stops
+there and says so. Every pane that opened before it stays, counts in the
+answer, and gets its resume command.
+
+The daemon renames a `layout.json` or `closed-layout.json` it cannot read
+whole with a `.bad` suffix, names it once in `daemon.log`, and offers
+nothing from it. Restore brings back no scrollback, pane titles, profiles
+other than the default, badges, or the Space a window was on. The panel never
+offers a window you closed while iTerm2 kept running, unless iTerm2 or the
+daemon stopped within 15 seconds of the close: after that, `layout.json` no
+longer holds it.
 
 ## History
 
@@ -1493,7 +1939,9 @@ right end while the pointer or the keyboard focus is on it. While the tab opens,
 entry reads "opening…" and takes no click for fifteen seconds, or until the
 daemon refuses; a refusal shows on its own line under the entry.
 
-Resume opens a new tab in the entry's directory and, once its shell is up, types
+Resume opens a new tab with a login shell in the entry's directory, even
+if iTerm2's default profile runs a command such as tmux. If no window is
+open, the panel opens one. Once the shell is up, the panel types
 `cs . --resume` for a cs session or `claude --resume <conversation id>` for
 anything else. `cs . --resume` reopens the session's recorded conversation
 without asking, and needs a cs with the flag, as on a card (see [Resuming an

@@ -15,21 +15,22 @@ final class PanelCapture: XCTestCase {
         ("locked", ["CAPTURE_SCREEN": "locked"]),
         ("unlockAgain", ["CAPTURE_SCREEN": "unlockAgain", "CAPTURE_DETAIL": "Face ID did not match."]),
         ("panel", ["CAPTURE_SCREEN": "panel"]),
-        ("waiting", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "beacon"]),
-        ("working", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "token-parser"]),
-        ("done", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "cinder"]),
-        ("idle", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "ember"]),
+        // waiting, ledger and unreadableLead open their tray by a tap on their card, once the card is read on the list.
+        ("waiting", ["CAPTURE_SCREEN": "panel"]),
+        ("working", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "token-parser"]),
+        ("done", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "cinder"]),
+        ("idle", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "ember"]),
         ("limits", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "limits"]),
-        ("mate", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "auth"]),
-        ("stale", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "beacon", "CAPTURE_STATUS": "stale"]),
+        ("mate", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "auth"]),
+        ("stale", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "beacon", "CAPTURE_STATUS": "stale"]),
         ("unreachable", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "limits", "CAPTURE_STATUS": "unreachable"]),
-        ("shell", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "zsh-1"]),
-        ("unknown", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "relay"]),
-        ("exited", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "old-api"]),
-        ("long", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "billing-ledger"]),
-        ("ledger", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "ledger"]),
-        ("unreadablePick", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "ghost"]),
-        ("unreadableLead", ["CAPTURE_SCREEN": "panel", "CAPTURE_PICK": "vault"]),
+        ("shell", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "zsh-1"]),
+        ("unknown", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "relay"]),
+        ("exited", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "old-api"]),
+        ("long", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "billing-ledger"]),
+        ("ledger", ["CAPTURE_SCREEN": "panel"]),
+        ("unreadablePick", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "ghost"]),
+        ("unreadableLead", ["CAPTURE_SCREEN": "panel"]),
         ("relocked", ["CAPTURE_SCREEN": "panel", "CAPTURE_STATUS": "relocked"]),
         // The list scrolled to its end, where the resting cards and the shells are.
         ("listEnd", ["CAPTURE_SCREEN": "panel"]),
@@ -50,8 +51,8 @@ final class PanelCapture: XCTestCase {
         frame["terminal_background"] = background
         let frameJSON = String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys]), as: UTF8.self)
         try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
-        // CAPTURE_ONLY, a comma-separated list of screen names, photographs those alone.
-        let only = environment["CAPTURE_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
+        // CAPTURE_ONLY, a comma-separated list of screen names, photographs those alone; empty or unset, every screen.
+        let only = environment["CAPTURE_ONLY"].flatMap { $0.isEmpty ? nil : Set($0.split(separator: ",").map(String.init)) }
         for (name, screen) in Self.screens where only?.contains(name) ?? true {
             let app = XCUIApplication()
             app.launchEnvironment = screen.merging(["CAPTURE_FRAME": frameJSON, "CAPTURE_NOW": Self.now]) { $1 }
@@ -117,9 +118,11 @@ final class PanelCapture: XCTestCase {
                           "a logged-out account does not say so")
             XCTAssertTrue(app.staticTexts["plan usage used up, on reserve"].exists, "Codex on its reserve does not say so")
         case "unreadableLead":
+            let card = cardOnList("vault", in: app)
             XCTAssertTrue(app.staticTexts["vault is waiting on you"].waitForExistence(timeout: 10),
                           "an unreadable lead waiting on you has no card")
             XCTAssertTrue(app.staticTexts["The phone can't read what it asks."].exists)
+            openTray(card, in: app)
         case "relocked":
             // The lock took the refusal with it: the frame read after it is current, with no notice.
             XCTAssertTrue(any("pairing.outcome.paired").waitForExistence(timeout: 10), "relocked drew no list")
@@ -127,13 +130,19 @@ final class PanelCapture: XCTestCase {
             XCTAssertFalse(app.staticTexts["A refused frame."].exists, "a refusal's notice outlived the lock")
         case "waiting":
             // The answers are shown, not pressed: VoiceOver reads each option as text.
+            let card = cardOnList("beacon", in: app)
             let answers = app.descendants(matching: .any).matching(identifier: "panel.answer")
             XCTAssertTrue(answers.firstMatch.waitForExistence(timeout: 10), "waiting shows no answers")
-            XCTAssertEqual(answers.allElementsBoundByIndex.map(\.label), ["Yes", "No"])
+            // Other waiting cards show their answers too: the card's own are those inside its frame.
+            let own = answers.allElementsBoundByIndex.filter { card.frame.contains($0.frame) }
+            XCTAssertEqual(own.map(\.label), ["Yes", "No"])
             XCTAssertEqual(app.buttons.matching(identifier: "panel.answer").count, 0)
+            openTray(card, in: app)
         case "ledger":
+            let card = cardOnList("ledger", in: app)
             XCTAssertTrue(app.staticTexts["ledger-docs is waiting on you"].waitForExistence(timeout: 10),
                           "an unreadable teammate waiting on you is not said on its lead")
+            openTray(card, in: app)
         case "unreadablePick":
             let notice = "The Mac lists this session but the phone can't read it. Expected one of working, blocked, "
                 + "idle, unknown, exited at live event field groups[0].rows[11].state. Received \"sleeping\"."
@@ -146,9 +155,32 @@ final class PanelCapture: XCTestCase {
             XCTAssertTrue(any("panel.unreachable").waitForExistence(timeout: 10), "an unreachable Mac is not said")
             XCTAssertTrue(any("panel.scanAgain").exists, "an unreachable Mac offers no Scan again")
         default:
-            // A picked session or Limits: on iPhone it is pushed over the list, so the list's elements are gone.
+            // Limits is pushed over the list on iPhone, so the list's elements are gone; a session's tray is a sheet.
             break
         }
+    }
+
+    /// The list's card named `name`, swiped into view: the list builds only the cards near the screen.
+    @MainActor
+    private func cardOnList(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        let card = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "panel.sessionCard",
+                                                    name + ", ")).firstMatch
+        let list = app.scrollViews.firstMatch
+        var swipes = 0
+        while !onScreen(card, in: app) && swipes < 8 {
+            list.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+        XCTAssertTrue(onScreen(card, in: app), "\(name)'s card never came into view")
+        return card
+    }
+
+    /// Taps `card` and waits for its tray, as a thumb opens it.
+    @MainActor
+    private func openTray(_ card: XCUIElement, in app: XCUIApplication) {
+        card.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "tray").firstMatch.waitForExistence(timeout: 10),
+                      "\(card.label) opened no tray")
     }
 
     /// What VoiceOver reads on a panel screen: each card's and the limit card's label on the list, and every labelled

@@ -75,7 +75,7 @@ async def test_presence_hears_a_pending_request_by_label_and_number_and_never_th
         offer = access.pair(code, "s" * 22, record_for(env).record.certificate, "Work iPhone", "127.0.0.1")
         pending = {"label": "Work iPhone", "number": offer.number}
         # Presence hears each change a turn of the loop or more after the row made it, so it is waited for.
-        await settled(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 1, env.switch.rev, pending))
+        await settled(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 3, env.switch.rev, pending))
         assert code not in phone_gateway.presence_message(env.switch.state()).decode()
         # The request stays allowed, and its notice gone, for as long as its records write takes.
         started, release = threading.Event(), threading.Event()
@@ -92,7 +92,7 @@ async def test_presence_hears_a_pending_request_by_label_and_number_and_never_th
         assert env.row()["window"]["request"]["state"] == "allowed"
         release.set()
         await settled(lambda: env.row()["phones"] != [])
-        await settled(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 1, env.switch.rev, None))
+        await settled(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 3, env.switch.rev, None))
 
 
 JSON = "application/json"

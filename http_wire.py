@@ -45,14 +45,20 @@ class RequestRefused:
     response: bytes
 
 
-def parse_request(raw):
+def body_limit(method, target):
+    """The most body bytes any request may declare, whatever its line says."""
+    return REQUEST_BODY_LIMIT
+
+
+def parse_request(raw, ceiling_of=body_limit):
     """Raw request head -> (method, target, length or DeclaredLengthRefusal).
 
     An absent Content-Length means 0. A single value must contain only ASCII
     digits after surrounding spaces are stripped; anything else, including
-    duplicate headers, gives MALFORMED. A value over REQUEST_BODY_LIMIT gives
-    TOO_LARGE, checked before integer conversion. Otherwise the length is an
-    int from 0 through REQUEST_BODY_LIMIT.
+    duplicate headers, gives MALFORMED. A value over `ceiling_of(method,
+    target)` (REQUEST_BODY_LIMIT, unless a listener names another ceiling for
+    a route) gives TOO_LARGE, checked before integer conversion. Otherwise the
+    length is an int from 0 through that ceiling.
 
     (None, None, 0) for anything that is not a request line. WebKit is not the
     only thing that can reach this port -- a stray TLS handshake or a port
@@ -74,15 +80,15 @@ def parse_request(raw):
     if len(lengths) > 1 or (lengths and not lengths[0].isdigit()):
         return (method, target, DeclaredLengthRefusal.MALFORMED)
     digits = lengths[0].lstrip(b"0") if lengths else b""
-    maximum = str(REQUEST_BODY_LIMIT).encode()
+    maximum = str(ceiling_of(method, target)).encode()
     # int() rejects more than 4300 digits on Python 3.10.7+, which a 16 KiB head can contain.
     if len(digits) > len(maximum) or (len(digits) == len(maximum) and digits > maximum):
         return (method, target, DeclaredLengthRefusal.TOO_LARGE)
     return (method, target, int(digits or b"0"))
 
 
-async def read_head(reader: asyncio.StreamReader) -> RequestHead | RequestClosed:
-    """Read a capped head within its deadline -> RequestHead, or a silent close."""
+async def read_head(reader: asyncio.StreamReader, ceiling_of=body_limit) -> RequestHead | RequestClosed:
+    """Read a capped head within its deadline -> RequestHead, or a silent close. `ceiling_of` as parse_request's."""
     try:
         head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=REQUEST_SECONDS)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError,
@@ -90,16 +96,18 @@ async def read_head(reader: asyncio.StreamReader) -> RequestHead | RequestClosed
         return RequestClosed()
     if len(head) > REQUEST_HEAD_LIMIT:
         return RequestClosed()
-    method, target, length = parse_request(head)
+    method, target, length = parse_request(head, ceiling_of)
     if method is None:
         return RequestClosed()
     return RequestHead(method, target, head, length)
 
 
-async def read_body(reader: asyncio.StreamReader, length: int) -> bytes | RequestClosed:
-    """Read a validated, capped length within its deadline -> body bytes, or a silent close."""
+async def read_body(reader: asyncio.StreamReader, length: int, seconds=None) -> bytes | RequestClosed:
+    """Read a validated, capped length within `seconds`, REQUEST_SECONDS unless a route names more -> body bytes,
+    or a silent close."""
+    seconds = REQUEST_SECONDS if seconds is None else seconds
     try:
-        return await asyncio.wait_for(reader.readexactly(length), timeout=REQUEST_SECONDS) if length else b""
+        return await asyncio.wait_for(reader.readexactly(length), timeout=seconds) if length else b""
     except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionResetError):
         return RequestClosed()
 

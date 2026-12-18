@@ -38,8 +38,9 @@ turning it on changes the message to say the logins stay.
 From a terminal, run `agents-sidebar uninstall --keep-accounts`, or
 `./uninstall.sh --keep-accounts` from the checkout. The flag keeps the same
 store and Keychain items, and the command reports where they remain. The
-panel's settings, state and other data still go, including account locks.
-A later install can read the saved logins again.
+panel's settings, state and other data still go, including account locks,
+the paired devices and this Mac's phone key, so every device must pair again
+after a reinstall. A later install can read the saved logins again.
 
 Either way, uninstall takes an `apiKeyHelper` the panel once put in
 `~/.claude/settings.json` out of it, as install does. Another tool's
@@ -104,6 +105,9 @@ write, the panel puts the old login back and says so.
 
 Under the active account's bars, one line says where the last switch went, why,
 and how long ago. A chip marks a switch the panel made on its own.
+
+A paired iPhone or iPad can switch, add and rename accounts and read them all
+again too, from its Limits ([docs/usage.md](usage.md#mobile-access)).
 
 ## Switching on its own
 

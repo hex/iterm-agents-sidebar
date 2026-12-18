@@ -19,7 +19,12 @@ elif [ $# -ne 0 ]; then
 fi
 
 if [ -t 1 ]; then green=$'\e[32m'; yellow=$'\e[33m'; dim=$'\e[2m'; off=$'\e[0m'; else green=""; yellow=""; dim=""; off=""; fi
-tilde() { printf '%s' "${1/#$HOME/~}"; }
+tilde() {
+  case "$1" in
+    "$HOME"|"$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
 line() { printf '  %s %s%-11s%s %s\n' "$1" "$dim" "$2" "$off" "$3"; }
 ok()   { line "${green}✓${off}" "$1" "$2"; }
 skip() { line "${dim}-${off}" "$1" "$2"; }
@@ -38,12 +43,14 @@ gateway_target="gui/$UID/$gateway_label"
 booted_out=0
 launchctl bootout "$gateway_target" 2>/dev/null && booted_out=1
 gone=0
+config_dir="$HOME/.config/agents-sidebar"
+status_dir="$HOME/.claude/agents-sidebar-status"
 for _ in $(seq 100); do
   if ! launchctl print "$gateway_target" >/dev/null 2>&1; then gone=1; break; fi
   sleep 0.1
 done
 if [ "$gone" = 0 ]; then
-  warn gateway "$gateway_label still loaded 10 s after its bootout; its files are left for another uninstall"
+  warn gateway "$gateway_label still loaded 10 s after its bootout; leaving its files, the photos, the paired devices, this Mac's phone key and gateway.log for another uninstall"
 elif [ "$booted_out" = 1 ] || [ -f "$gateway_plist" ] || [ -e "$share_dir/python" ] || [ -e "$share_dir/gateway" ]; then
   rm -f "$gateway_plist"
   rm -rf "$share_dir/python" "$share_dir/gateway" "$share_dir/link"
@@ -52,39 +59,37 @@ else
   rm -rf "$share_dir/link"
   skip gateway "not installed"
 fi
+# The photos paired devices sent, which only the gateway writes: left with its
+# files while it may still run. Removed only along real folders of this user,
+# as the gateway reaches them: through a link, rm -rf would delete whatever the
+# link leads to.
+photos_root="$HOME/Library/Application Support/agents-sidebar"
+if [ "$gone" = 1 ] && { [ -e "$photos_root" ] || [ -L "$photos_root" ]; }; then
+  real=1
+  for part in "$HOME/Library" "$HOME/Library/Application Support" "$photos_root"; do
+    if [ -L "$part" ] || [ ! -d "$part" ] || [ ! -O "$part" ]; then real=0; fi
+  done
+  if [ "$real" = 1 ]; then
+    rm -rf "$photos_root"
+  else
+    warn photos "$(tilde "$photos_root") is reached through a link or is not yours; left in place"
+  fi
+fi
 
 # The daemon: nothing relaunches it, so stopping the python process is the end
-# of it. iTerm2 starts it through ~/.config/iterm2/AppSupport, a link to its
-# Application Support folder, so the pattern is the part both paths share,
-# and the script's path must be this HOME's stub by one of the two: a daemon
-# of another HOME, or of a HOME inside this one, is not this install's. A
-# daemon an Update restarted runs this checkout's sidebar.py instead, the file
-# the stub runs: the restart execs the daemon's argv, and the stub's runpy put
-# sidebar.py in the stub's place there; its path must end the arguments. Only
-# the python process running our stub, never the wrapper iTerm2 put around it
-# (the wrapper exits with its child). A daemon that ran this script from the
-# page stops too; the script runs on in a session of its own. pgrep leaves
-# its own ancestors out unless given -a, and that daemon is one of them.
+# of it (the wrapper iTerm2 put around it exits with its child). A daemon that
+# ran this script from the page stops too; the script runs on in a session of
+# its own.
+source "$repo/daemon-pids.sh"
 stub="$HOME/Library/Application Support/iTerm2/Scripts/AutoLaunch/agents_sidebar.py"
-linked_stub="$HOME/.config/iterm2/AppSupport/Scripts/AutoLaunch/agents_sidebar.py"
 stopped=0
-daemon_candidates=$(LC_ALL=C pgrep -a -f 'AutoLaunch/agents_sidebar.py|/sidebar.py$') || {
+pids=$(daemon_pids "$repo") || {
   pgrep_status=$?
-  if [ "$pgrep_status" -ne 1 ]; then
-    warn daemon "pgrep exited with status $pgrep_status"
-    exit "$pgrep_status"
-  fi
-  daemon_candidates=
+  warn daemon "pgrep exited with status $pgrep_status"
+  exit "$pgrep_status"
 }
-for pid in $daemon_candidates; do
-  case "$(ps -o args= -p "$pid" 2>/dev/null)" in
-    *it2_api_wrapper*) continue ;;
-    *" $stub"*|*" $linked_stub"*|*" $repo/sidebar.py") ;;
-    *) continue ;;
-  esac
-  case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
-    *[Pp]ython*) kill "$pid" 2>/dev/null && stopped=1 ;;
-  esac
+for pid in $pids; do
+  kill "$pid" 2>/dev/null && stopped=1
 done
 if [ -f "$stub" ]; then
   rm -f "$stub"
@@ -108,7 +113,6 @@ fi
 # Only the statusLine key goes back to what it was; the rest of settings.json
 # is whatever it is now, edits since the install included.
 settings="$HOME/.claude/settings.json"
-status_dir="$HOME/.claude/agents-sidebar-status"
 bridge="$repo/plugin/statusline-bridge.sh"
 if [ -f "$settings" ]; then
   restored=$(python3 - "$settings" "$bridge" "$status_dir/original-statusline" <<'PY'
@@ -293,7 +297,7 @@ fi
 # keychain AGENTS_SIDEBAR_KEYCHAIN gives, the tests' own; `security` given a
 # path that does not exist looks in the login keychain, so one that is named
 # and missing deletes nothing at all.
-store="$HOME/.config/agents-sidebar/accounts.json"
+store="$config_dir/accounts.json"
 items=0
 keychain=${AGENTS_SIDEBAR_KEYCHAIN:-}
 if [ "$keep_accounts" = 0 ] && [ -f "$store" ]; then
@@ -340,17 +344,28 @@ PY
 fi
 # Not ~/.local/share/agents-sidebar itself: the one-line install keeps its
 # checkout in there, and this script may be running from it.
+keep_config=()
+keep_status=()
+if [ "$gone" = 0 ]; then
+  keep_config=(! -name phones.json ! -name phones.lock ! -name phone-identity)
+  keep_status=(! -name gateway.log)
+fi
 if [ "$keep_accounts" = 1 ] && [ -f "$store" ]; then
-  find "$HOME/.config/agents-sidebar" -mindepth 1 -maxdepth 1 ! -name accounts.json -exec rm -rf {} +
+  keep_config+=(! -name accounts.json)
   ok accounts "logins kept in $(tilde "$store") and the Keychain"
 else
-  rm -rf "$HOME/.config/agents-sidebar"
   [ "$keep_accounts" = 0 ] || skip accounts "no logins stored at $(tilde "$store"); Keychain left alone"
 fi
-if [ "$keep_underline" = 1 ]; then
-  find "$status_dir" -mindepth 1 -maxdepth 1 ! -name tab-underline.json -exec rm -rf {} +
-else
+if [ "${#keep_config[@]}" = 0 ]; then
+  rm -rf "$config_dir"
+elif [ -d "$config_dir" ]; then
+  find "$config_dir" -mindepth 1 -maxdepth 1 "${keep_config[@]}" -exec rm -rf {} +
+fi
+if [ "$keep_underline" = 1 ]; then keep_status+=(! -name tab-underline.json); fi
+if [ "${#keep_status[@]}" = 0 ]; then
   rm -rf "$status_dir"
+elif [ -d "$status_dir" ]; then
+  find "$status_dir" -mindepth 1 -maxdepth 1 "${keep_status[@]}" -exec rm -rf {} +
 fi
 rm -rf "$HOME/.claude/agents-sidebar-subagents" \
        "$HOME/.claude/agents-sidebar-tasks" "$HOME/.claude/agents-sidebar-links"

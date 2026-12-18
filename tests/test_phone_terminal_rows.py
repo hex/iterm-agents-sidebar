@@ -126,13 +126,16 @@ def test_a_namesake_machine_elsewhere_gives_its_folder_and_host_and_no_terminal_
     assert ("tty" in row, row["host"], row["label"], "tmux_pane" in row) == (False, "desk", "/srv/app", False)
 
 
-def test_a_second_tmux_server_on_this_mac_gives_its_own_panes_terminal_and_names_no_pane(monkeypatch):
+def test_a_second_tmux_server_on_this_mac_gives_its_own_panes_terminal_and_names_no_pane(
+        monkeypatch, lets_into_this_machines_home):
     """tmux -L other -CC here: its socket answers with its pid, so its %0 is a pane of this Mac, with its own
     terminal; the gateway attaches only to the default server's panes, so the row names none."""
     folder = tempfile.mkdtemp(prefix="pt-", dir="/private/tmp")  # a socket path has ~104 bytes at most
     monkeypatch.setenv("TMUX_TMPDIR", folder)
     # The test judges an answer, not its time: a loaded machine can take over a second to start a tmux client.
     monkeypatch.setattr(sidebar, "TMUX_TABLE_SECONDS", 10)
+    # The daemon asks the socket through a tmux client it hands no HOME, which starts no server and writes nothing.
+    lets_into_this_machines_home(sidebar.local_tmux())
     second = Server(env=dict(CLEAN_ENV, TMUX_TMPDIR=folder, HOME=os.environ["HOME"]))
     try:
         second.run("new-session", "-d", "-s", "main", "cat")

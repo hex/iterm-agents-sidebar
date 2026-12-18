@@ -32,6 +32,7 @@ async def test_the_gateway_by_its_production_command_line_serves_the_row_holds_i
         folder = phone_link.checked_link_dir(link_folder(home))
         async with daemon_at(folder) as env:
             gateway = production_gateway(home)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 assert env.presence.current() == sidebar.PresenceState(VERSION, phone_link.PROTOCOL, 0, None)
@@ -85,6 +86,7 @@ async def test_the_gateway_through_the_launcher_turns_on_from_the_settings_file_
         panel, pairing = free_port(), free_port()
         async with daemon_at(folder) as env:
             gateway = launched_gateway(home, bin_folder, panel, pairing)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 proxy = sidebar.GatewayProxy(env.presence, env.listener, env.logs.append, folder=folder)
@@ -133,6 +135,7 @@ async def test_a_local_network_read_that_never_ends_does_not_hold_the_gateways_s
         status_script(bin_folder).output.write_text(json.dumps(mac_status()))
         async with daemon_at(folder) as env:
             gateway = launched_gateway(home, bin_folder, free_port(), free_port(), local_read_hangs=True)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: (home / "local-read-began").exists())
                 began = time.monotonic()
@@ -151,6 +154,7 @@ async def test_a_second_gateway_waits_quietly_for_the_lock_and_serves_once_the_f
         folder = phone_link.checked_link_dir(link_folder(home))
         async with daemon_at(folder) as env:
             first = production_gateway(home)
+            env.launchd.pid = first.process.pid
             second = None
             try:
                 await until(lambda: env.presence.current() is not None)
@@ -163,6 +167,8 @@ async def test_a_second_gateway_waits_quietly_for_the_lock_and_serves_once_the_f
 
                 first.signal()
                 assert first.ended() == 0
+                # launchd names the gateway that serves next; nothing awaits before it does.
+                env.launchd.pid = second.process.pid
                 await until(lambda: len(second.lines) == 2)
                 assert second.lines == [waiting_line(0.2), f"gateway: started, version {VERSION}"]
                 proxy = sidebar.GatewayProxy(env.presence, env.listener, env.logs.append, folder=folder)
@@ -288,6 +294,7 @@ async def run_logging_to(home, path, flags):
     try:
         async with daemon_at(folder) as env:
             gateway = production_gateway(home, stdout=fd)
+            env.launchd.pid = gateway.process.pid
             try:
                 await until(lambda: env.presence.current() is not None)
                 gateway.signal()

@@ -1,11 +1,11 @@
 # Integrations
 
 What `./install.sh` changes outside its own files, the statusline bridge, the
-Codex hooks and the omp extension, and how to undo them. `agents-sidebar uninstall`
-undoes most of it at once, the panel's own data included; below says what it
-leaves. The bridge, the hooks and the extension each have an opt-out,
-`--no-statusline`, `--no-codex` and `--no-omp`. The README has the short
-version.
+Codex hooks, the omp extension and the phone gateway, and how to undo them.
+`agents-sidebar uninstall` undoes most of it at once, the panel's own data
+included; below says what it leaves. The bridge, the hooks and the extension
+each have an opt-out, `--no-statusline`, `--no-codex` and `--no-omp`; the
+gateway has none. The README has the short version.
 
 ## What the install writes
 
@@ -19,14 +19,25 @@ version.
 | `~/.codex/hooks.json` and `~/.codex/config.toml` | The Codex hooks and the task tools' MCP server, below |
 | `~/.omp/agent/extensions/agents-sidebar.ts` | The omp extension, below. A profile or a moved agent directory puts it elsewhere |
 | `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per session for linked cards, below |
+| `~/.local/share/agents-sidebar/python/<sha256>` | The phone gateway's Python, CPython 3.12.16 from python-build-standalone. When that Python is not there yet, the install downloads it, about 25 MB that unpack to 73 MB, from the address in `gateway-runtime.pin` and checks it against the sha256 there. A failed fetch or check stops the install before it changes anything else |
+| `~/.local/share/agents-sidebar/gateway/<digest>` | A copy of the gateway's files, and `current`, a link to the copy launchd runs |
+| `~/Library/LaunchAgents/com.hexul.agents-sidebar.gateway.plist` | The gateway's LaunchAgent, with `RunAtLoad` and `KeepAlive`: the install loads it, and launchd starts the gateway then, at each login, and again whenever it stops |
+| `~/.claude/agents-sidebar-status/gateway.log` | The gateway's output, which launchd writes |
+| `~/.local/share/agents-sidebar/link` | A folder only you can open, where the gateway and the daemon reach each other. Whichever of the two starts first makes it |
 
 `--statusline` also exists. The bridge goes in by default, so the flag only
 cancels an earlier `--no-statusline` on the same command line.
 
+The phone gateway lets the iPhone and iPad app reach the panel. Until you
+turn on Mobile access ([docs/usage.md](usage.md#mobile-access)), it opens no
+network port. The app is not available yet. An Intel Mac has no pinned
+Python, so the install skips the gateway there and says so on its `gateway`
+line.
+
 At the end, the install starts the daemon if iTerm2 is running and no daemon
 is running. It excludes iTerm2's `it2_api_wrapper` process from that check.
-An existing daemon stays running; the install prints its process ID and a restart
-command. With iTerm2 closed, it prints the manual start instructions.
+An existing daemon stays running; the install prints the path of
+`restart-daemon.sh`, which restarts it. With iTerm2 closed, it prints the manual start instructions.
 If iTerm2 refuses the launch, its error appears as a warning and the install
 still succeeds.
 
@@ -280,14 +291,15 @@ tool back. While a session is not linked they say so; while linking is off
 they say that and where to turn it on. A subagent's call is
 refused.
 
-### Remote control
+## Remote control
 
 For every Claude Code card the panel reads `~/.claude/sessions/<pid>.json`,
 the state file Claude Code keeps for each running session, and takes two
 fields: `pid`, which must be the card's agent process, and `bridgeSessionId`,
 a string while Remote Control runs and `null` or absent otherwise. The panel
 logs a file it cannot read that way in `daemon.log`, once per process and
-fault.
+fault. While the field holds a string, the card shows a broadcast glyph after
+the session's name ([docs/usage.md](usage.md#remote-control)).
 
 ## Hooks on a second machine
 
@@ -314,10 +326,11 @@ streams its output and returns its exit status. Running `./uninstall.sh`
 from that checkout does the same removal. Both accept `--keep-accounts` to
 keep saved logins; without it, they delete them.
 
-Settings first names what it removes, counts the saved account logins it
-deletes, and offers **Uninstall** and **Cancel**. Turn on **Keep my account logins**
-to keep them; it starts off, and turning it on changes the message to say
-the logins stay.
+Settings first names what it removes (on a Mac with the phone gateway, the
+gateway, the photos paired devices sent and the paired devices too), counts
+the saved account logins it deletes, and offers **Uninstall** and **Cancel**.
+Turn on **Keep my account logins** to keep them; it starts off, and turning
+it on changes the message to say the logins stay.
 Escape or a click outside the confirmation cancels it. Once confirmed, the
 card reads **Uninstalling the panel**, says the panel stops once the uninstall finishes,
 and gives the path of a log in `$TMPDIR`. The uninstall runs in its own process session and outlives the
@@ -327,10 +340,16 @@ reason and keeps your choice for another try.
 Uninstall first boots the phone gateway's LaunchAgent out and waits, up to
 10 seconds, until launchd reports it gone. Then it removes the agent's plist,
 the gateway's Python and copies, and the link folder under
-`~/.local/share/agents-sidebar`. A gateway still loaded after that keeps its
-files, and the `gateway` line says so; the uninstall runs its other steps and
-exits with status 1, and running it again tries again. Started from Settings,
-it writes that line to its log, and the card does not change.
+`~/.local/share/agents-sidebar`, and the whole
+`~/Library/Application Support/agents-sidebar`, which holds the photos
+paired devices sent. When that folder, `~/Library` or
+`~/Library/Application Support` is a link, not a folder, or not yours,
+uninstall leaves it, and the `photos` line says so. A gateway still loaded
+after the 10 seconds keeps its files, the photos, the paired devices, this
+Mac's phone key and `gateway.log`, and the `gateway` line names them; the
+uninstall runs its other steps and exits with status 1, and running
+`./uninstall.sh` from the checkout once more tries again. Started from
+Settings, it writes that line to its log, and the card does not change.
 
 Uninstall then stops the daemon of this home folder: the Python process
 running this home folder's AutoLaunch stub, by its own path or by the
@@ -352,6 +371,9 @@ started the uninstall from Settings is included. Then it removes:
 - the omp extension, through `omp-extension.sh --remove`, while its third line
   is still the panel's marker
 - the panel's settings, state and linked-cards folder
+- the paired devices and this Mac's phone key, in `~/.config/agents-sidebar`,
+  with or without `--keep-accounts`, so every device must pair again after a
+  reinstall; a gateway still loaded keeps them, as above
 - by default, the account store and the Keychain items of every stored login,
   and any API key once saved for a stored account (`api-key:<account id>`); an item named
   plain `api-key` belongs to another launcher and stays. They go from the
@@ -377,9 +399,9 @@ back with `defaults delete com.googlecode.iterm2 MinimalSelectedTabUnderlineProm
 
 With **Keep my account logins** or `--keep-accounts`, it leaves
 `~/.config/agents-sidebar/accounts.json` and its Keychain items, any saved
-API keys among them. Other files
-in that directory, including account locks, still go. The command reports
-where it kept the logins.
+API keys among them. Other files in that directory still go, including
+account locks, the paired devices and this Mac's phone key. The command
+reports where it kept the logins.
 
 It leaves the `writable_roots` entry in `~/.codex/config.toml`, the
 `.before-agents-sidebar` backups, and the checkout itself.
@@ -404,10 +426,14 @@ installs only where omp is, and stops the whole install before it writes
 anything when omp is missing. With `--omp`, the install also fails when
 `omp-extension.sh` refuses to write the extension; without it, the install
 warns and goes on. That failure comes late: the install exits nonzero, but
-what it wrote before the extension stays in place (the AutoLaunch script,
-the state hook plugin, the `agents-sidebar` command, the statusline bridge
-and the Codex hooks); it never reaches the notifier app, which it builds
-after. Run the install again once `omp-extension.sh` can write the extension.
+what it wrote before the extension stays in place (the gateway's Python and
+copy, the AutoLaunch script, the state hook plugin, the links folder, the
+`agents-sidebar` command, the statusline bridge with an earlier
+`apiKeyHelper` taken out, and the Codex hooks and `config.toml` entries).
+It never reaches what comes after: the notifier app, the gateway's
+LaunchAgent and `current` link, and the daemon start, so a gateway an
+earlier install started keeps running its old copy. Run the install again
+once `omp-extension.sh` can write the extension.
 `--no-omp` leaves omp's directory alone.
 
 `omp-extension.sh` does the writing. The file's third line, after its two

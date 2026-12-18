@@ -11,6 +11,7 @@ from page_source import function  # noqa: E402
 
 PAGE = (Path(__file__).resolve().parent.parent / "page.html").read_text(encoding="utf-8")
 QUOTED = next(line for line in PAGE.splitlines() if line.startswith("const quotedLabel = "))
+MENU_COMMANDS_MAX = next(line for line in PAGE.splitlines() if line.startswith("const MENU_COMMANDS_MAX = "))
 
 #: Just enough of the page beneath a row's menu: nodes that keep their children, text and click handler, the
 #: menu's fixed items, and a fetch that records what was posted and answers as the test says.
@@ -33,6 +34,7 @@ const REFUSAL_SHOWN_MS = 4000;
 const refusedPrompts = new Map();
 const render = () => {};
 let LATEST = {};
+let SETTINGS = null;
 const posted = [];
 let answer = {status: 200, json: async () => ({ok: true})};
 const fetch = (url, init) => { posted.push([url, init.method, JSON.parse(init.body)]); return Promise.resolve(answer); };
@@ -47,8 +49,9 @@ const item = (menu, text) => menu.children.find(node => node.textContent === tex
 
 
 def run(body):
-    """Runs `body` under node after page.html's menu and review functions; -> what it logs, parsed."""
-    script = "\n".join([DOM, QUOTED, function(PAGE, "menuFor"), function(PAGE, "postReview"), body])
+    """Runs `body` under node after page.html's menu, project command and review functions; -> what it logs, parsed."""
+    script = "\n".join([DOM, QUOTED, MENU_COMMANDS_MAX, function(PAGE, "menuFor"), function(PAGE, "projectCommands"),
+                         function(PAGE, "postReview"), body])
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
     return json.loads(out.stdout)
 

@@ -885,6 +885,32 @@
     height: .5px; margin: 3px 6px;
     background: color-mix(in srgb, var(--fg) 13%, transparent);
   }
+  /* A project's own commands: a quiet head over their names in the mono
+     face, an ellipsis on one that waits for its argument, and the list a
+     count opens in the menu's place. */
+  .menu .cmd-head {
+    font: 500 10px/normal -apple-system, sans-serif; color: var(--dim);
+    padding: 4px 9px 2px; letter-spacing: .01em;
+  }
+  .menu button.cmd-item, .menu button.cmd-count { display: flex; align-items: baseline; }
+  .menu button .cmd-m { font: 500 11.5px/normal ui-monospace, Menlo, monospace; letter-spacing: -.01em; }
+  .menu button .cmd-go { margin-left: auto; padding-left: 14px; color: var(--dim); }
+  .menu button .cmd-n {
+    margin-left: 6px; font: 400 11px/normal -apple-system, sans-serif;
+    color: var(--dim); font-variant-numeric: tabular-nums;
+  }
+  .menu button:hover :is(.cmd-go, .cmd-n) { color: inherit; opacity: .8; }
+  .menu button.cmd-back { color: var(--dim); }
+  /* Armed by a first click: the second types it. */
+  .menu button.cmd-armed { background: var(--hot); color: var(--accent-ink); }
+  .menu button.cmd-armed .cmd-go { color: inherit; }
+  /* The list fades at its foot, so a cut that falls between two items
+     still reads as more below. */
+  .menu .cmd-scroll {
+    display: flex; flex-direction: column; max-height: 196px; overflow-y: auto;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+  }
   button.row {
     /* center, not baseline: an SVG's baseline is its bottom edge, so an
        icon aligned that way rides high against the text's optical centre,
@@ -1372,6 +1398,28 @@
     background: var(--tint-ctl);
   }
   li.line.card > .resume:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  /* An idle card's project commands: names in the mono face on the plain
+     tint, each cut short before any is pushed out of the card, and the
+     count in the panel's own face. */
+  li.line.card > .cmd-chips {
+    display: flex; gap: 5px; min-width: 0; margin: 0 10px 7px; padding-top: 6px;
+    border-top: 1px dotted var(--card-border);
+    /* An armed chip keeps its words whole up to the row's width, which can push its neighbours past the edge. */
+    overflow: hidden;
+  }
+  li.line.card > .cmd-chips > .cmd-chip {
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: 500 11px/normal ui-monospace, Menlo, monospace; letter-spacing: -.01em;
+    color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent);
+    border: 0; border-radius: 6px; padding: 3px 7px;
+  }
+  li.line.card > .cmd-chips > .cmd-chip:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+  li.line.card > .cmd-chips > .cmd-chip .cmd-go { color: var(--dim); margin-left: 1px; }
+  li.line.card > .cmd-chips > .cmd-chip.armed {
+    flex: none; max-width: 100%; background: var(--hot); color: var(--accent-ink); font-weight: 600;
+  }
+  li.line.card > .cmd-chips > .cmd-chip.armed .cmd-go { color: inherit; }
+  li.line.card > .cmd-chips > .cmd-chip.more { flex: none; color: var(--dim); font-family: -apple-system, sans-serif; }
   li.line.card > .resume:disabled { opacity: .5; }
   /* Why a command from the menu was not typed, under the card it was meant
      for, until it stops mattering a few seconds later. */
@@ -1503,7 +1551,12 @@
   /* The list is the only thing that scrolls: the account meters and the bar
      are the panel's fixed foot, and a foot that scrolls away takes the
      numbers you are watching with it. */
-  #groups { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  #groups {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    /* WebKit anchored on the lift but not the sink, so the list crept down
+       one card per finish. A lifted card belongs where the eyes land. */
+    overflow-anchor: none;
+  }
   #groups::-webkit-scrollbar { width: 0; height: 0; }
   #bar button {
     width: 24px; height: 24px; padding: 0; cursor: default; border: 0;
@@ -2969,6 +3022,7 @@
   <p id="row-help" class="offscreen">Press Enter to bring this session's pane forward. Right-click it for its options.</p>
   <section id="sl-offer" class="offer" aria-label="Statusline bridge" hidden></section>
   <section id="ts-offer" class="offer" aria-label="Tab status" hidden></section>
+  <section id="cw-offer" class="offer" aria-label="Closed windows" hidden></section>
   <section id="queue" aria-label="Sessions waiting on you" hidden></section>
   <div id="budget" hidden></div>
 </div>
@@ -3421,11 +3475,90 @@ function markFresh() {
   staleTimer = setTimeout(() => document.body.classList.add("stale"), STALE_AFTER_MS);
 }
 
-function act(sessionId, verb, text) {
+// An answer is answered once its keys are typed: a refusal (409) says why not all were typed, and any other reply
+// that is not 200, or none, says the answer may be in the pane. The card shows either under it, as a refused
+// prompt's. One answer per card is in flight: `click`, the count the card keeps once it lands
+// ({question, pick, steps, count}), waits in `answering` until its reply, its card's buttons disabled meanwhile, and
+// the reply settles it (settleAnswer). A click on a card whose answer is still in flight posts nothing. Keys sent
+// to a card (Cmd+Enter) have no click: a refusal (409) says why none was typed, and settles nothing.
+function act(sessionId, verb, text, click) {
+  if (verb === "answer" && answering.has(sessionId)) return;
+  if (verb === "answer") answering.set(sessionId, click);
+  // Its question may close or give way to another while it is in flight, which forgets it (forgetQuestionsGone):
+  // then its reply settles nothing and says nothing, since its line would show under the next question's card.
+  const own = () => answering.get(sessionId) === click;
+  // An answer's line is its question's, and goes when another stands (forgetQuestionsGone); a send's is the
+  // session's, as a refused prompt's is.
+  const say = line => {
+    refusedPrompts.set(sessionId, {text: line, until: Date.now() + REFUSAL_SHOWN_MS,
+                                   ...(click ? {question: click.question} : {})});
+    render(LATEST, false, true);
+    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+  };
   fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
     method: "POST",
     body: JSON.stringify({session_id: sessionId, verb, text}),
-  }).catch(err => console.log("sidebar: action failed", err));
+  }).then(r => {
+    if (verb === "send" && r.status === 409) {
+      return r.json().catch(() => ({})).then(reply => say(`not answered: ${reply.error || "the daemon answered 409"}`));
+    }
+    if (verb !== "answer") return;
+    return r.json().catch(() => ({})).then(reply => {
+      if (!own()) return;
+      settleAnswer(sessionId, click, r.status === 409 ? reply : null);
+      if (r.ok) return;
+      const why = reply.error || `the daemon answered ${r.status}`;
+      say(r.status === 409 ? `not answered: ${why}` : `answer unconfirmed: ${why}`);
+    });
+  }, err => {
+    if (verb !== "answer") return console.log("sidebar: action failed", err);
+    if (!own()) return;
+    settleAnswer(sessionId, click, null);
+    say(`answer unconfirmed: ${err.message || err}; look at the pane`);
+  }).catch(err => console.log("sidebar: action failed", err)).finally(() => {
+    if (verb !== "answer" || !own()) return;
+    answering.delete(sessionId);
+    render(LATEST, false, true);
+  });
+}
+
+// What an answer's reply leaves its card on, from the 409's code and step, never its words; `refused` is null for any
+// other reply, or none. Landed, or perhaps in the pane (some keys typed, any other status, no reply), the click
+// counts and the card is spent on it. Refused with no key typed: a wrong step moves a set to the step the daemon
+// waits on, which another client may have moved it to; a question already answered from a card is spent, a set
+// past its Submit; any other refusal leaves the card as it was before the click, offering the question again.
+function settleAnswer(sessionId, click, refused) {
+  const {question, pick, steps, count} = click;
+  if (!refused || refused.typed !== 0) pickedAnswers.set(sessionId, {question, pick, steps});
+  else if (refused.code === "wrong_step" && refused.step > 0) {
+    pickedAnswers.set(sessionId, {question, steps: refused.step});
+  } else if (refused.code === "wrong_step") pickedAnswers.delete(sessionId);
+  else if (refused.code === "answered") pickedAnswers.set(sessionId, count ? {question, steps: count + 1} : {question});
+}
+
+// The answer each card has in flight, by session: the click act posted, until its reply.
+const answering = new Map();
+
+// The question a click on a card's answer is for, as the click names it: a permission prompt by the id the hook
+// gave it, any other question by its words (a set by its first question's).
+function questionOf(asked) {
+  return asked.tool ? asked.id : asked.question;
+}
+
+// What the card keeps for a question that no longer stands on `row`. A closed question's counts and ticks, so the
+// same words asked again are a new question with live buttons, as the daemon also treats them. Once the question
+// closes or another stands, the old one's answer in flight, whose late reply then settles and says nothing, and its
+// answer's line. A refused prompt's line is about the session, not a question, and stays.
+function forgetQuestionsGone(row) {
+  const sessionId = row.session_id;
+  const standing = row.question ? questionOf(row.question) : undefined;
+  if (!row.question) {
+    pickedAnswers.delete(sessionId);
+    cardTicks.delete(sessionId);
+  }
+  if (answering.has(sessionId) && answering.get(sessionId).question !== standing) answering.delete(sessionId);
+  const line = refusedPrompts.get(sessionId);
+  if (line && "question" in line && line.question !== standing) refusedPrompts.delete(sessionId);
 }
 
 // A prompt the daemon refused, by session id: {text, until}. Kept apart from
@@ -3433,21 +3566,42 @@ function act(sessionId, verb, text) {
 const refusedPrompts = new Map();
 const REFUSAL_SHOWN_MS = 4000;
 
-// Text meant as the agent's next input. The daemon refuses it while the
-// session waits on you or after its agent has exited, and the card says why.
+// Text meant as the agent's next input. The daemon refuses a missing or
+// remote session, a plain shell, a waiting or exited agent, another program
+// in front, vim NORMAL mode or unsent text in Claude Code's prompt box.
+// The card shows the reason for a 409. A timeout or failure can arrive
+// after typing has started, so the error alone cannot say what landed.
+// Resolves true only when the daemon took the text.
 function prompt(sessionId, text) {
-  fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
+  // Now: the daemon refuses while the session waits on you, which is when the pointer holds its card.
+  const shown = () => {
+    render(LATEST, false, true);
+    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+    return false;
+  };
+  return fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
     method: "POST",
     body: JSON.stringify({session_id: sessionId, verb: "prompt", text}),
-  }).then(r => r.status === 409 ? r.json() : null)
-    .then(reply => {
-      if (!reply?.error) return;
-      refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
-      // Now: the daemon refuses while the session waits on you, which is when the pointer holds its card.
-      render(LATEST, false, true);
-      setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+  }).then(r => {
+      if (r.ok || r.status === 409) return r;
+      // In the daemon's words, or its status when it gives none; then logged.
+      return r.json().catch(() => ({})).then(reply => {
+        const why = reply.error || `the daemon answered ${r.status}`;
+        refusedPrompts.set(sessionId, {text: `not sent: ${why}`, until: Date.now() + REFUSAL_SHOWN_MS});
+        shown();
+        throw new Error(why);
+      });
     })
-    .catch(err => console.log("sidebar: prompt failed", err));
+    .then(r => r.status === 409 ? r.json() : null)
+    .then(reply => {
+      if (!reply?.error) return true;
+      refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
+      return shown();
+    })
+    .catch(err => {
+      console.log("sidebar: prompt failed", err);
+      return false;
+    });
 }
 
 // A line under a card that says why something cannot happen, read out as a status.
@@ -3482,6 +3636,73 @@ function remoteRefusalLine(row) {
 }
 
 // The line under a card whose last turn failed, naming the error until the next prompt.
+// Up to this many project commands stand on an idle card; past it, the first ones and a count that opens the
+// rest as the menu's list.
+const CARD_COMMANDS_MAX = 3;
+
+// The project command on a card that a first click armed, as "<session>\n<name>", until its second click types
+// it or COMMAND_ARMED_MS pass. Kept apart from the frame, which repaints the card every two seconds.
+let armedCommand = null;
+let commandDisarm = null;
+const COMMAND_ARMED_MS = 4000;
+
+// Whether a project command takes a second click, the first arming it in place.
+function commandsConfirm() {
+  return SETTINGS?.project_commands_confirm !== false;
+}
+
+// What an armed command's chip or item says it will do on the second click.
+function armedWords(command) {
+  return `${command.takes_argument ? "Type" : "Run"} /${command.name}`;
+}
+
+// An idle card's project commands as chips under it. A working card shows none: what a chip types would wait
+// behind its turn, and the row would come and go with every turn.
+function commandChips(row, group) {
+  const commands = projectCommands(row, group, "card");
+  if (!commands.length || row.state !== "idle") return null;
+  const box = Object.assign(document.createElement("div"), {className: "cmd-chips"});
+  const shown = commands.length > CARD_COMMANDS_MAX ? commands.slice(0, CARD_COMMANDS_MAX - 1) : commands;
+  for (const command of shown) {
+    const key = `${row.session_id}\n${command.name}`;
+    const armed = armedCommand === key;
+    const chip = Object.assign(document.createElement("button"), {
+      type: "button", className: armed ? "cmd-chip armed" : "cmd-chip",
+      textContent: armed ? armedWords(command) : `/${command.name}`});
+    if (command.takes_argument) {
+      chip.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
+    }
+    chip.dataset.tip = commandTip(row, command);
+    on(chip, "click", event => {
+      event.stopPropagation();
+      clearTimeout(commandDisarm);
+      if (commandsConfirm() && armedCommand !== key) {
+        armedCommand = key;
+        commandDisarm = setTimeout(() => {
+          armedCommand = null;
+          render(LATEST, false, true);
+        }, COMMAND_ARMED_MS);
+      } else {
+        armedCommand = null;
+        sendCommand(row, command);
+      }
+      render(LATEST, false, true);
+    });
+    box.append(chip);
+  }
+  if (shown.length < commands.length) {
+    const more = Object.assign(document.createElement("button"),
+                               {type: "button", className: "cmd-chip more", textContent: `+${commands.length - shown.length}`});
+    more.dataset.tip = `all ${commands.length} of ${row.label}'s commands, as a list`;
+    on(more, "click", (event, self) => {
+      event.stopPropagation();
+      openMenuAt(menuFor(row, group, true), self.closest("li.line.card"), event, row.session_id);
+    });
+    box.append(more);
+  }
+  return box;
+}
+
 function stopFailureLine(row) {
   if (row.state !== "idle" || !row.stop_error) return null;
   return statusLine("stop-failure", `Turn failed: ${row.stop_error}`);
@@ -3496,6 +3717,32 @@ const HOUSEKEEPING = [
   {label: "/clear", hint: "discard the conversation", destructive: true,
    agents: ["claude", "omp"], run: typed("/clear")},
 ];
+// A project's own slash command, typed into its session: with Return, or, when it takes an argument, without
+// one and with the pane brought forward to add it, once the daemon has taken the text.
+function sendCommand(row, command) {
+  if (!command.takes_argument) return prompt(row.session_id, `/${command.name}\n`);
+  return prompt(row.session_id, `/${command.name} `).then(sent => sent && act(row.session_id, "focus"));
+}
+
+// The project commands a card offers in `place`, "menu" or "card": the setting names the places, and only a
+// top-level agent card has any (the daemon reads them for local Claude Code cards alone).
+function projectCommands(row, group, place) {
+  const where = SETTINGS?.project_commands ?? "both";
+  if ((where !== place && where !== "both") || group.name !== "AGENTS" || row.depth) return [];
+  return row.commands || [];
+}
+
+// What a project command's tip says: the project's description, then what a click does.
+function commandTip(row, command) {
+  const does = command.takes_argument
+    ? `Types /${command.name} into ${row.label} and takes you there, to add the rest and press Return.`
+    : `Runs /${command.name} in ${row.label}.`;
+  return command.description ? `${command.description}. ${does}` : does;
+}
+
+// Up to this many project commands stand in the menu one by one; past it, one item opens them as a list.
+const MENU_COMMANDS_MAX = 6;
+
 // The details card, opened only from here: it stays until Escape or a click
 // elsewhere.
 const DETAILS = {label: "Details", hint: "model, context, limits and what it is running, held until Escape or a click elsewhere",
@@ -3531,6 +3778,43 @@ document.addEventListener("wheel", e => {
   if (openMenu?.classList.contains("floating") && !openMenu.contains(e.target)) closeMenu();
 }, {passive: true});
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeMenu(); hideCard(); hideTip(); } });
+
+// When the panel's web view takes or loses the keyboard, daemon.log gets what the page saw: how long since the last
+// press and key in the page, and the kind of element that holds the page's focus. Kinds only, never the page's words:
+// the daemon refuses a target that is not one focusTarget names.
+const FOCUS_TARGETS = [
+  ["find-field", "#find-text"],
+  ["rename-field", "input.acct-rename"],
+  ["answer-button", ".answer"],
+  ["port-chip", ".port-chip, .port-entry"],
+  ["menu", ".menu"],
+  ["history-tab", '#budget [role="tab"]'],
+  ["settings", "#settings"],
+  ["card-row", "button.row"],
+  ["card", "li.line.card"],
+];
+// Read on the window in the capture phase: handlers further in stop a press or a key from going on.
+let lastPointerAt = null;
+let lastKeyAt = null;
+window.addEventListener("pointerdown", () => { lastPointerAt = performance.now(); }, true);
+window.addEventListener("keydown", () => { lastKeyAt = performance.now(); }, true);
+function focusTarget(element) {
+  if (!element) return "none";
+  if (element === document.body || element === document.documentElement) return "body";
+  const found = FOCUS_TARGETS.find(([, selector]) => element.closest(selector));
+  if (found) return found[0];
+  return "other";
+}
+function reportFocus(event) {
+  const since = at => at === null ? null : Math.round(performance.now() - at);
+  fetch(`/page-focus?token=${encodeURIComponent(TOKEN)}`, {method: "POST", body: JSON.stringify({
+    event: event.type, since_pointer_ms: since(lastPointerAt), since_key_ms: since(lastKeyAt),
+    target: focusTarget(document.activeElement), has_focus: document.hasFocus()})})
+    .then(r => { if (!r.ok) console.log("sidebar: focus report refused", r.status); })
+    .catch(failed => console.log("sidebar: focus not reported", failed));
+}
+window.addEventListener("focus", reportFocus);
+window.addEventListener("blur", reportFocus);
 
 // The details card. One element reused by every row: a card per row would be
 // dozens of blurred slabs in the layer tree for the one that is visible.
@@ -4184,7 +4468,7 @@ function atRow(button) {
 
 // Returns the menu for a row. The row opens it on right-click, which
 // also fires for Shift+F10 on a focused row, so the keyboard keeps a way in.
-function menuFor(row, group) {
+function menuFor(row, group, listOpen = false) {
   // Every agent row carries the housekeeping commands, whatever it is doing.
   // The menu was once gated on idle and a high context figure, which meant
   // the control was missing at the moment you went looking for it. A shell
@@ -4201,22 +4485,104 @@ function menuFor(row, group) {
     ? [DETAILS, ...(REVIEW ? [REVIEW] : []), ...(UNTIE ? [UNTIE] : []),
        ...HOUSEKEEPING.filter(item => item.agents.includes(row.provider || "claude")), CLOSE]
     : [CLOSE];
+  // The project's own commands, a section of their own above the destructive ones: each by name while
+  // they are few, one item that opens them as a list past that.
+  const commands = projectCommands(row, group, "menu");
+  const section = commands.length > MENU_COMMANDS_MAX
+    ? [{label: "Commands", count: commands.length, section: true, run: () => showList()}]
+    : commands.length ? [{head: row.label, section: true}, ...commands.map(command => ({command, section: true}))] : [];
+  items.splice(items.findIndex(item => item.destructive), 0, ...section);
 
   const menu = document.createElement("div");
   menu.hidden = true;
   menu.className = "menu";
   menu.setAttribute("role", "menu");
 
-  items.forEach(({label, hint, destructive, run}, i) => {
+  // A project command's item: its name, an ellipsis when it takes an argument, and its description as the tip.
+  // With confirming on, the first click arms it, saying so in place, and the second types it.
+  const commandItem = command => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.className = "cmd-item";
+    const words = armed => {
+      item.replaceChildren(Object.assign(document.createElement("span"),
+                                         {className: "cmd-m", textContent: armed ? armedWords(command) : `/${command.name}`}));
+      if (command.takes_argument) {
+        item.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
+      }
+    };
+    words(false);
+    item.dataset.tip = commandTip(row, command);
+    item.addEventListener("click", event => {
+      event.stopPropagation();
+      if (commandsConfirm() && !item.classList.contains("cmd-armed")) {
+        item.classList.add("cmd-armed");
+        words(true);
+        setTimeout(() => {
+          item.classList.remove("cmd-armed");
+          words(false);
+        }, COMMAND_ARMED_MS);
+        return;
+      }
+      sendCommand(row, command);
+      closeMenu();
+    });
+    return item;
+  };
+
+  // The list in the menu's own place, as a 380 px panel has no room for a submenu beside it; its first
+  // item goes back.
+  let main = null;
+  const showList = () => {
+    main = main || [...menu.childNodes];
+    const back = Object.assign(document.createElement("button"),
+                               {type: "button", className: "cmd-back", textContent: `\u2039 ${row.label} commands`});
+    back.setAttribute("role", "menuitem");
+    back.addEventListener("click", event => {
+      event.stopPropagation();
+      menu.replaceChildren(...main);
+      menu.querySelector("button").focus();
+    });
+    const list = Object.assign(document.createElement("div"), {className: "cmd-scroll"});
+    list.append(...(row.commands || []).map(commandItem));
+    menu.replaceChildren(back, list);
+    if (menu.isConnected) refitMenu(menu);
+    back.focus();
+  };
+
+  items.forEach(({label, hint, destructive, run, head, command, count, section: inSection}, i) => {
     // A hairline before the destructive ones, so the pointer has to cross a
-    // boundary to reach them rather than sliding into them.
-    if (destructive && i && !items[i - 1].destructive) menu.append(Object.assign(
-      document.createElement("div"), {className: "sep"}));
+    // boundary to reach them rather than sliding into them, and one before
+    // the project's commands, which are the project's and not the panel's.
+    if ((destructive && i && !items[i - 1].destructive) || (inSection && i && !items[i - 1].section)) {
+      menu.append(Object.assign(document.createElement("div"), {className: "sep"}));
+    }
+    if (head) {
+      menu.append(Object.assign(document.createElement("div"), {className: "cmd-head", textContent: head}));
+      return;
+    }
+    if (command) {
+      menu.append(commandItem(command));
+      return;
+    }
 
     const item = document.createElement("button");
     item.type = "button";
     item.setAttribute("role", "menuitem");
     item.textContent = label;
+    if (count) {
+      item.classList.add("cmd-count");
+      item.append(Object.assign(document.createElement("span"), {className: "cmd-n", textContent: count}),
+                  Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u203a"}));
+      item.dataset.tip = `the commands ${row.label}'s project defines, as a list`;
+      item.addEventListener("click", event => {
+        event.stopPropagation();
+        run(row);
+      });
+      menu.append(item);
+      return;
+    }
     item.title = hint;
     if (destructive) item.classList.add("danger");
     item.addEventListener("click", event => {
@@ -4237,6 +4603,7 @@ function menuFor(row, group) {
   });
 
   menu.addEventListener("pointerdown", e => e.stopPropagation());
+  if (listOpen) showList();
   return menu;
 }
 
@@ -4345,6 +4712,14 @@ function openMenuAt(menu, li, event, key) {
   openMenu = menu;
   openMenuKey = key;
   menu.querySelector("button").focus();
+}
+
+// A floating menu that grew in place past the panel's foot moves up until its last item is in reach.
+function refitMenu(menu) {
+  const box = menu.getBoundingClientRect();
+  const scale = box.height / menu.offsetHeight;
+  const over = box.bottom - (window.innerHeight - 4 * scale);
+  if (over > 0) menu.style.top = Math.max(4, parseFloat(menu.style.top) - over / scale) + "px";
 }
 
 // A paint inserts and removes rows in one step, so without this a row that
@@ -5685,6 +6060,7 @@ function answerRows(row) {
   const picked = pickedAnswers.get(row.session_id);
   const spent = row.question.set ? asked.spent
                                  : picked && picked.question === asked.question;
+  const posting = answering.has(row.session_id);
   asked.options.forEach((label, i) => {
     const option = document.createElement(asked.multi ? "div" : "button");
     // Claude Code marks the option it suggests by ending its label so.
@@ -5693,17 +6069,16 @@ function answerRows(row) {
     option.append(...answerParts(String(i + 1), label));
     if (!asked.multi) {
       option.type = "button";
-      option.disabled = !!spent;
+      option.disabled = !!spent || posting;
       if (spent && picked.pick === i + 1) option.classList.add("picked");
       on(option, "click", (event, self) => {
         if (!cardSettled(self)) return;
         const first = row.question.question;
         const before = picked && picked.question === first ? picked.steps : 0;
-        pickedAnswers.set(row.session_id, {question: first, pick: i + 1, steps: before + 1});
         // The daemon checks the step against the ones it typed itself.
-        act(row.session_id, "answer", JSON.stringify({pick: i + 1, question: first, step: asked.step}));
-        // The spent buttons, and a set's next step, are drawn now, not on
-        // the next snapshot, which the set would not change anyway.
+        act(row.session_id, "answer", JSON.stringify({pick: i + 1, question: first, step: asked.step}),
+            {question: first, pick: i + 1, steps: before + 1, count: row.question.set?.length});
+        // The disabled buttons are drawn now, not on the next snapshot.
         render(LATEST, false, true);
       });
     }
@@ -5731,6 +6106,7 @@ function tickRows(row, asked) {
   const step = asked.step ?? 0;
   const picked = pickedAnswers.get(row.session_id);
   const spent = !row.question.set && picked && picked.question === first;
+  const posting = answering.has(row.session_id);
   let ticks = cardTicks.get(row.session_id);
   if (!ticks || ticks.question !== first || ticks.step !== step) {
     ticks = {question: first, step, picks: new Set()};
@@ -5746,7 +6122,7 @@ function tickRows(row, asked) {
     box.setAttribute("role", "checkbox");
     box.setAttribute("aria-checked", String(ticks.picks.has(i + 1)));
     box.append(...answerParts(String(i + 1), label));
-    box.disabled = !!spent;
+    box.disabled = !!spent || posting;
     on(box, "click", () => {
       if (ticks.picks.has(i + 1)) ticks.picks.delete(i + 1);
       else ticks.picks.add(i + 1);
@@ -5754,14 +6130,14 @@ function tickRows(row, asked) {
     });
     return box;
   });
-  send.disabled = !!spent || !ticks.picks.size;
+  send.disabled = !!spent || posting || !ticks.picks.size;
   if (spent) send.classList.add("picked");
   on(send, "click", (event, self) => {
     if (!cardSettled(self)) return;
-    // The step this card is on is the count of steps it has sent.
-    pickedAnswers.set(row.session_id, {question: first, steps: step + 1});
     const pick = [...ticks.picks].sort((a, b) => a - b);
-    act(row.session_id, "answer", JSON.stringify({pick, question: first, step: asked.step}));
+    // The step this card is on is the count of steps it has sent.
+    act(row.session_id, "answer", JSON.stringify({pick, question: first, step: asked.step}),
+        {question: first, steps: step + 1, count: row.question.set?.length});
     render(LATEST, false, true);
   });
   answers.append(...boxes, send);
@@ -5786,16 +6162,16 @@ function gateRows(row) {
   const answers = Object.assign(document.createElement("div"), {className: "answers"});
   const picked = pickedAnswers.get(row.session_id);
   const spent = picked && picked.question === meant;
+  const posting = answering.has(row.session_id);
   const yes = GATE_YES_KEY[row.provider || "claude"];
   for (const [gate, key, label] of [["yes", yes, "Yes"], ["no", "esc", "No"]]) {
     const option = Object.assign(document.createElement("button"), {type: "button", className: "answer", title: label});
     option.append(...answerParts(key, label));
-    option.disabled = !!spent;
+    option.disabled = !!spent || posting;
     if (spent && picked.pick === gate) option.classList.add("picked");
     on(option, "click", (event, self) => {
       if (!cardSettled(self)) return;
-      pickedAnswers.set(row.session_id, {question: meant, pick: gate});
-      act(row.session_id, "answer", JSON.stringify({gate, id: asked.id}));
+      act(row.session_id, "answer", JSON.stringify({gate, id: asked.id}), {question: meant, pick: gate});
       render(LATEST, false, true);
     });
     answers.append(option);
@@ -8469,12 +8845,7 @@ function buildGroups(snapshot) {
     // The agent and the bucket whose head opened the run the cards are in.
     let lastAgent = null, lastBucket = null;
     for (const row of group.rows) {
-      // A closed question is forgotten, so the same words asked again are a
-      // new question with live buttons, as the daemon also treats them.
-      if (!row.question) {
-        pickedAnswers.delete(row.session_id);
-        cardTicks.delete(row.session_id);
-      }
+      forgetQuestionsGone(row);
       if (shortCards && row.depth && card) continue;
       const li = row.depth && card ? card : document.createElement("li");
       if (li !== card) {
@@ -8867,8 +9238,7 @@ function buildGroups(snapshot) {
         li.append(mateGate(mate));
         offerAnswers(li, mate, shortCards);
       }
-      // A card that asks shows only its name, the question and the answers,
-      // so its pill comes back once the question is answered.
+      // On either face the port pill stays out of the way until the question is answered.
       if (listed && !li.classList.contains("asking")) {
         placePortSlot(stack, listed);
         b.after(...portControls(row, listed));
@@ -8887,6 +9257,8 @@ function buildGroups(snapshot) {
         });
         li.append(resume);
       }
+      const chips = compact || tiny ? null : commandChips(row, group);
+      if (chips) li.append(chips);
       if (refusal) li.append(refusal);
       if (failed) li.append(failed);
       if (standing) li.append(standing);
@@ -9264,7 +9636,17 @@ const SETTING_ROWS = [
   {k: "codex_memory_note", label: "Hand Codex Claude's memory index",
    note: "Each new Codex session is sent the project's Claude Code memory index, up to 10 KB of MEMORY.md, so OpenAI receives it too. Codex can read the rest of the file and the notes it lists."},
   {k: "phone_access", label: "Mobile access", phone: true},
+  {k: "project_commands", label: "Project commands",
+   choices: [["off", "Off"], ["menu", "In the card's menu"], ["card", "On the card"], ["both", "Menu and card"]],
+   note: "A Claude Code card offers the slash commands its project defines in .claude/commands and .claude/skills, read from those folders once a minute. A click types the command into that session; one that takes an argument is typed without Return and its pane brought forward."},
+  {k: "project_commands_confirm", label: "Confirm before sending", needs: "project_commands",
+   note: "The first click arms the command and says so in place; the second types it."},
 ];
+
+// Whether a setting another row needs is on: a switch that is, or a pick that is not "off".
+function settingOn(key) {
+  return !!SETTINGS[key] && SETTINGS[key] !== "off";
+}
 
 // Each control keeps a closure that repaints it from SETTINGS, so a change
 // updates the sheet in place: rebuilding it would cut the fold of a group
@@ -9314,7 +9696,7 @@ function settingKids(parentKey) {
   kids.className = "set-kids";
   const inner = document.createElement("div");
   kids.append(inner);
-  SETTING_SYNC.push(() => kids.classList.toggle("off", !SETTINGS[parentKey]));
+  SETTING_SYNC.push(() => kids.classList.toggle("off", !settingOn(parentKey)));
   return {kids, inner, of: parentKey};
 }
 
@@ -9327,7 +9709,7 @@ function settingSwitch(row) {
   sw.addEventListener("click", () => push({[row.k]: !SETTINGS[row.k]}));
   SETTING_SYNC.push(() => {
     sw.setAttribute("aria-checked", String(!!SETTINGS[row.k]));
-    sw.disabled = !!(row.needs && !SETTINGS[row.needs]);
+    sw.disabled = !!(row.needs && !settingOn(row.needs));
   });
   return sw;
 }
@@ -9350,7 +9732,7 @@ function settingRow(row, kind) {
   if (note) line.append(note);
   if (row.k === "follow_terminal") SETTING_SYNC.push(() => terminalBackgroundNote(note, LATEST));
   if (row.k === "tab_status") SETTING_SYNC.push(() => tabStatusNote(note, LATEST));
-  const off = () => !!(row.needs && !SETTINGS[row.needs]);
+  const off = () => !!(row.needs && !settingOn(row.needs));
 
   if (row.choices) {
     const pick = document.createElement("select");
@@ -9557,7 +9939,7 @@ function phoneSuspended({cause, since}) {
   if (cause === "records not saved") return {
     line: "Suspended: the pairing records were not saved.",
     more: `Retrying for ${phoneSpan(since)}. A device you forgot may stay on disk until a write lands.`};
-  if (cause === "stopping") return {line: "Suspended: the panel is stopping."};
+  if (cause === "stopping") return {line: "Suspended: the phone gateway is stopping."};
   if (cause === "resetting") return {line: "Suspended: resetting this Mac's identity.", more: `Started ${phoneSpan(since)} ago.`};
   return {line: `Suspended: ${cause}.`};
 }
@@ -10075,7 +10457,9 @@ function paintUninstall(row = document.getElementById("set-uninstall")) {
     return;
   }
   title.append(Object.assign(document.createElement("span"), {textContent: "Uninstall the panel?"}));
-  message.textContent = "Removes the panel, hooks, settings and state; keeps the checkout.";
+  message.textContent = LATEST.gateway_installed
+    ? "Removes the panel, hooks, settings, state, the phone gateway, photos phones sent and paired devices; keeps the checkout."
+    : "Removes the panel, hooks, settings and state; keeps the checkout.";
   const count = UNINSTALL.accountCount;
   const notice = Object.assign(document.createElement("span"), {className: "set-note"});
   const describeAccounts = () => {
@@ -10309,10 +10693,45 @@ const OFFERS = [
       + "every agent's tab, with the question and done-while-away. A copy of the file is kept first.",
    doneTitle: "iTerm2 hooks removed",
    done: "A copy is in ~/.claude/settings.json.before-tab-status. Claude sessions open now keep the hooks until they restart."},
+  // The windows iTerm2 closed with sessions open, which a daemon start found in layout.json. No setting: nothing
+  // opens without the click, and Dismiss drops them, so the offer goes with either button.
+  {box: "cw-offer", endpoint: "/closed-windows/restore", dismiss: "/closed-windows/dismiss", icon: "again",
+   offered: snapshot => Boolean(snapshot.closed_windows),
+   // Each button names the offer it showed by its identity; the daemon refuses a click on any other.
+   names: snapshot => snapshot.closed_windows ? {offer: snapshot.closed_windows.offer} : null,
+   title: snapshot => closedWindowsTitle(snapshot.closed_windows), go: "Restore", going: "Restoring…",
+   goTip: "Opens each window again where it was, and types the resume command in each pane that ran an agent",
+   laterTip: "Forgets these windows; nothing opens",
+   why: "Restore opens each again with its tabs, splits and pane sizes, each pane in its folder, and resumes "
+      + "the Claude Code, Codex and cs sessions in them. Dismiss forgets them.",
+   doneTitle: answer => answer.stopped ? "Restore stopped" : "Windows restored",
+   done: closedWindowsRestored},
 ];
 
-// Per offer box: "working", "done", a refusal's text, or null while nothing is asked.
+function counted(n, noun) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+// "6 sessions in 2 windows were open when iTerm2 closed", or the offer's name once the daemon no longer holds it.
+function closedWindowsTitle(closed) {
+  if (!closed) return "The windows iTerm2 closed";
+  return `${counted(closed.panes, "session")} in ${counted(closed.windows, "window")} `
+       + `${closed.panes === 1 ? "was" : "were"} open when iTerm2 closed`;
+}
+
+// What a Restore did, as the daemon answered it: what opened, each pane left a shell and why, and where it stopped.
+function closedWindowsRestored(answer) {
+  const said = [`${counted(answer.windows, "window")} and ${counted(answer.panes, "pane")} opened, `
+              + `${counted(answer.resumed, "agent")} resumed.`];
+  for (const shell of answer.shells) said.push(`${shell.path || "A pane with no folder"} stayed a shell: ${shell.reason}.`);
+  if (answer.stopped) said.push(`Stopped: ${answer.stopped}.`);
+  return said.join(" ");
+}
+
+// Per offer box: "working", "done", "dismissed", a refusal's text, or null while nothing is asked.
 const offerState = {};
+// Per offer box: the daemon's answer to the last click that was taken.
+const offerAnswer = {};
 
 function paintOffers(snapshot) {
   for (const offer of OFFERS) paintOffer(offer, snapshot);
@@ -10323,10 +10742,14 @@ function paintOffers(snapshot) {
 function paintOffer(offer, snapshot) {
   const box = document.getElementById(offer.box);
   const state = offerState[offer.box] ?? null;
-  const offered = offer.offered(snapshot) && SETTINGS?.[offer.setting] !== false;
-  box.hidden = !offered && state !== "done";
+  const offered = offer.offered(snapshot) && (!offer.setting || SETTINGS?.[offer.setting] !== false);
+  // An offer with its own Dismiss keeps what came of a click in sight after the snapshot stops offering it, since a
+  // Restore takes its offer away; a setting's offer shows only its confirmation once it is no longer offered.
+  box.hidden = offer.dismiss ? state === "dismissed" || (!offered && state === null) : !offered && state !== "done";
   if (box.hidden) return;
-  const key = `${offered}|${state}`;
+  const heading = typeof offer.title === "function" ? offer.title(snapshot) : offer.title;
+  const named = offer.names ? offer.names(snapshot) : null;
+  const key = `${offered}|${state}|${heading}|${JSON.stringify(named)}`;
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren();
@@ -10336,38 +10759,69 @@ function paintOffer(offer, snapshot) {
   box.append(head);
   const say = (text, cls = "") => box.append(Object.assign(document.createElement("p"), {className: cls, textContent: text}));
   if (state === "done") {
-    title.textContent = offer.doneTitle;
-    say(offer.done);
+    const answer = offerAnswer[offer.box];
+    title.textContent = typeof offer.doneTitle === "function" ? offer.doneTitle(answer) : offer.doneTitle;
+    say(typeof offer.done === "function" ? offer.done(answer) : offer.done);
     return;
   }
-  title.textContent = offer.title;
-  const go = Object.assign(document.createElement("button"),
-                           {className: "go", type: "button", textContent: state === "working" ? offer.going : offer.go});
-  go.disabled = state === "working";
-  go.title = offer.goTitle;
-  go.addEventListener("click", () => takeOffer(offer));
-  const later = Object.assign(document.createElement("button"), {type: "button", textContent: "Not now"});
-  later.title = offer.laterTitle;
-  later.addEventListener("click", () => { offerState[offer.box] = null; push({[offer.setting]: false}); });
-  head.append(go, later);
-  say(offer.why);
+  title.textContent = heading;
+  if (offered || state === "working") {
+    const go = Object.assign(document.createElement("button"),
+                             {className: "go", type: "button", textContent: state === "working" ? offer.going : offer.go});
+    go.disabled = state === "working";
+    if (offer.goTip) go.dataset.tip = offer.goTip;
+    else go.title = offer.goTitle;
+    go.addEventListener("click", () => takeOffer(offer, named));
+    const later = Object.assign(document.createElement("button"),
+                                {type: "button", textContent: offer.dismiss ? "Dismiss" : "Not now"});
+    if (offer.laterTip) later.dataset.tip = offer.laterTip;
+    else later.title = offer.laterTitle;
+    later.addEventListener("click", () => {
+      if (offer.dismiss) return dismissOffer(offer, named);
+      offerState[offer.box] = null;
+      push({[offer.setting]: false});
+    });
+    head.append(go, later);
+  }
+  if (offered) say(offer.why);
   if (state && state !== "working") say(state, "refused");
 }
 
-function takeOffer(offer) {
+function takeOffer(offer, named) {
   offerState[offer.box] = "working";
   paintOffer(offer, LATEST);
-  fetch(`${offer.endpoint}?token=${encodeURIComponent(TOKEN)}`, {method: "POST"})
+  fetch(`${offer.endpoint}?token=${encodeURIComponent(TOKEN)}`, named ? {method: "POST", body: JSON.stringify(named)} : {method: "POST"})
     .then(async r => {
       const body = await r.json().catch(() => ({}));
+      offerAnswer[offer.box] = body;
       offerState[offer.box] = r.ok ? "done" : (body.error || `${offer.go} failed (${r.status})`);
     })
     .catch(err => { offerState[offer.box] = String(err); })
-    .then(() => {
-      paintOffer(offer, LATEST);
-      // The confirmation is news once; after that it is only a resting state.
-      if (offerState[offer.box] === "done") setTimeout(() => { offerState[offer.box] = null; paintOffer(offer, LATEST); }, 8000);
-    });
+    .then(() => settleOffer(offer));
+}
+
+// Dismiss: gone from sight at once, and back with the daemon's reason if it refused.
+function dismissOffer(offer, named) {
+  offerState[offer.box] = "dismissed";
+  paintOffer(offer, LATEST);
+  fetch(`${offer.dismiss}?token=${encodeURIComponent(TOKEN)}`, named ? {method: "POST", body: JSON.stringify(named)} : {method: "POST"})
+    .then(async r => {
+      if (r.ok) return;
+      const body = await r.json().catch(() => ({}));
+      offerState[offer.box] = body.error || `Dismiss failed (${r.status})`;
+    })
+    .catch(err => { offerState[offer.box] = String(err); })
+    .then(() => settleOffer(offer));
+}
+
+// Paint what came of a click. The confirmation is news once, and so is a refusal of an offer the snapshot no longer
+// holds; after that each is only a resting state.
+function settleOffer(offer) {
+  paintOffer(offer, LATEST);
+  const state = offerState[offer.box];
+  if (state === "done" || (state && state !== "dismissed" && !offer.offered(LATEST))) {
+    setTimeout(() => { offerState[offer.box] = null; paintOffer(offer, LATEST); }, 8000);
+  }
 }
 
 // The settings line under the tab status switch, said only while iTerm2 is too old for it.

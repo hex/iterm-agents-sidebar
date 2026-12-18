@@ -1,51 +1,7 @@
-// ABOUTME: A card's tray: its reply (the answers to what it asks, or text for its agent), every action page.html's menu,
-// ABOUTME: drag and ports offer for it as a tile, a destructive one held to confirm; a sheet on iPhone, the iPad's detail.
+// ABOUTME: A card's message, answers and reply composer, with session actions in the bar and More menu.
+// ABOUTME: A sheet on iPhone, the iPad's detail. Ports keep their Open and hold-to-stop controls.
 import PhonePairing
 import SwiftUI
-
-/// What a waiting card's answer rows offer now, as page.html's cardQuestion walks a set: a step at a time, each
-/// answered on the card, then Submit.
-enum PanelAsked: Equatable {
-    /// A permission gate's Yes and No, Yes marked with the key the agent's prompt shows for it.
-    case gate(id: String, yesKey: String)
-    /// One option to pick, numbered from 1; `first` names the question as the Mac does, by a set's first question.
-    case pick(options: [String], first: String, step: PanelAnswerStep)
-    /// Options to tick, then Submit, or Next inside a set.
-    case ticks(options: [String], first: String, step: PanelAnswerStep, next: Bool)
-    /// The set's last step: its answers go together.
-    case submit(first: String)
-    /// Options the card shows but cannot answer: the agent takes them only in its pane.
-    case shown(options: [String])
-
-    /// What `row` asks, `steps` of a set already answered from this phone.
-    static func of(_ row: PanelRow, steps: Int) -> PanelAsked? {
-        guard row.state == .blocked, let question = row.question else { return nil }
-        let provider = row.provider ?? "claude"
-        switch question {
-        case let .gate(_, _, id):
-            let yes = ["claude": "1", "openai": "y"]
-            guard let id, let key = yes[provider] else { return nil }
-            return .gate(id: id, yesKey: key)
-        case let .choice(text, options, _, multi, set):
-            // page.html's PICKED_ON_CARD and TICKED_ON_CARD; omp draws its own dialog.
-            guard ["claude", "openai"].contains(provider), let first = text else {
-                return options.isEmpty ? nil : .shown(options: options)
-            }
-            if set.isEmpty {
-                if multi { return provider == "claude" ? .ticks(options: options, first: first, step: .lone, next: false)
-                                                       : .shown(options: options) }
-                return options.isEmpty ? nil : .pick(options: options, first: first, step: .lone)
-            }
-            guard steps < set.count else { return .submit(first: first) }
-            let asked = set[steps]
-            if asked.multi {
-                return provider == "claude" ? .ticks(options: asked.options, first: first, step: .question(steps), next: true)
-                                            : .shown(options: asked.options)
-            }
-            return .pick(options: asked.options, first: first, step: .question(steps))
-        }
-    }
-}
 
 /// What this phone answered on a card, so the rows it spent stay spent until the card asks something else.
 struct PanelAnswerMark: Equatable {
@@ -68,8 +24,13 @@ struct PanelCardLinks: Equatable {
     var partner: Card?
     /// A review may go to the partner: no task is open between the two and this card's turn has ended.
     var mayReview = false
+    struct Target: Equatable, Identifiable {
+        let id: PanelSessionID
+        let label: String
+    }
+
     /// The agent cards it can be linked to; none when this card cannot link.
-    var targets: [Card] = []
+    var targets: [Target] = []
 
     /// An agent card's links: its partner among the agents, and, unless the Mac says why it cannot link (linking off
     /// in Settings among the reasons), every other top-level agent card that can.
@@ -82,10 +43,10 @@ struct PanelCardLinks: Equatable {
             let pair = frame.pairs.first { $0.upper == row.sessionID || $0.lower == row.sessionID }
             links.mayReview = pair.map { !$0.taskOpen } == true && row.state != .working
         }
-        if row.linkRefusal == nil {
+        if row.linkRefusal == nil, PanelSessionID(row.sessionID) != nil {
             links.targets = agents
                 .filter { $0.depth == 0 && $0.sessionID != row.sessionID && $0.linkRefusal == nil }
-                .map { Card(id: $0.sessionID, label: $0.label) }
+                .compactMap { card in PanelSessionID(card.sessionID).map { Target(id: $0, label: card.label) } }
         }
         return links
     }
@@ -95,58 +56,170 @@ struct PanelTray: View {
     let card: PanelCardRows
     let context: PanelContext
     let actions: PanelActions
-    /// Whether the card's lead is in the frame's AGENTS group: a shell has no conversation, so it offers Close alone.
+    /// A shell has no conversation, so More offers Close alone.
     let isAgent: Bool
     let links: PanelCardLinks
-    /// Shows the card's details: a push from the tray on iPhone; nil where the details are already beside it.
-    var onDetails: (() -> Void)?
-    /// On iPhone the tray heads itself with the card's name; on iPad the detail pane's title names it.
-    var showsHead = true
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .footnote) private var tileWidth: CGFloat = 112
+    let neighbors: (previous: String?, next: String?)
+    let onMove: (String) -> Void
+    /// Closes the menu: the sheet on iPhone, the right column on iPad.
+    let onClose: () -> Void
+    /// Closes the sheet once the Mac took an answer that ends the question; nil in the iPad's column.
+    let onQuestionEnded: (() -> Void)?
+    @State private var contentHeight: CGFloat = 300
+    @State private var composing = false
+    @State private var draftTerminal: TerminalSession?
+    @State private var confirming: PanelTileAction?
     /// Whether the list of cards a link can go to is open.
     @State private var linking = false
     /// The terminal open over the tray, on the card's tmux pane.
     @State private var terminal: TerminalSession?
+    /// Whether the photo menu of Send photo is open.
+    @State private var photoAsked = false
+    @State private var cameraOpen = false
 
     private var ink: PanelInk { context.ink }
     private var row: PanelRow { card.lead }
     private var session: PanelSessionID? { PanelSessionID(row.sessionID) }
+    /// Whether the card's own session asks.
+    private var asking: Bool { row.question != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if showsHead { head }
-            if let session { reply(session) }
-            if let session { tiles(session) }
-            if let session, !row.ports.isEmpty { ports(session) }
-            if let reading = actions.contexts[row.sessionID] {
-                PanelContextBlock(reading: reading, ink: ink)
+        let facts = PanelTrayFacts(row, now: context.now)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    navigation
+                    sender(facts.cells)
+                    Divider()
+                    if asking {
+                        waiting
+                        if let session { reply(session) }
+                    } else if let title = row.task?.title {
+                        Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                    }
+                    if let report = facts.report { PanelReportBody(report: report, ink: ink) }
+                    if let reading = actions.contexts[row.sessionID] {
+                        PanelContextBlock(reading: reading, ink: ink)
+                    }
+                    if let session, !row.ports.isEmpty { ports(session) }
+                    if row.tmuxPane == nil {
+                        Text("No terminal: this session does not run in a pane of this Mac's tmux.")
+                            .font(.footnote).foregroundStyle(ink.dim)
+                            .accessibilityIdentifier("tray.noTerminal")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            if let session { bar(session).padding(.horizontal, 16).padding(.vertical, 12) }
+        }
+        // The system caps a height detent at large. Only the message scrolls above the fixed bar.
+        .presentationDetents([.height(contentHeight + (session == nil ? 0 : 68))])
+        .sheet(isPresented: $composing) {
+            if let session {
+                PanelReplyField(row: row, session: session, ink: ink, actions: actions, received: openDraftTerminal)
+                    .glassSheet()
+                    .fullScreenCover(item: $draftTerminal) { terminalView($0) { draftTerminal = nil } }
             }
         }
+        .confirmationDialog("\(confirming?.title ?? "") — \(row.label)",
+                            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { tile in
+            Button(tile.title, role: .destructive) { if let session { perform(tile, session) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { tile in Text(tile.hint) }
         .confirmationDialog("Link \(row.label) to", isPresented: $linking, titleVisibility: .visible) {
-            ForEach(links.targets) { target in
-                Button(target.label) {
-                    actions.send(.link(from: row.sessionID, to: target.id), subject: row.label,
-                                 action: "Link to \(target.label)")
+            if let session {
+                ForEach(links.targets) { target in
+                    Button(target.label) {
+                        actions.send(.link(from: session, to: target.id), subject: row.label,
+                                     action: "Link to \(target.label)")
+                    }
                 }
             }
         } message: {
             Text("Two Claude Code sessions become partners; with Codex or omp, one hands the other its latest result.")
         }
-        .fullScreenCover(item: $terminal) { session in
-            TerminalScreen(session: session, ink: ink) { terminal = nil }
+        .modifier(PhotoPicking(asking: $photoAsked) { picked, size in
+            guard let session else { return }
+            actions.sendPhoto(picked, size: size, session: session, subject: row.label)
+        })
+        .fullScreenCover(isPresented: $cameraOpen) {
+            CameraScreen(target: row, actions: actions)
+        }
+        .fullScreenCover(item: $terminal) { terminalView($0) { terminal = nil } }
+    }
+
+    private func terminalView(_ target: TerminalSession, close: @escaping () -> Void) -> some View {
+        TerminalScreen(session: target, ink: ink, face: card.face(now: context.now),
+                       photo: isAgent && row.takesPhoto
+                           ? session.map { TerminalPhoto(session: $0, subject: row.label, actions: actions) }
+                           : nil) { close() }
+    }
+
+    private var navigation: some View {
+        HStack {
+            closeButton
+            Spacer()
+            HStack(spacing: 0) {
+                step(neighbors.previous, symbol: "chevron.up", label: "Previous session", id: "tray.previous")
+                step(neighbors.next, symbol: "chevron.down", label: "Next session", id: "tray.next")
+            }
+            .buttonStyle(.plain)
+            .glass(in: .capsule, interactive: false)
         }
     }
 
-    private var head: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(row.label)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(row.state == .blocked ? ink.blockedText : ink.name)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            if let face = card.face(now: context.now) { PanelPill(face: face, ink: ink) }
+    private func step(_ target: String?, symbol: String, label: String, id: String) -> some View {
+        Button { if let target { onMove(target) } } label: {
+            Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .disabled(target == nil)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    /// The provider, name, state and available facts. A question identifies its asker below the rule.
+    private func sender(_ cells: [PanelTrayFact]) -> some View {
+        HStack(spacing: 12) {
+            if let mark = PanelProviderMark.of(row) {
+                Mark(glyph: mark.glyph, size: 19, ink: ink.dim, spoken: mark.spoken)
+                    .frame(width: 44, height: 44).background(ink.card, in: .circle)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(row.label).font(.body.weight(.semibold)).foregroundStyle(ink.name)
+                        .lineLimit(2).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if !asking, let face = card.face(now: context.now) { PanelPill(face: face, ink: ink) }
+                }
+                if !cells.isEmpty { PanelTrayFactsBlock(cells: cells, ink: ink) }
+            }
+        }
+    }
+
+    private var waiting: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Color.panelOrange).frame(width: 7, height: 7)
+            Text("Waiting")
+            if let asker = PanelTrayFacts.asker(row) { Text("· \(asker)") }
+        }
+        .font(.subheadline).foregroundStyle(ink.dim)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(ink.fg)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glass(in: .circle)
+        .accessibilityLabel("Close menu")
+        .accessibilityIdentifier("tray.close")
     }
 
     // MARK: Reply
@@ -157,9 +230,14 @@ struct PanelTray: View {
         let steps = mark?.question == first ? mark?.steps ?? 0 : 0
         if let asked = PanelAsked.of(row, steps: steps) {
             PanelAnswers(asked: asked, row: row, session: session, mark: mark?.question == first ? mark : nil,
-                         ink: ink, actions: actions)
-        } else if isAgent && row.state != .blocked && row.state != .exited {
-            PanelReplyField(row: row, session: session, ink: ink, actions: actions)
+                         ink: ink, actions: actions, onQuestionEnded: onQuestionEnded, received: openDraftTerminal)
+        }
+    }
+
+    private func openDraftTerminal(_ result: PanelResult<PanelDone>) {
+        if let pane = result.draftTerminal(row.tmuxPane) {
+            let target = actions.terminal(on: pane, label: row.label)
+            if composing { draftTerminal = target } else { terminal = target }
         }
     }
 
@@ -173,52 +251,63 @@ struct PanelTray: View {
 
     // MARK: Tiles
 
-    private var columns: [GridItem] {
-        typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: tileWidth), spacing: 8)]
+    private func sectionHead(_ title: String) -> some View {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(ink.dim)
+            .padding(.leading, 4)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private func tiles(_ session: PanelSessionID) -> some View {
-        let all = PanelTileAction.offered(for: row, isAgent: isAgent, hasDetails: onDetails != nil, links: links)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("SESSION").panelFont(10, .bold).tracking(px(0.5)).foregroundStyle(ink.dim)
-                .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(all.filter { !$0.destructive }) { tile in
-                    PanelTile(tile: tile, ink: ink) { perform(tile, session) }
-                }
-            }
-            let destructive = all.filter(\.destructive)
-            if !destructive.isEmpty {
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(destructive) { tile in
-                        PanelHoldTile(tile: tile, ink: ink) { perform(tile, session) }
+    private func bar(_ session: PanelSessionID) -> some View {
+        let all = PanelTileAction.offered(for: row, isAgent: isAgent, links: links)
+        return HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(all.filter(\.inBar)) { tile in
+                    Button { perform(tile, session) } label: {
+                        Image(systemName: tile.symbol).frame(minWidth: 44, idealWidth: 52, maxWidth: 52)
+                            .frame(height: 44).contentShape(Rectangle())
                     }
+                    .accessibilityLabel(tile.title)
+                    .accessibilityHint(tile.hint)
+                    .accessibilityIdentifier("tray.tile")
                 }
-                .padding(.top, 8)
+                Menu {
+                    ForEach(all.filter { !$0.inBar && !$0.destructive }) { tile in
+                        Button(tile.title, systemImage: tile.symbol) { perform(tile, session) }
+                    }
+                    Divider()
+                    ForEach(all.filter(\.destructive)) { tile in
+                        Button(tile.title == "Close" ? "Close session…" : "\(tile.title)…",
+                               systemImage: tile.symbol, role: .destructive) { confirming = tile }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("tray.more")
             }
-            // After the held tiles, so the line never pushes /clear and Close further down the sheet.
-            if row.tmuxPane == nil {
-                Text("No terminal: this session does not run in a pane of this Mac's tmux.")
-                    .font(.footnote).foregroundStyle(ink.dim)
-                    .accessibilityIdentifier("tray.noTerminal")
+            .glass(in: .capsule, interactive: false)
+            Spacer(minLength: 0)
+            if isAgent {
+                Button { composing = true } label: {
+                    Image(systemName: "square.and.pencil").frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .glass(in: .circle)
+                .disabled(row.state == .blocked || row.state == .exited)
+                .accessibilityLabel("Reply")
+                .accessibilityIdentifier("tray.compose")
             }
         }
+        .buttonStyle(.plain)
+        .tint(ink.fg)
     }
 
     /// Each listener of the card, by port: Open, and Stop held to confirm, as page.html's ports list offers them.
     private func ports(_ session: PanelSessionID) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("PORTS").panelFont(10, .bold).tracking(px(0.5)).foregroundStyle(ink.dim)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHead("Ports")
             ForEach(Array(row.ports.enumerated()), id: \.offset) { _, port in
-                Text(port.program.map { "localhost:\(port.listener.port) · \($0)" } ?? "localhost:\(port.listener.port)")
-                    .font(.footnote).foregroundStyle(ink.dim)
-                LazyVGrid(columns: columns, spacing: 8) {
-                    let open = PanelTileAction.open(port)
-                    PanelTile(tile: open, ink: ink) { perform(open, session) }
-                    let stop = PanelTileAction.stop(port)
-                    PanelHoldTile(tile: stop, ink: ink) { perform(stop, session) }
-                }
+                PanelPortRow(port: port, ink: ink) { perform($0, session) }
             }
         }
         .padding(.top, 8)
@@ -227,8 +316,6 @@ struct PanelTray: View {
     private func perform(_ tile: PanelTileAction, _ session: PanelSessionID) {
         let label = row.label
         switch tile.kind {
-        case .details:
-            onDetails?()
         case .focus:
             actions.send(.focus(session), subject: label, action: "Show")
         case .resume:
@@ -238,7 +325,8 @@ struct PanelTray: View {
         case let .command(command):
             // page.html's typed(): the command and Enter, as the agent's next input.
             guard let text = PanelPrompt(command + "\n") else { return }
-            actions.send(.prompt(session, text: text), subject: label, action: command, heldToConfirm: tile.destructive)
+            actions.send(.prompt(session, text: text), subject: label, action: command,
+                         heldToConfirm: tile.destructive, received: openDraftTerminal)
         case .review:
             actions.send(.review(pane: row.sessionID), subject: label, action: "Review")
         case .untie:
@@ -246,7 +334,11 @@ struct PanelTray: View {
         case .link:
             linking = true
         case .context:
-            actions.readContext(row.sessionID, subject: label)
+            actions.readContext(session, subject: label)
+        case .photo:
+            photoAsked = true
+        case .camera:
+            cameraOpen = true
         case let .terminal(pane):
             terminal = actions.terminal(on: pane, label: label)
         case let .openPort(listener):
@@ -262,7 +354,7 @@ struct PanelTray: View {
 /// One action of a card, as page.html's menuFor names it, with the hint its menu item carries.
 struct PanelTileAction: Identifiable, Equatable {
     enum Kind: Equatable {
-        case focus, details, resume, close
+        case focus, resume, close
         /// A slash command typed as the agent's next input.
         case command(String)
         /// Asks the card's partner to review its change, or ends the partnership.
@@ -271,6 +363,9 @@ struct PanelTileAction: Identifiable, Equatable {
         case link
         /// Reads what fills the card's context window.
         case context
+        /// Opens the photo menu: a photo goes to the Mac, which puts it into the card's prompt.
+        case photo
+        case camera
         /// Opens a terminal on the card's tmux pane.
         case terminal(PanelPane)
         case openPort(PanelListener)
@@ -301,12 +396,23 @@ struct PanelTileAction: Identifiable, Equatable {
                         destructive: true)
     }
 
-    /// Every action `row` offers, the destructive ones last: Show on the Mac, Details (where the tray does not show
-    /// them already), the review and untie a partnered card has, Link to… where the card can link, Context for a
-    /// Claude Code session, Resume for an exited agent, the housekeeping commands its agent has, then Close. A shell
-    /// gets Show on the Mac and Close.
-    static func offered(for row: PanelRow, isAgent: Bool, hasDetails: Bool, links: PanelCardLinks) -> [PanelTileAction] {
-        var tiles = [PanelTileAction(kind: .focus, title: "Show on the Mac", symbol: "macwindow",
+    var inBar: Bool {
+        switch kind {
+        case .focus: !showInMenu
+        case .resume, .terminal, .camera, .photo: true
+        default: false
+        }
+    }
+
+    /// When Resume occupies the first spot, Show remains available in More.
+    private(set) var showInMenu = false
+
+    /// Every action `row` offers, the destructive ones last: Show on the Mac, the review and untie a partnered card has,
+    /// Link to… where the card can link, Context for a
+    /// Claude Code session, Send photo where the Mac would type its path (PanelRow.takesPhoto), Resume for an exited agent, the housekeeping commands its agent has, then Close. A shell
+    /// gets Show on the Mac and Close, plus Open terminal when it runs in this Mac's tmux.
+    static func offered(for row: PanelRow, isAgent: Bool, links: PanelCardLinks) -> [PanelTileAction] {
+        var tiles = [PanelTileAction(kind: .focus, title: "Show on the Mac", symbol: "desktopcomputer",
                                      hint: "bring its pane forward in iTerm2")]
         if let pane = row.tmuxPane {
             tiles.append(PanelTileAction(kind: .terminal(pane), title: "Open terminal", symbol: "terminal",
@@ -315,10 +421,6 @@ struct PanelTileAction: Identifiable, Equatable {
         let close = PanelTileAction(kind: .close, title: "Close", symbol: "xmark.square", hint: "close this pane",
                                     destructive: true)
         guard isAgent else { return tiles + [close] }
-        if hasDetails {
-            tiles.append(PanelTileAction(kind: .details, title: "Details", symbol: "info.circle",
-                                         hint: "model, context and what it is running"))
-        }
         if let partner = links.partner {
             // page.html's quotedLabel: a card's name in curly quotes.
             if links.mayReview {
@@ -338,9 +440,18 @@ struct PanelTileAction: Identifiable, Equatable {
             tiles.append(PanelTileAction(kind: .context, title: "Context", symbol: "chart.pie",
                                          hint: "read what fills its context window, with a fork of its conversation"))
         }
+        if row.offersCamera {
+            tiles.append(PanelTileAction(kind: .camera, title: "Camera", symbol: "camera.viewfinder",
+                                         hint: "take and annotate a shot for this session"))
+        }
+        if row.takesPhoto {
+            tiles.append(PanelTileAction(kind: .photo, title: "Send photo", symbol: "photo",
+                                         hint: "put a photo into its prompt; you add the words and send"))
+        }
         if row.state == .exited {
-            tiles.append(PanelTileAction(kind: .resume, title: "Resume", symbol: "play.circle",
-                                         hint: "reopen its conversation where it ran"))
+            tiles[0].showInMenu = true
+            tiles.insert(PanelTileAction(kind: .resume, title: "Resume", symbol: "play.circle",
+                                         hint: "reopen its conversation where it ran"), at: 0)
         }
         // page.html's HOUSEKEEPING, each for the agents that have it.
         if ["claude", "openai", "omp"].contains(provider) {
@@ -362,7 +473,50 @@ struct PanelTileAction: Identifiable, Equatable {
 
 // MARK: - Answers
 
-/// The answer rows of a waiting card, each 44 pt or more: a tap sends it; the rows a sent answer spent stay spent.
+/// What a waiting session asks, at the head of its menu: the question as the subject (the step a set has reached), or a
+/// permission gate's tool and what it would run. The list's card keeps PanelAsk.
+struct SessionQuestion: View {
+    let question: PanelQuestion
+    let asked: PanelAsked
+    let ink: PanelInk
+
+    var body: some View {
+        switch question {
+        case let .gate(tool, summary, _):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tool).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                if let summary, !summary.isEmpty {
+                    Text(summary).font(.body.monospaced()).foregroundStyle(ink.fg).lineLimit(4)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        case let .choice(text, _, more, _, set):
+            VStack(alignment: .leading, spacing: 4) {
+                if let words = words(text, set) {
+                    Text(words).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if let more, more > 0 {
+                    Text("+\(more) more").font(.footnote).foregroundStyle(ink.dim)
+                }
+            }
+        }
+    }
+
+    /// The step's own question inside a set, the set's last step's call to submit, or the question as the Mac names it.
+    private func words(_ text: String?, _ set: [PanelSetQuestion]) -> String? {
+        switch asked {
+        case let .pick(_, _, .question(step)), let .ticks(_, _, .question(step), _): set[step].question
+        case .submit: "Ready to submit your answers?"
+        case .gate, .pick, .ticks, .shown: text
+        }
+    }
+}
+
+/// The answer rows of a waiting card, one block of rows each 44 pt or more, each led by the key the agent's prompt
+/// takes for it: a tap sends it, a spinner shows while it is out, and a check once the Mac took it; the rows a sent
+/// answer spent stay spent. An answer that ends the question closes the sheet once the Mac took it.
 struct PanelAnswers: View {
     let asked: PanelAsked
     let row: PanelRow
@@ -370,16 +524,23 @@ struct PanelAnswers: View {
     let mark: PanelAnswerMark?
     let ink: PanelInk
     let actions: PanelActions
+    /// Closes the sheet once the Mac took an answer that ends the question, whether or not these rows are still
+    /// drawn by then; nil in the iPad's column, where the menu stays and the rows give way to it.
+    let onQuestionEnded: (() -> Void)?
+    let received: (PanelResult<PanelDone>) -> Void
     @State private var ticks: Set<Int> = []
+    /// The row whose answer is out, by what its mark will name: an option's number, "yes", "no", "ticks" or "submit".
+    @State private var tapped: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let question = row.question { PanelAsk(question: question, ink: ink) }
-            rows
+        VStack(alignment: .leading, spacing: 12) {
+            if let question = row.question { SessionQuestion(question: question, asked: asked, ink: ink) }
+            VStack(spacing: 0) { rows }
+                .background(ink.card, in: .rect(cornerRadius: 22))
+            if case .shown = asked {
+                Text("Answer this one in its pane on the Mac.").font(.footnote).foregroundStyle(ink.dim)
+            }
         }
-        .padding(12)
-        .background(ink.blockedBg, in: .rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(ink.blockedBorder, lineWidth: 1.5) }
         .onChange(of: asked) { ticks = [] }
     }
 
@@ -389,16 +550,16 @@ struct PanelAnswers: View {
         switch asked {
         case let .gate(id, yesKey):
             let spent = mark?.question == id
-            answer(key: yesKey, label: "Yes", picked: spent && mark?.picked == "yes", spent: spent) {
+            answer(key: yesKey, label: "Yes", id: "yes", spent: spent, divided: false) {
                 send(.answer(session, gate: .yes, id: id), words: "Yes", mark: PanelAnswerMark(question: id, steps: 1, picked: "yes"))
             }
-            answer(key: "esc", label: "No", picked: spent && mark?.picked == "no", spent: spent) {
+            answer(key: "esc", label: "No", id: "no", spent: spent, divided: true) {
                 send(.answer(session, gate: .no, id: id), words: "No", mark: PanelAnswerMark(question: id, steps: 1, picked: "no"))
             }
         case let .pick(options, first, step):
             let spent = step == .lone && mark != nil
             ForEach(Array(options.enumerated()), id: \.offset) { index, label in
-                answer(key: String(index + 1), label: label, picked: spent && mark?.picked == String(index + 1), spent: spent) {
+                answer(key: String(index + 1), label: label, id: String(index + 1), spent: spent, divided: index > 0) {
                     guard let option = PanelOption(index + 1) else { return }
                     send(.answer(session, pick: option, question: first, step: step), words: "\(index + 1) · \(label)",
                          mark: PanelAnswerMark(question: first, steps: (mark?.steps ?? 0) + 1, picked: String(index + 1)))
@@ -407,10 +568,11 @@ struct PanelAnswers: View {
         case let .ticks(options, first, step, next):
             let spent = step == .lone && mark != nil
             ForEach(Array(options.enumerated()), id: \.offset) { index, label in
-                tick(index + 1, label: label, spent: spent)
+                tick(index + 1, label: label, spent: spent, divided: index > 0)
             }
             let picks = PanelTicks(ticks)
-            answer(key: nil, label: next ? "Next" : "Submit", picked: spent, spent: spent || picks == nil) {
+            answer(key: nil, label: next ? "Next" : "Submit", id: "ticks", spent: spent, ready: picks != nil,
+                   divided: true) {
                 guard let picks else { return }
                 send(.answer(session, ticks: picks, question: first, step: step),
                      words: picks.numbers.map(String.init).joined(separator: ", "),
@@ -418,84 +580,130 @@ struct PanelAnswers: View {
             }
         case let .submit(first):
             let spent = mark.map { $0.steps > 0 && $0.picked == "submit" } ?? false
-            Text("Ready to submit your answers?").panelFont(11).foregroundStyle(ink.blockedText)
-            answer(key: "1", label: "Submit answers", picked: spent, spent: spent) {
+            answer(key: "1", label: "Submit answers", id: "submit", spent: spent, divided: false) {
                 send(.submit(session, question: first), words: "Submit answers",
                      mark: PanelAnswerMark(question: first, steps: (mark?.steps ?? 0) + 1, picked: "submit"))
             }
         case let .shown(options):
             ForEach(Array(options.enumerated()), id: \.offset) { index, label in
-                HStack(spacing: 10) {
-                    Text(String(index + 1)).font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(ink.blockedText)
-                        .frame(minWidth: 28)
-                    Text(label).font(.body).foregroundStyle(ink.fg)
+                let option = PanelOptionWords(label)
+                HStack(spacing: 12) {
+                    PanelKeycap(key: String(index + 1), ink: ink)
+                    words(option)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                .accessibilityElement(children: .combine)
+                .padding(.vertical, 8)
+                .frame(minHeight: 52)
+                .overlay(alignment: .top) { if index > 0 { rule } }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
             }
-            Text("Answer this one in its pane on the Mac.").font(.footnote).foregroundStyle(ink.dim)
         }
     }
 
     private func send(_ request: PanelRequest<PanelDone>, words: String, mark: PanelAnswerMark) {
-        let session = row.sessionID
-        actions.answer(request, session: session, subject: row.label, words: words, mark: mark)
+        tapped = mark.picked
+        actions.answer(request, session: row.sessionID, subject: row.label, words: words, mark: mark,
+                       taken: asked.closesAfterAnswer ? onQuestionEnded : nil,
+                       received: received)
     }
 
-    private func answer(key: String?, label: String, picked: Bool, spent: Bool,
+    private var rule: some View {
+        Rectangle().fill(ink.rule).frame(height: 1).padding(.leading, 14)
+    }
+
+    /// An option's words, and the "(Recommended)" the agent wrote after them in the dim ink.
+    private func words(_ option: PanelOptionWords) -> some View {
+        let mark = option.recommended ? Text(verbatim: " (Recommended)").foregroundStyle(ink.dim) : Text(verbatim: "")
+        return Text("\(Text(verbatim: option.words).foregroundStyle(ink.fg))\(mark)")
+            .font(.body)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// `ready` false holds a row that has nothing to send yet: Submit with no option ticked.
+    private func answer(key: String?, label: String, id: String, spent: Bool, ready: Bool = true, divided: Bool,
                         _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if let key {
-                    Text(key).font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(ink.blockedText)
-                        .frame(minWidth: 28)
+        let picked = spent && mark?.picked == id
+        let out = sending && tapped == id
+        return Button(action: action) {
+            HStack(spacing: 12) {
+                if let key { PanelKeycap(key: key, ink: ink) }
+                if key == nil {
+                    Text(label).font(.body.weight(.semibold)).foregroundStyle(ink.fg)
+                } else {
+                    words(PanelOptionWords(label))
                 }
-                Text(label).font(.body.weight(.medium)).foregroundStyle(ink.fg)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if picked { Image(systemName: "checkmark").foregroundStyle(ink.blockedText).accessibilityHidden(true) }
+                if out || picked {
+                    // The spinner while the answer is out gives way to the check in 200 ms once the Mac takes it.
+                    ZStack {
+                        if out {
+                            ProgressView().transition(.opacity)
+                        } else {
+                            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(ink.sevOk)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: out)
+                    .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .frame(minHeight: 52)
-            .background(ink.blockedText.opacity(picked ? 0.28 : 0.14), in: .rect(cornerRadius: 14))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(spent || sending)
-        .opacity(spent && !picked ? 0.5 : 1)
+        .disabled(spent || !ready || sending)
+        .opacity((spent || !ready) && !picked ? 0.5 : 1)
+        .overlay(alignment: .top) { if divided { rule } }
         .accessibilityLabel(label)
-        .accessibilityValue(picked ? "Sent" : "")
+        .accessibilityValue(out ? "Sending" : picked ? "Sent" : "")
         .accessibilityIdentifier("tray.answer")
     }
 
-    private func tick(_ number: Int, label: String, spent: Bool) -> some View {
+    private func tick(_ number: Int, label: String, spent: Bool, divided: Bool) -> some View {
         let on = ticks.contains(number)
         return Button {
             if on { ticks.remove(number) } else { ticks.insert(number) }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(ink.blockedText)
-                    .frame(minWidth: 28)
-                Text(label).font(.body.weight(.medium)).foregroundStyle(ink.fg)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Image(systemName: on ? "checkmark.square.fill" : "square").font(.title3).foregroundStyle(ink.fg)
+                    .frame(minWidth: 30)
+                words(PanelOptionWords(label))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .frame(minHeight: 52)
-            .background(ink.blockedText.opacity(0.14), in: .rect(cornerRadius: 14))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(spent || sending)
+        .overlay(alignment: .top) { if divided { rule } }
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("tray.tick")
+    }
+}
+
+/// The key the agent's prompt takes for an answer, drawn as a key: a digit, or esc.
+private struct PanelKeycap: View {
+    let key: String
+    let ink: PanelInk
+
+    var body: some View {
+        Text(key).font(.callout.monospacedDigit().weight(.semibold)).foregroundStyle(ink.fg)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 30, minHeight: 30)
+            .background(ink.fg.opacity(0.07), in: .rect(cornerRadius: 7))
+            .overlay(alignment: .bottom) {
+                // The key's lower edge, as a keycap's.
+                RoundedRectangle(cornerRadius: 7).strokeBorder(ink.rule, lineWidth: 1)
+            }
+            .accessibilityHidden(true)
     }
 }
 
@@ -505,61 +713,143 @@ struct PanelReplyField: View {
     let session: PanelSessionID
     let ink: PanelInk
     let actions: PanelActions
+    let received: (PanelResult<PanelDone>) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @State private var sending = false
+    @State private var notice: String?
     @FocusState private var focused: Bool
-    @ScaledMetric(relativeTo: .body) private var sendSide: CGFloat = 48
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Reply to \(row.label)", text: $text, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($focused)
-                .foregroundStyle(ink.fg)
-                .accessibilityIdentifier("tray.reply")
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .frame(minHeight: 48)
-                .background(ink.card, in: .rect(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(ink.rule, lineWidth: 1) }
-                // The whole box takes the tap, not the line of text inside it.
-                .contentShape(.rect)
-                .onTapGesture { focused = true }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("tray.replyBox")
-            Button(action: send) {
-                Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(ink.accentInk)
-                    .frame(width: max(48, sendSide), height: max(48, sendSide))
-                    .background(Color.panelOrange, in: .rect(cornerRadius: 14))
+        let ready = PanelPrompt(text) != nil && row.state != .blocked && row.state != .exited
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .glass(in: .circle)
+                .disabled(sending)
+                .accessibilityLabel("Cancel")
+                Spacer()
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.body.bold())
+                        .foregroundStyle(ready ? ink.accentInk : ink.dim)
+                        .frame(width: 44, height: 44)
+                        .background(ready ? Color.panelOrange : ink.card, in: .circle)
+                        .contentShape(.circle)
+                }
+                .disabled(!ready || sending)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("tray.send")
             }
             .buttonStyle(.plain)
-            .disabled(PanelPrompt(text) == nil)
-            .accessibilityLabel("Send")
-            .accessibilityIdentifier("tray.send")
+            Text("Reply to \(row.label)").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if let notice { Text(notice).font(.subheadline).foregroundStyle(ink.dim) }
+            TextField("Reply to \(row.label)", text: $text, axis: .vertical)
+                .focused($focused)
+                .disabled(sending)
+                .accessibilityIdentifier("tray.reply")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true }
         }
+        .foregroundStyle(ink.fg)
+        .padding(16)
+        .onAppear { focused = true }
+        .interactiveDismissDisabled(sending)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tray.replyBox")
     }
 
     private func send() {
-        guard let prompt = PanelPrompt(text + "\n") else { return }
-        actions.send(.prompt(session, text: prompt), subject: row.label, action: "Reply")
-        text = ""
-        focused = false
+        guard !sending, let prompt = PanelPrompt(text + "\n") else { return }
+        sending = true
+        notice = nil
+        actions.send(.prompt(session, text: prompt), subject: row.label, action: "Reply", received: { result in
+            received(result)
+            if case .answered = result { dismiss() }
+            else { notice = PanelOutcome.of(result, action: "Reply").text }
+        }, ended: { sending = false })
+    }
+}
+
+/// One listener on one line: its address and program, Open, and Stop held to confirm, as page.html's ports list
+/// offers them.
+private struct PanelPortRow: View {
+    let port: PanelPort
+    let ink: PanelInk
+    let perform: (PanelTileAction) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let open = PanelTileAction.open(port)
+        let stop = PanelTileAction.stop(port)
+        // At an accessibility text size the pills go under the address, which needs the row.
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            // The program's name beside the address where the row has room, under it where it has not.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    address
+                    if let program = port.program { Text(verbatim: "· \(program)").font(.subheadline).foregroundStyle(ink.dim) }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    address
+                    if let program = port.program { Text(program).font(.subheadline).foregroundStyle(ink.dim) }
+                }
+            }
+            .lineLimit(1)
+            .accessibilityElement(children: .combine)
+            if !stacked { Spacer(minLength: 4) }
+            HStack(spacing: 8) {
+                PanelTile(tile: open, ink: ink, look: .pill("Open")) { perform(open) }
+                PanelHoldTile(tile: stop, ink: ink, look: .pill("Stop")) { perform(stop) }
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .background(ink.card, in: .rect(cornerRadius: 22))
+    }
+
+    private var address: some View {
+        Text(verbatim: "localhost:\(port.listener.port)").font(.callout.monospaced()).foregroundStyle(ink.fg).fixedSize()
     }
 }
 
 // MARK: - Tiles
 
-/// One action as a tile: its glyph over its words.
+/// How a tile is drawn: a tile of the grid, a pill on a row, which shows its own short words, or a row of a card,
+/// which the card's own background carries.
+enum PanelTileLook: Equatable {
+    case tile
+    case pill(String)
+    case row
+}
+
+/// One action as a tile: its glyph beside its words.
 struct PanelTile: View {
     let tile: PanelTileAction
     let ink: PanelInk
+    var look: PanelTileLook = .tile
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            PanelTileFace(tile: tile, words: tile.title, caption: nil, ink: ink)
-                .background(ink.card, in: .rect(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(ink.rule, lineWidth: 1) }
-                .contentShape(.rect)
+            Group {
+                switch look {
+                case .tile:
+                    PanelTileFace(tile: tile, words: tile.title, ink: ink)
+                        .background(ink.card, in: .rect(cornerRadius: 16))
+                case let .pill(words):
+                    PanelPillFace(words: words, ink: ink)
+                case .row:
+                    PanelTileFace(tile: tile, words: tile.title, ink: ink, minHeight: 44)
+                }
+            }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tile.title)
@@ -568,11 +858,12 @@ struct PanelTile: View {
     }
 }
 
-/// A destructive action, held to confirm: the bar along its foot fills while it is held, and letting go first keeps
-/// everything as it was. VoiceOver and Switch Control confirm it with a named action that says the same consequence.
+/// A destructive action, held to confirm: its ring fills while it is held, and letting go first keeps everything as
+/// it was. VoiceOver and Switch Control confirm it with a named action that says the same consequence.
 struct PanelHoldTile: View {
     let tile: PanelTileAction
     let ink: PanelInk
+    var look: PanelTileLook = .tile
     let confirm: () -> Void
     @State private var holding = false
     @State private var confirmed = 0
@@ -585,69 +876,112 @@ struct PanelHoldTile: View {
     }
 
     private var face: some View {
-        PanelTileFace(tile: tile, words: holding ? "Keep holding" : tile.title,
-                      caption: holding ? tile.hint : "hold", ink: ink, bar: holding)
-            .background(ink.alert.opacity(holding ? 0.18 : 0.1), in: .rect(cornerRadius: 14))
-            .contentShape(.rect)
-            .onLongPressGesture(minimumDuration: Self.hold, maximumDistance: 40) {
-                holding = false
-                confirmed += 1
-                confirm()
-            } onPressingChanged: { pressing in
-                holding = pressing
+        Group {
+            switch look {
+            case .tile:
+                PanelTileFace(tile: tile, words: holding ? "Keep holding" : tile.title, ink: ink, held: holding)
+                    .background(ink.card, in: .rect(cornerRadius: 16))
+            case let .pill(words):
+                PanelPillFace(words: words, ink: ink, held: holding)
+            case .row:
+                PanelTileFace(tile: tile, words: holding ? "Keep holding" : tile.title, ink: ink, held: holding,
+                              minHeight: 44)
             }
-            .sensoryFeedback(.success, trigger: confirmed)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(tile.title)
-            .accessibilityHint("Hold to confirm: \(tile.hint).")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(named: "Confirm: \(tile.hint)") {
-                confirmed += 1
-                confirm()
-            }
-            .accessibilityIdentifier("tray.hold")
+        }
+        .contentShape(.rect)
+        .onLongPressGesture(minimumDuration: Self.hold, maximumDistance: 40) {
+            holding = false
+            confirmed += 1
+            confirm()
+        } onPressingChanged: { pressing in
+            holding = pressing
+        }
+        .sensoryFeedback(.success, trigger: confirmed)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tile.title)
+        .accessibilityHint("Hold to confirm: \(tile.hint).")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Confirm: \(tile.hint)") {
+            confirmed += 1
+            confirm()
+        }
+        .accessibilityIdentifier("tray.hold")
     }
 }
 
-/// A tile's glyph, words and caption, with room kept at its foot for a hold's bar so neither ever covers the words.
+/// The ring of a control held to confirm: it fills over the hold's second while pressed and drains in 0.2 s when let
+/// go, in the neutral ink.
+struct HoldRing: View {
+    let filling: Bool
+    let ink: PanelInk
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 22
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(ink.rule, lineWidth: 2)
+            Circle().trim(from: 0, to: filling ? 1 : 0)
+                .stroke(ink.fg, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(filling ? .linear(duration: PanelHoldTile.hold) : .easeOut(duration: 0.2), value: filling)
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A tile's glyph and words; a tile held to confirm adds "Hold" and its ring at the trailing edge.
 private struct PanelTileFace: View {
     let tile: PanelTileAction
     let words: String
-    let caption: String?
     let ink: PanelInk
-    var bar = false
+    /// Whether the tile is held now; nil for a tile a tap acts on.
+    var held: Bool?
+    /// A tile's height; a card's row takes the 44 pt of a tap.
+    var minHeight: CGFloat = 52
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: tile.symbol).font(.title3).accessibilityHidden(true)
-            // Beside each other, every tile keeps two lines for its words, so a row of tiles is one height whichever
-            // wraps; at Accessibility sizes each tile has the row to itself and takes the lines its words need.
-            Text(words).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
-                .lineLimit(typeSize.isAccessibilitySize ? 4 : 2, reservesSpace: !typeSize.isAccessibilitySize)
+        HStack(spacing: 10) {
+            Image(systemName: tile.symbol).font(.body).foregroundStyle(ink.dim).frame(minWidth: 24)
+                .accessibilityHidden(true)
+            // The words take the room first, so a word never breaks; "Hold" shows only where the row has room left.
+            Text(words).font(.body).foregroundStyle(ink.fg)
+                .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 .fixedSize(horizontal: false, vertical: true)
-            if let caption {
-                Text(caption).font(.caption2).foregroundStyle(ink.dim).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if tile.destructive {
-                // The bar's own strip: the words above it never reach the tile's foot.
-                GeometryReader { proxy in
-                    Capsule().fill(ink.alert.opacity(0.2))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(ink.alert).frame(width: bar ? proxy.size.width : 0)
-                                .animation(bar ? .linear(duration: PanelHoldTile.hold) : .easeOut(duration: 0.15),
-                                           value: bar)
-                        }
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            if let held {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        if !held { Text("Hold").font(.subheadline).foregroundStyle(ink.dim).fixedSize() }
+                        HoldRing(filling: held, ink: ink)
+                    }
+                    HoldRing(filling: held, ink: ink)
                 }
-                .frame(height: 4)
-                .padding(.top, 2)
             }
         }
-        .foregroundStyle(tile.destructive ? ink.alert : ink.fg)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 78)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+    }
+}
+
+/// A pill's words, and the ring of one held to confirm.
+private struct PanelPillFace: View {
+    let words: String
+    let ink: PanelInk
+    /// Whether the pill is held now; nil for a pill a tap acts on.
+    var held: Bool?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(words).font(.body.weight(.semibold)).foregroundStyle(ink.fg).lineLimit(1)
+            if let held { HoldRing(filling: held, ink: ink) }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background(ink.fg.opacity(0.08), in: .capsule)
+        .fixedSize()
     }
 }
 
@@ -688,7 +1022,7 @@ private struct PanelToastView: View {
     var body: some View {
         HStack(spacing: 10) {
             mark
-            Text("\(toast.subject) · \(toast.outcome?.text ?? "sending \(toast.action)")")
+            Text("\(toast.subject) · \(toast.words)")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(ink.fg)
                 .fixedSize(horizontal: false, vertical: true)
@@ -696,7 +1030,7 @@ private struct PanelToastView: View {
                 .accessibilityIdentifier("toast.text")
             if canRetry {
                 Button(action: retry) {
-                    Text("Retry").font(.subheadline.weight(.semibold)).foregroundStyle(Color.panelOrange)
+                    Text("Retry").font(.subheadline.weight(.semibold)).foregroundStyle(ink.fg)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(.rect)
                 }
@@ -720,9 +1054,9 @@ private struct PanelToastView: View {
         switch toast.outcome?.kind {
         case nil: ProgressView().tint(ink.fg)
         case .accepted?: Image(systemName: "checkmark.circle.fill").foregroundStyle(ink.sevOk).accessibilityHidden(true)
-        case .declined?: Image(systemName: "hand.raised.fill").foregroundStyle(ink.warn).accessibilityHidden(true)
+        case .declined?: Image(systemName: "hand.raised.fill").foregroundStyle(ink.dim).accessibilityHidden(true)
         case .notSent?: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ink.alert).accessibilityHidden(true)
-        case .unknown?: Image(systemName: "questionmark.circle.fill").foregroundStyle(ink.warn).accessibilityHidden(true)
+        case .unknown?: Image(systemName: "questionmark.circle.fill").foregroundStyle(ink.dim).accessibilityHidden(true)
         }
     }
 }

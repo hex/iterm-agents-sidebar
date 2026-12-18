@@ -1,6 +1,7 @@
 # ABOUTME: Drives the gateway's end of the phone link against the daemon's real end: leases and presence through
 # ABOUTME: DaemonLink to a real LeaseListener, Server and Sidebar, and gateway.sock's ControlListener, over Unix sockets.
 import asyncio
+import os
 import socket
 import subprocess
 import sys
@@ -195,14 +196,19 @@ async def test_no_lease_is_forwarded_before_presence_has_said_its_first_message(
 
 
 #: A daemon in a process of its own: daemon.sock and presence only, each presence change printed, until killed.
+#: launchd names argv[3] as the gateway's pid.
 DAEMON_PROCESS = """
 import asyncio, pathlib, sys
 sys.path.insert(0, sys.argv[1])
 import sidebar
 
+async def gateway_pid():
+    return int(sys.argv[3])
+
 async def main():
     presence = sidebar.Presence(lambda: print("presence", presence.current(), flush=True), print)
-    listener = sidebar.LeaseListener(None, presence, sidebar.PhoneOnFlag(True), print, folder=pathlib.Path(sys.argv[2]))
+    listener = sidebar.LeaseListener(None, presence, sidebar.PhoneOnFlag(True), print, gateway_pid,
+                                     folder=pathlib.Path(sys.argv[2]))
     print(await listener.start(), flush=True)
     await asyncio.Event().wait()
 
@@ -217,18 +223,19 @@ async def line_of(process):
 
 @pytest.mark.asyncio
 async def test_presence_says_its_first_message_again_to_a_daemon_that_restarted(short_folder, tmp_path, monkeypatch):
-    first = subprocess.Popen([sys.executable, "-c", DAEMON_PROCESS, str(ROOT), str(short_folder)],
-                             stdout=subprocess.PIPE, text=True, env={"PYTHONDONTWRITEBYTECODE": "1"})
+    first = subprocess.Popen([sys.executable, "-c", DAEMON_PROCESS, str(ROOT), str(short_folder), str(os.getpid())],
+                             stdout=subprocess.PIPE, text=True,
+                             env={"PYTHONDONTWRITEBYTECODE": "1", "HOME": os.environ["HOME"]})
     link = phone_gateway.DaemonLink(short_folder, print)
     presence = asyncio.ensure_future(link.presence(lambda: GATEWAY_STATE))
     try:
         assert await line_of(first) == "LinkListening()\n"
-        said = "presence PresenceState(version='2026.11.10', protocol=1, rev=4, pending=None)\n"
+        said = "presence PresenceState(version='2026.11.10', protocol=3, rev=4, pending=None)\n"
         assert [await line_of(first) for _ in range(2)] == ["presence None\n", said]
         first.kill()
         assert first.wait(10) == -9
         async with daemon_at(short_folder) as env, phone_asking(tmp_path, monkeypatch) as (phones, asker):
-            await until(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 1, 4, None), 10)
+            await until(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 3, 4, None), 10)
             async with link.lease(asker) as lease:
                 assert await lease.send("POST", "/action", JSON, FOCUS) == phone_gateway.Reply(200, JSON, b'{"ok": true}')
                 await lease.done()
@@ -254,7 +261,7 @@ async def test_presence_says_each_change_of_the_gateways_state_and_nothing_when_
         states.append(phone_gateway.GatewayState("2026.11.10", 5, phone_gateway.PendingPairing("phone", "042817")))
         link.changed()
         await until(lambda: env.presence.current().rev == 5)
-        assert env.presence.current() == sidebar.PresenceState("2026.11.10", 1, 5, {"label": "phone", "number": "042817"})
+        assert env.presence.current() == sidebar.PresenceState("2026.11.10", 3, 5, {"label": "phone", "number": "042817"})
         assert len(env.changes) == said + 1
 
 

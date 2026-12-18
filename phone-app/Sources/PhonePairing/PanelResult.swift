@@ -1,15 +1,19 @@
 // ABOUTME: How a panel request ended: the Mac's answer, each refusal the Mac or its gateway gives, a reply the app cannot
-// ABOUTME: read, a request that never left because no Mac was found, and one sent that got no answer saying what happened.
+// ABOUTME: read, a request that never left the phone, a retained shot, and a request that got no conclusive answer.
 import Foundation
 
 /// How a panel request ended.
 public enum PanelResult<Answer: Sendable>: Sendable {
     case answered(Answer)
+    /// The gateway refused the upload but kept the shot because its path may have landed.
+    /// Only PanelRequest.shot can return this case, when a 503 or 504 names the kept shot.
+    case retained(ShotName, GatewayFailure)
     case refused(PanelRefusal)
     /// The Mac replied with something the app cannot read; what it did is unknown.
     case unexpected(PanelAnswerProblem)
-    /// The request never reached the Mac's panel, so nothing happened: no candidate answered with the Mac's key, and
-    /// the notice is the one the panel shows for the same search; or the Mac's gateway found its panel not running.
+    /// The request never reached the Mac's panel, so nothing happened. The phone could not prepare a shot,
+    /// no candidate answered with the Mac's key, or the gateway found its panel not running.
+    /// A failed search uses the panel's own notice.
     case notSent(String)
     /// The request may have reached the Mac's panel, but no reply came that says what happened, so it may have
     /// happened: the reply did not come in time, the connection closed or failed, the reply could not be read, or the
@@ -27,6 +31,31 @@ public enum PanelResult<Answer: Sendable>: Sendable {
             self = .noAnswer(error.localizedDescription)
         }
     }
+}
+
+extension PanelResult: Equatable where Answer: Equatable {}
+
+extension PanelResult where Answer == PanelDone {
+    /// Only a draft held the answer back, so the owner can deal with it in this card's terminal.
+    public func draftTerminal(_ pane: PanelPane?) -> PanelPane? {
+        guard case .refused(.draft) = self else { return nil }
+        return pane
+    }
+}
+
+/// A gateway reply that cannot carry a successful answer.
+public enum GatewayFailure: Sendable, Equatable {
+    case refused(PanelRefusal)
+    case notSent(String)
+    case noAnswer(String)
+
+    public func result<Value>() -> PanelResult<Value> {
+        switch self {
+        case let .refused(reason): .refused(reason)
+        case let .notSent(words): .notSent(words)
+        case let .noAnswer(words): .noAnswer(words)
+        }
+    }
 
     /// How a request ended that the Mac's gateway answered for its panel, which did not answer it (phone_ports.py's
     /// _forward and _unforwarded), nil for any other refusal.
@@ -40,12 +69,13 @@ public enum PanelResult<Answer: Sendable>: Sendable {
     }
 }
 
-extension PanelResult: Equatable where Answer: Equatable {}
-
 /// A refusal the Mac or its gateway gave, with the reason the panel shows where it has one.
 public enum PanelRefusal: Equatable, Sendable {
-    /// 409: the Mac would not do it, and says why, as the page shows it ("not sent: …").
+    /// 409, and a photo's 404, 415, 422 and 507: the Mac would not do it, and says why, as the page shows it
+    /// ("not sent: …").
     case declined(String)
+    /// 409 with code draft. Claude Code is waiting for the owner to deal with unsent text.
+    case draft(String)
     /// 400: the Mac cannot do it as asked, or cannot do it at all, and says why.
     case invalid(String)
     /// 500: the Mac could not save the settings, and says why.
@@ -78,7 +108,7 @@ public enum PanelRefusal: Equatable, Sendable {
         case (400, "malformed content length"): self = .malformedContentLength
         default:
             switch status {
-            case 409: self = .declined(reason)
+            case 404, 409, 415, 422, 507: self = .declined(reason)
             case 400: self = .invalid(reason)
             case 500: self = .failed(reason)
             default: return nil

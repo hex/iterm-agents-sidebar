@@ -23,7 +23,9 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSCameraUsageDescription</key>
-    <string>Scan the pairing QR code shown by Agents Sidebar on your Mac.</string>
+    <string>Scan the pairing QR code shown by Agents Sidebar on your Mac, and take photos to send to a session there.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Saves camera shots with Claude's marks to your photo library.</string>
     <key>NSFaceIDUsageDescription</key>
     <string>Unlock the private key that pairs this device with your Mac.</string>
     <key>NSLocalNetworkUsageDescription</key>

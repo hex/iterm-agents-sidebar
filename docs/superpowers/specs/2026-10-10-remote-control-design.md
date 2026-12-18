@@ -1,5 +1,7 @@
 # Remote control: kept across account switches, and shown on the card
 
+> The panel dropped Keep remote control on 2026-12-02: it no longer turns Remote Control back on after a switch. The mark on a card stays.
+
 Designed 2026-10-10 on `spec/remote-control`.
 
 When the panel switches accounts, Claude Code drops Remote Control in every

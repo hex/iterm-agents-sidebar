@@ -73,6 +73,9 @@ first). `STILL_KEYFRAMES=<n>` lets the pane go still after the last frame and
 then, every 2 s, n times, gives the encoder the last frame's buffer again
 with `ForceKeyFrame`, as the helper encodes the buffer it kept for a phone
 waiting on a still pane; the generator prints their sizes and keeps them out of the stream.
+`BITRATE=<bits/s>` sets every stream's `AverageBitRate` target in place of
+its size's own (342,000 for a pane, 826,000 for the window); without it
+each size keeps its own, as every run before it did.
 `RATE_LIMIT_FACTOR=<n>` sets `DataRateLimits` at n
 times each stream's target; the generator writes the streams as usual, and
 the frame indices in each manifest show any frame the encoder dropped.
@@ -88,6 +91,20 @@ everything into `results/<name>`, which it makes new and deletes nothing:
 it refuses a name already in `results/`, and any name but one of letters,
 digits, dots, dashes and underscores other than `.` and `..`, so a name
 can neither leave `results/` nor hand `ffmpeg` a `%` pattern.
+
+`measure-keyframes.sh <name>` measures the keyframes of the phone video
+design's section 6, item 15, at the target `BITRATE` names (each size's own
+when unset): at 30 fps over 30 s, the regular keyframes at the 2 s period at
+1180 by 738, 1600 by 1000 and both bounds, idle and scrolling, each followed
+by ten keyframes of the kept buffer; the same two phone-sized panes at periods
+of 1, 5 and 10 s; and one keyframe forced halfway into a 10 s stream at both
+bounds and for the window. It needs neither `ffmpeg` nor `jq`, and makes
+and refuses its folder in `results/` as `measure-encoder.sh` does.
+`keyframe_arithmetic.py <log>` (any Python 3) reads such a log and prints, for
+each stream, the largest keyframe and the arithmetic the design gives from it:
+the link it needs to arrive within the gateway's 500 ms age bound, decision 3's
+worst wait on a 1 Mbit/s link, a keyframe a second, and what a kept-buffer
+keyframe every 2 s costs.
 
 `check_spike.py` (`python -m pytest -p no:cacheprovider check_spike.py`)
 checks that the run scripts refuse what would spoil the iPhone run, each

@@ -116,8 +116,9 @@ def test_home_is_itself_a_cs_session_and_gets_its_colour():
     """Not a special case, just true on this machine. The ~ row in the sidebar
     is genuinely a cs session and should be tinted like one.
     """
+    from conftest import HOME_AT_START
     from sidebar import session_colour
-    assert session_colour(str(Path.home())) == "cyan"
+    assert session_colour(HOME_AT_START) == "cyan"
 
 
 def test_parse_model_reads_the_live_claudestatus_string():

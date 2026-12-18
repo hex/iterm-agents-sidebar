@@ -1,9 +1,10 @@
 # ABOUTME: Draws assets/banner.svg, the README banner: an iTerm2 window with Claude Code
 # ABOUTME: on the left and the Agents panel docked on the right, looping two story beats.
-"""The marks and the colours are read out of page.html, so the drawing cannot
-drift from the panel it advertises. Session names are invented.
+"""The marks are read out of page.html, so the drawing cannot drift from the
+panel's icons; the colours are copied from its dark-theme tokens, through
+panel_draw. Session names are invented.
 """
-import os, pathlib, sys
+import os, pathlib, re, sys
 from panel_draw import *  # noqa: F401,F403
 
 #: The README banner is wide and short. BANNER_H=864 draws the same window
@@ -29,9 +30,11 @@ def cycle(attr, values, key_times, **kw):
 
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="100%" '
-  f'role="img" aria-label="An iTerm2 window with the Agents panel docked on the right: one card per session, each with a Working, '
+  f'role="img" aria-label="An iTerm2 window with the Agents panel docked on the right, Card anatomy Name first and Provider badge '
+  f'Tag by the name: the search field and its state chips, then one card per session, each with a Working, '
   f'Waiting or Idle pill, a server a session runs as a port pill in its language\'s tint at the end of its card\'s report line, '
-  f'the one waiting on a question turning amber, and under the cards the History fold, then Accounts and the release">')
+  f'the one waiting on a question turning amber, a terminal running a command under Sessions, '
+  f'and under the cards the History fold, then Accounts and the release">')
 A('  <title>Agents sidebar</title>')
 A(f'''  <defs>
     <filter id="drop" x="-6%" y="-14%" width="112%" height="140%">
@@ -168,35 +171,97 @@ term(tx, ty + LH*12 + 8, [("Enter to select \u00b7 \u2191/\u2193 to navigate \u0
 A('  </g>')
 
 # ------------------------------------------------------------------ panel
-def head(baseline, name):
-    text(PX + 24, baseline, name, fill=DIM, size=11, weight=700, extra=' letter-spacing="1.3"')
+def head(baseline, name, count):
+    """A list heading as page.html draws it: the group's name in sentence case, then its count, muted."""
+    A(f'  <text x="{PX + 24}" y="{baseline}" fill="{FG}" font-size="11.5" font-weight="600" font-family="{SANS}" '
+      f'letter-spacing="-0.23">{esc(name)}<tspan dx="6" fill="{DIM}" font-weight="500">{count}</tspan></text>')
 
 
-_card, _swatch, _tag = card, swatch, tag
+_card, _tag = card, tag
 card = lambda top, height: _card(CARD_X, CARD_W, top, height)
-swatch = lambda top, hue, hollow=False: _swatch(CARD_X + 18, top, hue, hollow)
-tag = lambda name, baseline, kind: _tag(TEXT_X + NAME_W[name] + 9, baseline, kind)
+tag = lambda name, baseline, kind, widths=NAME_W: _tag(TEXT_X + widths[name] + TAG_GAP, baseline, kind)
 
 
 TEXT_X = CARD_X + 16
 
-y = WY + BAR + 30
-head(y, "AGENTS")
+
+def card_name(baseline, name, ink=FG, weight=600):
+    """A session's name on its card, in page.html's face for it."""
+    text(TEXT_X, baseline, name, fill=ink, size=NAME_SIZE, weight=weight, extra=NAME_TRACKING)
+
+
+# The beat in which beacon asks: its card turns amber, and the chips' counts follow it.
+ASKING = ("0;0.22;0.28;0.66;0.74;1")
+
+# The search field over the cards, the panel's own magnifier in it, and under it a chip per state with
+# its count of agent cards. The Toolbelt titles the panel, so the agents' own heading is hidden.
+FIND_GLASS = re.search(r'<label class="find-field">\s*<svg[^>]*><path d="([^"]+)"', PAGE.read_text()).group(1)
+fy0 = WY + BAR + 8
+A(f'  <rect x="{CARD_X}" y="{fy0}" width="{CARD_W}" height="30" rx="9" fill="{CARD}" stroke="{CARD_BORDER}"/>')
+A(f'  <g transform="translate({CARD_X + 10},{fy0 + 8.5}) scale({13/256:.4f})" fill="{DIM}"><path d="{FIND_GLASS}"/></g>')
+text(CARD_X + 30, fy0 + 19.5, "Search sessions", fill=DIM, size=12.5)
+CHIP_FILL = mix(FG, BG, .06)
+#: A count's width in the chip's 500 11px, whose figures are tabular, measured as MEASURED is.
+COUNT_W = 7.2
+
+
+def chip_words(x, baseline, label, count, shown=True, ink=FG, count_ink=DIM):
+    """The chip's name and its count after it, laid out by the renderer; with shown False the name only holds
+    the count's place, for a count drawn over another."""
+    name = esc(label) if shown else f'<tspan fill-opacity="0">{esc(label)}</tspan>'
+    A(f'  <text x="{x:.1f}" y="{baseline}" fill="{ink}" font-size="11" font-weight="500" font-family="{SANS}">'
+      f'{name}<tspan dx="4" fill="{count_ink}"{TABULAR}>{count}</tspan></text>')
+
+
+def find_chip(x, top, label, counts, dot=None, pressed=False):
+    """One state chip: its dot, its name and its count, the count crossing to the asking beat's when it
+    differs. The picked chip is pressed: filled in the ink, its words in the canvas colour and its count
+    at 65% of it. -> where the next chip starts."""
+    w = 7 + (7 + 4 if dot else 0) + width_of(label, 11, weight=500) + 4 + COUNT_W + 7
+    fill, ink, count_ink = (FG, BG, mix(BG, FG, .65)) if pressed else (CHIP_FILL, FG, DIM)
+    A(f'  <rect x="{x:.1f}" y="{top}" width="{w:.1f}" height="22" rx="11" fill="{fill}"/>')
+    tx = x + 7
+    if dot == "exited":
+        A(f'  <circle cx="{tx + 3.5:.1f}" cy="{top + 11}" r="2.75" fill="none" stroke="{DIM}" stroke-width="1.5"/>')
+    elif dot:
+        A(f'  <circle cx="{tx + 3.5:.1f}" cy="{top + 11}" r="3.5" fill="{dot}"/>')
+    if dot:
+        tx += 7 + 4
+    calm, asking = counts
+    if calm == asking:
+        chip_words(tx, top + 15.5, label, calm, ink=ink, count_ink=count_ink)
+    else:
+        text(tx, top + 15.5, label, fill=ink, size=11, weight=500)
+        A(f'  <g>{cycle("opacity", "1;1;0;0;1;1", ASKING)}')
+        chip_words(tx, top + 15.5, label, calm, shown=False, ink=ink, count_ink=count_ink)
+        A('  </g>')
+        A(f'  <g opacity="0">{cycle("opacity", "0;0;1;1;0;0", ASKING)}')
+        chip_words(tx, top + 15.5, label, asking, shown=False, ink=ink, count_ink=count_ink)
+        A('  </g>')
+    return x + w + 4
+
+
+# All is the chip picked at rest: page.html starts with no state picked, which is All.
+cx0, ctop = CARD_X, fy0 + 30 + 7
+for label, counts, dot in (("All", (4, 4), None), ("Needs you", (0, 1), BLOCKED_BORDER), ("Working", (3, 2), LIT),
+                           ("Idle", (1, 1), DIM), ("Exited", (0, 0), "exited")):
+    cx0 = find_chip(cx0, ctop, label, counts, dot, pressed=label == "All")
 
 # A session at work, its own report under its name, and a teammate below it.
-c1 = y + 20
+c1 = ctop + 22 + 8
 card(c1, 114)
 pill(CARD_X + CARD_W - 16, c1 + 15.5, "Working", LIT, mix(LIT, CARD, .14))
-text(TEXT_X, c1 + 31, "atlas", fill=FG, size=15, weight=600)
+card_name(c1 + 31, "atlas")
 tag("atlas", c1 + 31, "claude")
 text(TEXT_X, c1 + 52, "Refactor the token parser", fill=DIM, size=12.5)
 text(TEXT_X, c1 + 72, "Writing tests", fill=DIM, size=12.5)
 x = middot(TEXT_X + width_of("Writing tests", 12.5), c1 + 72)
 mark("clock", x, c1 + 62, 12, DIM)
 text(x + 16, c1 + 72, "2m", fill=DIM, size=12.5)
-# The port its dev server listens on, at the report line's right end, in JavaScript's tint.
-A(f'  <rect x="{CARD_X + CARD_W - 16 - 46}" y="{c1 + 59}" width="46" height="18" rx="5" fill="{mix(KIND_JS, CARD, .14)}"/>')
-text(CARD_X + CARD_W - 16 - 23, c1 + 72, ":5173", fill=KIND_JS, size=11, weight=600, extra=' text-anchor="middle"')
+# The port its dev server listens on, at the report line's right end, in JavaScript's tint: the panel's
+# 16px badge, its words at 600 10px on the line's baseline.
+A(f'  <rect x="{CARD_X + CARD_W - 16 - 38}" y="{c1 + 60}" width="38" height="16" rx="4" fill="{mix(KIND_JS, CARD, .14)}"/>')
+text(CARD_X + CARD_W - 16 - 19, c1 + 72, ":5173", fill=KIND_JS, size=10, weight=600, extra=' text-anchor="middle"')
 A(f'  <g mask="url(#tick)">'
   f'<rect x="{TEXT_X}" y="{c1+80}" width="330" height="5" fill="{FG}" opacity="0.16"/>'
   f'<rect x="{TEXT_X}" y="{c1+80}" width="150" height="5" fill="{LIT}">'
@@ -205,23 +270,26 @@ chips(TEXT_X, c1 + 102, [("branch", "main", None), ("model", "Fable 5.1", None)]
 
 t1 = c1 + 114
 A(f'  <path d="M{CARD_X+36} {t1} v13 h11" fill="none" stroke="{RULE}" stroke-width="1.5"/>')
+# A teammate's dots stack, 2px each and 1.5px apart, and light runs down them: page.html's cascade.
 for i in range(3):
-    A(f'  <circle cx="{CARD_X+60}" cy="{t1+9+i*7}" r="2.5" fill="{LIT}">'
-      f'<animate attributeName="opacity" values="0.25;1;0.25" dur="1.4s" begin="{i*0.18:.2f}s" '
-      f'repeatCount="indefinite"/></circle>')
+    A(f'  <circle cx="{CARD_X+60}" cy="{t1+16+(i-1)*3.5}" r="1" fill="{LIT}" opacity="0.55">'
+      f'<animate attributeName="opacity" values="0.2;1;0.2" keyTimes="0;0.5;1" calcMode="spline" '
+      f'keySplines="{EASE_IN_OUT};{EASE_IN_OUT}" dur="1.1s" begin="{i*0.14:.2f}s" repeatCount="indefinite"/></circle>')
 text(CARD_X + 78, t1 + 22, "reviewer", fill=DIM, size=13)
 
 # The session that needs you: beat one turns the whole card amber, and its
 # report gives way to the question and a button per answer, in the same height.
-ASKING = ("0;0.22;0.28;0.66;0.74;1")
+# Its own edge goes while it waits: the amber ring takes its place.
 c2 = t1 + 42
-card(c2, 114)
-A(f'  <g opacity="0">{cycle("opacity", "0;0;1;1;0;0", ASKING)}'
-  f'<rect x="{CARD_X}" y="{c2}" width="{CARD_W}" height="114" rx="10" fill="{BLOCKED_BG}" '
-  f'stroke="{BLOCKED_BORDER}" stroke-width="3"/></g>')
-text(TEXT_X, c2 + 31, "beacon", fill=FG, size=15, weight=600)
+C2_H = 122
+A(f'  <rect x="{CARD_X}" y="{c2}" width="{CARD_W}" height="{C2_H}" rx="{CARD_RX}" fill="{CARD}" '
+  f'stroke="{CARD_BORDER}">{cycle("stroke-opacity", "1;1;0;0;1;1", ASKING)}</rect>')
+A(f'  <g opacity="0">{cycle("opacity", "0;0;1;1;0;0", ASKING)}')
+blocked_ring(CARD_X, CARD_W, c2, C2_H)
+A('  </g>')
 tag("beacon", c2 + 31, "claude")
 A(f'  <g>{cycle("opacity", "1;1;0;0;1;1", ASKING)}')
+card_name(c2 + 31, "beacon")
 pill(CARD_X + CARD_W - 16, c2 + 15.5, "Working", LIT, mix(LIT, CARD, .14))
 text(TEXT_X, c2 + 52, "Cache the pricing lookup", fill=DIM, size=12.5)
 text(TEXT_X, c2 + 72, "Choosing a store", fill=DIM, size=12.5)
@@ -234,21 +302,25 @@ A(f'  <g mask="url(#tick)">'
 chips(TEXT_X, c2 + 102, [("branch", "feat/cache", None), ("model", "Fable 5.1", None)])
 A('  </g>')
 A(f'  <g opacity="0">{cycle("opacity", "0;0;1;1;0;0", ASKING)}')
+# Waiting, its name in the card's amber ink and a step heavier.
+card_name(c2 + 31, "beacon", ink=BLOCKED_TEXT, weight=650)
 pill(CARD_X + CARD_W - 16, c2 + 15.5, "Waiting", "#de935f", mix("#d7af5f", BLOCKED_BG, .2))
 text(TEXT_X, c2 + 52, "Which store should the cache use?", fill=BLOCKED_TEXT, size=12.5)
+# A button per answer, 4px apart: page.html's 4px 9px of padding round a 500 11.5px/1.3 line, the
+# number's tabular figure 7.4px wide and 7px from the answer.
 for i, answer in enumerate(("Postgres", "SQLite")):
-    y_row = c2 + 62 + i * 23
-    A(f'  <rect x="{TEXT_X}" y="{y_row}" width="{CARD_X + CARD_W - 16 - TEXT_X}" height="19" rx="6" '
+    y_row = c2 + 58 + i * 27
+    A(f'  <rect x="{TEXT_X}" y="{y_row}" width="{CARD_X + CARD_W - 16 - TEXT_X}" height="23" rx="6" '
       f'fill="{BLOCKED_TEXT}" fill-opacity=".14"/>')
-    text(TEXT_X + 9, y_row + 13.5, str(i + 1), fill=BLOCKED_TEXT, size=11.5, weight=500)
-    text(TEXT_X + 22, y_row + 13.5, answer, fill=FG, size=11.5, weight=500)
+    text(TEXT_X + 9, y_row + 15, str(i + 1), fill=BLOCKED_TEXT, size=11.5, weight=500, extra=TABULAR)
+    text(TEXT_X + 23.4, y_row + 15, answer, fill=FG, size=11.5, weight=500)
 A('  </g>')
 
-# One finished, and one whose tree is eating the machine.
-c3 = c2 + 128
+# One finished, and one whose tree is eating the machine. It rests, so its name is the resting grey.
+c3 = c2 + C2_H + 14
 card(c3, 80)
-text(TEXT_X, c3 + 31, "ember", fill=FG, size=15, weight=600)
-tag("ember", c3 + 31, "openai")
+card_name(c3 + 31, "ember", ink=DIM, weight=500)
+tag("ember", c3 + 31, "openai", QUIET_NAME_W)
 mark("checked", TEXT_X, c3 + 52 - 10, 11, LIT)
 text(TEXT_X + 15, c3 + 52, "Complete", fill=SEV_OK, size=12.5, weight=600)
 x = chips(TEXT_X, c3 + 69, [("branch", "main", None), ("model", "gpt-6-astra", None)])
@@ -264,7 +336,7 @@ pill(CARD_X + CARD_W - 16, c3 + 15.5, "Idle", DIM, mix(FG, CARD, .08))
 c4 = c3 + 94
 card(c4, 100)
 pill(CARD_X + CARD_W - 16, c4 + 15.5, "Working", LIT, mix(LIT, CARD, .14))
-text(TEXT_X, c4 + 31, "harbor", fill=FG, size=15, weight=600)
+card_name(c4 + 31, "harbor")
 tag("harbor", c4 + 31, "omp")
 text(TEXT_X, c4 + 52, "Move the crawler to a container", fill=DIM, size=12.5)
 text(TEXT_X, c4 + 72, "Check the nightly crawl finished", fill=DIM, size=12.5)
@@ -276,11 +348,11 @@ x = middot(x + 27, c4 + 89)
 mark("gauge", x, c4 + 78, 13, DIM)
 text(x + 17, c4 + 89, "31%", fill=DIM, size=12.5)
 
-# The plain terminals, under their own heading.
+# The plain terminals, under their own heading. One running a command wears the busy dots, in grey.
 s1 = c4 + 108
-head(s1 + 26, "SESSIONS")
+head(s1 + 26, "Sessions", 1)
 card(s1 + 36, 50)
-swatch(s1 + 55, None, hollow=True)
+working_dots(CARD_X + 20, s1 + 56.5, DIM)
 text(CARD_X + 44, s1 + 57, "~/src/website", fill=FG, size=13)
 text(CARD_X + 44, s1 + 75, "vite dev", fill=DIM, size=11.5, family=MONO)
 

@@ -1,9 +1,9 @@
-# ABOUTME: Draws assets/card-states.svg for the README: the five looks a card can
-# ABOUTME: wear, one card each, captioned. Session names are invented.
+# ABOUTME: Draws assets/card-states.svg for the README: the five looks a card can wear, one card
+# ABOUTME: each, captioned, at the default Task first and Group by provider. Session names are invented.
 import pathlib, sys
 from panel_draw import *  # noqa: F401,F403
 
-W, H = 880, 574
+W, H = 880, 578
 GUT, CARD_W = 24, (W - 3 * 24) // 2
 COLS = (GUT, GUT + CARD_W + GUT)
 TOP = 44
@@ -19,8 +19,10 @@ def caption(x, baseline, words):
     text(x + 4, baseline, words, fill=DIM, size=11, weight=700, extra=' letter-spacing="1.3"')
 
 
-def facts(x, baseline, branch, model):
-    chips(x, baseline, [("branch", branch, None), ("model", model, None)])
+def facts(x, baseline, branch, model, agent="claude"):
+    """The branch and the model, the model chip wearing its agent's mark as Group by provider draws it: dim,
+    as Task first inks every mark on a card."""
+    chips(x, baseline, [("branch", branch, None), (agent, model, None)])
 
 
 def progress(x, top, done, words):
@@ -30,7 +32,8 @@ def progress(x, top, done, words):
 
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
-  f'aria-label="Five cards, each naming its session on the first line over a task title: one amber with a Waiting for you pill, its question and a button per answer, '
+  f'aria-label="Five cards, Card anatomy Task first and Provider badge Group by provider, each naming its session on the first line over a task title '
+  f'and wearing its agent\'s mark on the model: one amber with a Waiting for you pill, its question and a button per answer, '
   f'one at work with a Working pill, its task as the title, how long since it reported and a bar with the percent, '
   f'one grey with an Idle pill, one washed green with a Done badge and a full bar, and one at work for 25 minutes with a warm Long pill">')
 A('  <title>What a card says</title>')
@@ -39,23 +42,24 @@ A(f'  <rect width="{W}" height="{H}" rx="16" fill="{BG}"/>')
 # Waiting on you: the whole card amber, the pill in the warning ink, the
 # question as the title.
 x, c = COLS[0], TOP
+WAITING_H = 182
 caption(x, c - 14, "WAITING ON YOU")
 tx = x + PAD
-A(f'  <rect x="{x}" y="{c}" width="{CARD_W}" height="178" rx="10" fill="{BLOCKED_BG}" '
-  f'stroke="{BLOCKED_BORDER}" stroke-width="3"/>')
+blocked_ring(x, CARD_W, c, WAITING_H)
 name_line(tx, c + 25, "cache-layer")
 pill(x + CARD_W - PAD, c + 13, "Waiting for you", WAITING_INK, WAITING_TINT)
 text(tx, c + 52, "Choose a cache store", fill=BLOCKED_TEXT, size=17, weight=600, extra=' letter-spacing="-0.4"')
 text(tx, c + 72, "Redis or SQLite for the cache?", fill=BLOCKED_TEXT, size=12.5)
 text(tx, c + 90, "Updated 10 s ago", fill=DIM, size=10)
 facts(tx, c + 108, "feat/cache", "Fable 5.1")
-# A button per answer.
+# A button per answer, 4px apart: page.html's 4px 9px of padding round a 500 11.5px/1.3 line, the
+# number's tabular figure 7.4px wide and 7px from the answer.
 for i, answer in enumerate(("Redis", "SQLite")):
-    y = c + 118 + i * 23
-    A(f'  <rect x="{tx}" y="{y}" width="{CARD_W - 2 * PAD}" height="19" rx="6" '
+    y = c + 118 + i * 27
+    A(f'  <rect x="{tx}" y="{y}" width="{CARD_W - 2 * PAD}" height="23" rx="6" '
       f'fill="{BLOCKED_TEXT}" fill-opacity=".14"/>')
-    text(tx + 9, y + 13.5, str(i + 1), fill=BLOCKED_TEXT, size=11.5, weight=500)
-    text(tx + 22, y + 13.5, answer, fill=FG, size=11.5, weight=500)
+    text(tx + 9, y + 15, str(i + 1), fill=BLOCKED_TEXT, size=11.5, weight=500, extra=TABULAR)
+    text(tx + 23.4, y + 15, answer, fill=FG, size=11.5, weight=500)
 
 # Working: the session's name, a green pill, the task as the title, how long since
 # it reported, and the bar with its own estimate.
@@ -72,13 +76,13 @@ progress(tx, c + 100, 140, "38% · Writing tests")
 
 # Idle: a grey pill, the session's name as the title in the resting grey,
 # so the first line, whose folder is that name, says nothing.
-x, c = COLS[0], TOP + 178 + 36
+x, c = COLS[0], TOP + WAITING_H + 36
 caption(x, c - 14, "IDLE")
 tx = x + PAD
 card(x, CARD_W, c, 92)
 pill(x + CARD_W - PAD, c + 13, "Idle", REST_INK, REST_TINT)
 text(tx, c + 52, "ember", fill=DIM, size=17, weight=600, extra=' letter-spacing="-0.4"')
-facts(tx, c + 72, "main", "gpt-6-astra")
+facts(tx, c + 72, "main", "gpt-6-astra", agent="openai")
 
 # Finished while you looked elsewhere: the whole card washed in the panel's
 # green, the name in the full ink, the badge filled with Done until you look
