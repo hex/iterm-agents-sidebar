@@ -1,0 +1,392 @@
+{
+ "groups": [
+  {
+   "name": "AGENTS",
+   "rows": [
+    {
+     "session_id": "beacon",
+     "depth": 0,
+     "label": "beacon",
+     "state": "blocked",
+     "blocked_since": 1795999988,
+     "model": "Fable 5.1",
+     "branch": "release",
+     "context": 46,
+     "question": {
+      "tool": "Bash",
+      "summary": "npm run migrate -- --env staging",
+      "id": "q-beacon"
+     },
+     "task": {
+      "title": "Ship the staging build",
+      "activity": null,
+      "percent": null,
+      "done": false,
+      "reported_at": 1795999988
+     }
+    },
+    {
+     "session_id": "cache-layer",
+     "depth": 0,
+     "label": "cache-layer",
+     "state": "blocked",
+     "blocked_since": 1795999760,
+     "model": "Fable 5.1",
+     "branch": "feat/cache",
+     "context": 31,
+     "question": {
+      "header": "",
+      "question": "Redis or SQLite for the cache?",
+      "options": [
+       "Redis",
+       "SQLite"
+      ],
+      "multi": false,
+      "more": 0
+     },
+     "task": {
+      "title": "Choose a cache store",
+      "activity": null,
+      "percent": null,
+      "done": false,
+      "reported_at": 1795999760
+     }
+    },
+    {
+     "session_id": "cache-bench",
+     "depth": 1,
+     "label": "cache-bench",
+     "state": "blocked",
+     "blocked_since": 1795999900,
+     "model": "Opus 5",
+     "question": {
+      "tool": "Bash",
+      "summary": "redis-benchmark -q -n 1000",
+      "id": "q-cache-bench"
+     }
+    },
+    {
+     "session_id": "token-parser",
+     "depth": 0,
+     "label": "token-parser",
+     "state": "working",
+     "working_since": 1795999866,
+     "model": "Fable 5.1",
+     "branch": "main",
+     "context": 82,
+     "subagents": [
+      {
+       "type": "Explore",
+       "name": "explorer",
+       "model": "Opus 5",
+       "since": 1795999820,
+       "ended": null,
+       "depth": 0
+      },
+      {
+       "type": "general-purpose",
+       "name": "tests",
+       "model": "Opus 5",
+       "since": 1795999960,
+       "ended": null,
+       "depth": 0
+      },
+      {
+       "type": "Explore",
+       "name": "indexer",
+       "model": "Opus 5",
+       "since": 1795999240,
+       "ended": 1795999960,
+       "depth": 0
+      }
+     ],
+     "task": {
+      "title": "Refactor the token parser",
+      "activity": "Writing tests",
+      "percent": 38,
+      "done": false,
+      "reported_at": 1795999990
+     }
+    },
+    {
+     "session_id": "auth",
+     "depth": 0,
+     "label": "auth",
+     "state": "working",
+     "working_since": 1795998500,
+     "model": "Opus 5.5",
+     "branch": "feat/auth",
+     "context": 57,
+     "subagents": [
+      {
+       "type": "general-purpose",
+       "name": "reviewer",
+       "model": "Opus 5",
+       "since": 1795999520,
+       "ended": null,
+       "depth": 0
+      }
+     ],
+     "task": {
+      "title": "Migrate the auth tables",
+      "activity": "Running the suite",
+      "percent": 62,
+      "done": false,
+      "reported_at": 1795999880
+     }
+    },
+    {
+     "session_id": "auth-tests",
+     "depth": 1,
+     "label": "auth-tests",
+     "state": "blocked",
+     "blocked_since": 1795999930,
+     "model": "Opus 5",
+     "question": {
+      "tool": "Bash",
+      "summary": "rm -rf build/cache",
+      "id": "q-auth-tests"
+     }
+    },
+    {
+     "session_id": "auth-docs",
+     "depth": 1,
+     "label": "auth-docs",
+     "state": "working",
+     "working_since": 1795999700,
+     "model": "Opus 5"
+    },
+    {
+     "session_id": "cinder",
+     "depth": 0,
+     "label": "cinder",
+     "state": "idle",
+     "idle_since": 1795999640,
+     "unseen": true,
+     "provider": "openai",
+     "model": "gpt-5.6-luna",
+     "branch": "feat/cache",
+     "context": 40,
+     "task": {
+      "title": "Add cache eviction",
+      "activity": "Complete",
+      "percent": 100,
+      "done": true,
+      "reported_at": 1795999640
+     }
+    },
+    {
+     "session_id": "ember",
+     "depth": 0,
+     "label": "ember",
+     "state": "idle",
+     "idle_since": 1795996400,
+     "model": "Fable 5.1",
+     "branch": "main",
+     "context": 12
+    },
+    {
+     "session_id": "relay",
+     "depth": 0,
+     "label": "relay",
+     "state": "unknown",
+     "model": "Fable 5.1",
+     "branch": "main"
+    },
+    {
+     "session_id": "old-api",
+     "depth": 0,
+     "label": "old-api",
+     "state": "exited",
+     "model": "Opus 5.5",
+     "branch": "legacy"
+    },
+    {
+     "session_id": "ghost",
+     "depth": 0,
+     "label": "ghost",
+     "state": "sleeping"
+    },
+    {
+     "session_id": "billing-ledger",
+     "depth": 0,
+     "label": "migrate-the-billing-ledger-to-postgres",
+     "state": "working",
+     "working_since": 1795998800,
+     "model": "Opus 5.5",
+     "branch": "feat/ledger",
+     "context": 33
+    },
+    {
+     "session_id": "ledger",
+     "depth": 0,
+     "label": "ledger",
+     "state": "idle",
+     "idle_since": 1795999000,
+     "model": "Fable 5.1",
+     "branch": "main"
+    },
+    {
+     "session_id": "ledger-docs",
+     "depth": 1,
+     "label": "ledger-docs",
+     "state": "blocked",
+     "model": "Opus 5",
+     "question": {
+      "summary": "git push"
+     }
+    },
+    {
+     "session_id": "vault",
+     "depth": 0,
+     "label": "vault",
+     "state": "blocked",
+     "blocked_since": 1795999950,
+     "model": "Opus 5.5",
+     "branch": "fix/vault",
+     "context": -3,
+     "question": {
+      "tool": "Bash",
+      "summary": "vault kv put secret/app",
+      "id": "q-vault"
+     }
+    },
+    {
+     "session_id": "vault-tests",
+     "depth": 1,
+     "label": "vault-tests",
+     "state": "working",
+     "working_since": 1795999800,
+     "model": "Opus 5"
+    }
+   ]
+  },
+  {
+   "name": "SESSIONS",
+   "rows": [
+    {
+     "session_id": "zsh-1",
+     "depth": 0,
+     "label": "zsh",
+     "branch": "main"
+    }
+   ]
+  }
+ ],
+ "card_settings": {
+  "context_threshold": -1,
+  "show_branch": true,
+  "show_model": true,
+  "show_task": true,
+  "show_task_activity": true,
+  "show_task_age": true,
+  "show_task_bar": true,
+  "show_agents": true,
+  "finished_wash": true
+ },
+ "accounts": {
+  "active": "a1",
+  "live": null,
+  "accounts": [
+   {
+    "id": "a1",
+    "name": "work",
+    "active": true,
+    "five_hour": {
+     "used": 91,
+     "resets_at": 1796002280
+    },
+    "seven_day": {
+     "used": 64,
+     "resets_at": 1796259200,
+     "pace": {
+      "expected": 57,
+      "ahead": false,
+      "runs_out": false
+     }
+    },
+    "models": [
+     {
+      "name": "Fable",
+      "used": 72,
+      "resets_at": 1796259200,
+      "pace": {
+       "expected": 57,
+       "ahead": true,
+       "runs_out": false
+      }
+     }
+    ],
+    "needs_login": false,
+    "outcome": "ok",
+    "fetched_at": 1795999900
+   },
+   {
+    "id": "a2",
+    "name": "spare",
+    "active": false,
+    "five_hour": {
+     "used": 18,
+     "resets_at": 1796003600
+    },
+    "seven_day": {
+     "used": 34,
+     "resets_at": 1796432000,
+     "pace": {
+      "expected": 29,
+      "ahead": false,
+      "runs_out": false
+     }
+    },
+    "models": [],
+    "needs_login": false,
+    "outcome": "ok",
+    "fetched_at": 1795999900
+   },
+   {
+    "id": "a3",
+    "name": "old",
+    "active": false,
+    "five_hour": {
+     "used": 5,
+     "resets_at": 1796001000
+    },
+    "seven_day": null,
+    "models": [],
+    "needs_login": true,
+    "outcome": "failed",
+    "fetched_at": 1795990000
+   }
+  ]
+ },
+ "codex": {
+  "windows": [
+   {
+    "label": "5-hour",
+    "used": 100,
+    "resets_at": 1796014400,
+    "minutes": 300,
+    "pace": null
+   },
+   {
+    "label": "Weekly",
+    "used": 38,
+    "resets_at": 1796432000,
+    "minutes": 10080,
+    "pace": {
+     "expected": 29,
+     "ahead": false,
+     "runs_out": false
+    }
+   }
+  ],
+  "reserve": {
+   "label": "Luna Reserve",
+   "used": 12,
+   "resets_at": 1796100000,
+   "minutes": 10080,
+   "pace": null
+  }
+ },
+ "terminal_background": null
+}

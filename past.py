@@ -85,10 +85,32 @@ def _transcripts(projects_dir, since):
     return found
 
 
+#: Where cs keeps its sessions, read as cs reads it.
+SESSIONS_ROOT = os.environ.get("CS_SESSIONS_ROOT") or os.path.expanduser("~/.claude-sessions")
+
+
 #: Folders a tool keeps for itself inside a project: Claude Code's subagent
 #: worktrees and a cs session's own files. A conversation there is a
 #: subagent's or a fork's, not one anyone resumes into.
 INTERNAL = ("/.claude/worktrees/", "/.cs/")
+
+
+def cs_session(path):
+    """Is `path` a cs session, by the test `cs .` makes: a .cs folder in a
+    directory right under SESSIONS_ROOT, or in one a link there points to (an
+    adopted project). A .cs folder anywhere else, such as one in the home
+    directory, is not a session, and `cs .` refuses it."""
+    if not os.path.isdir(os.path.join(path, ".cs")):
+        return False
+    real, root = os.path.realpath(path), os.path.realpath(SESSIONS_ROOT)
+    if os.path.dirname(real) == root:
+        return True
+    try:
+        entries = os.scandir(root)
+    except FileNotFoundError:
+        return False
+    with entries:
+        return any(entry.is_symlink() and os.path.realpath(entry.path) == real for entry in entries)
 
 
 def _internal(cwd):
@@ -98,7 +120,7 @@ def _internal(cwd):
 def rows(projects_dir, now, live_paths, live_conversations):
     """The Sessions tab's rows, newest first: {kind, name, path, conversation, title, at}.
 
-    `kind` is "cs" for a directory with a .cs folder, one row per session
+    `kind` is "cs" for a cs session (`cs_session`), one row per session
     whose `at` is its newest conversation and whose Resume goes through cs,
     else "claude", one row per conversation. A conversation open now
     (`live_conversations`) or a cs session with a card (`live_paths`) is
@@ -109,7 +131,7 @@ def rows(projects_dir, now, live_paths, live_conversations):
         cwd, title = _head(path)
         if not cwd or not os.path.isdir(cwd) or _internal(cwd):
             continue
-        if os.path.isdir(os.path.join(cwd, ".cs")):
+        if cs_session(cwd):
             if cwd in live_paths or cwd in sessions:
                 continue
             sessions[cwd] = True

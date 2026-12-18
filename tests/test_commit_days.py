@@ -24,7 +24,10 @@ def git(repo, *args, when=None):
            "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}
     if when:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"{when}T12:00:00"
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+    # The refusal test removes object directories immediately after commit.
+    # Keep background maintenance from creating objects/maintenance.lock during that walk.
+    subprocess.run(["git", "-C", str(repo), "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
+                   check=True, capture_output=True, env=env)
 
 
 def commit(repo, when, author=None):
@@ -105,3 +108,25 @@ def test_a_repository_git_refuses_raises_with_what_git_said(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as refused:
         commit_days(str(repo), TODAY)
     assert refused.value.stderr.strip() == "fatal: bad object refs/heads/main"
+
+
+def test_a_repository_set_to_show_signatures_counts_its_signed_commits_and_never_runs_its_gpg(tmp_path):
+    """log.showSignature makes git log say gpg's words beside each signed commit and run the
+    repository's gpg.program to get them; the strip asks for neither."""
+    repo = make_repo(tmp_path)
+    commit(repo, "2026-10-10")
+    gpg = tmp_path / "gpg"
+    gpg.write_text('#!/bin/sh\ntouch "$(dirname "$0")/ran"\necho "gpg: Signature made on a day" >&2\n'
+                   'echo "[GNUPG:] GOODSIG 0 someone"\n')
+    gpg.chmod(0o755)
+    body = subprocess.run(["git", "-C", str(repo), "cat-file", "commit", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout
+    signed = body.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n c2lnbmVk\n -----END PGP SIGNATURE-----\n\n", 1)
+    sha = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], input=signed,
+                         check=True, capture_output=True, text=True).stdout.strip()
+    git(repo, "update-ref", "HEAD", sha)
+    git(repo, "config", "log.showSignature", "true")
+    git(repo, "config", "gpg.program", str(gpg))
+    days = commit_days(str(repo), TODAY)
+    assert (days[83 - 4], sum(days)) == (1, 1)
+    assert not (tmp_path / "ran").exists()

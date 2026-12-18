@@ -1,0 +1,29 @@
+# ABOUTME: XcodeGen description of the link latency spike, an iOS app of its own; build-app.sh generates the project.
+# ABOUTME: It reuses the video decode spike's decoder, splitter and marker reader by path, so both read markers alike.
+name: LinkLatency
+options:
+  deploymentTarget:
+    iOS: "17.0"
+configFiles:
+  Debug: Spike.xcconfig
+  Release: Spike.xcconfig
+targets:
+  LinkLatency:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../VideoDecode/App/Decoder.swift
+      - path: ../VideoDecode/App/StreamFile.swift
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Link Latency
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: The spike connects to a scratch listener on the Mac to measure video latency.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO

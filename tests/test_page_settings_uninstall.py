@@ -23,7 +23,7 @@ class Node {
   querySelector(selector) { return this.children.find(n => n.tag === selector) || null; }
 }
 let focused = null, row;
-const document = {createElement: tag => new Node(tag), getElementById: () => row};
+const document = {createElement: tag => new Node(tag), getElementById: () => row, hasFocus: () => true};
 const TOKEN = 'test token';
 let LATEST = {accounts: {accounts: []}};
 let UNINSTALL = {state: 'idle'};
@@ -37,7 +37,8 @@ const find = (node, pick) => pick(node) ? node : node.children.map(n => find(n, 
 """
 
 
-def run(body, names=("uninstallRow", "paintUninstall", "cancelUninstall", "dismissUninstall", "uninstallPanel")):
+def run(body, names=("uninstallRow", "paintUninstall", "cancelUninstall", "dismissUninstall", "uninstallPanel",
+                     "focusIfPanelHasKeyboard")):
     script = "\n".join([DOM, *(function(PAGE, name) for name in names), body])
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
@@ -66,6 +67,23 @@ console.log(JSON.stringify({before, after: texts(row), focused: focused.textCont
                   "Keep my account logins", *notice, "Cancel", "Uninstall"],
         "focused": "Cancel", "keep": [["button", "sw", {
             "role": "switch", "aria-label": "Keep my account logins", "aria-checked": "false"}]]}
+
+
+def test_uninstall_names_the_gateway_and_phone_data_only_where_installed():
+    assert run("""
+const scope = installed => {
+  LATEST.gateway_installed = installed;
+  row = uninstallRow();
+  actions(row)[0].events.click();
+  const message = texts(row)[1];
+  cancelUninstall();
+  return message;
+};
+console.log(JSON.stringify([scope(true), scope(false)]));
+""") == [
+        "Removes the panel, hooks, settings, state, the phone gateway, photos phones sent and paired devices; keeps the checkout.",
+        "Removes the panel, hooks, settings and state; keeps the checkout.",
+    ]
 
 
 def test_keep_switch_updates_the_notice_both_ways_without_replacing_the_control():

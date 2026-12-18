@@ -99,7 +99,7 @@ def heads():
     ("On a card", ["show_branch", "show_task", "show_task_activity", "show_task_age", "show_task_bar", "show_task_list",
                    "show_model", "show_agents", "show_shells", "expand_shells"]),
     ("Rows", ["context_threshold", "cpu_threshold", "memory_threshold", "order", "offers"]),
-    ("Experimental", ["links", "keep_remote", "commit_heatmap", "codex_memory_note"]),
+    ("Experimental", ["links", "commit_heatmap", "codex_memory_note", "phone_access", "project_commands"]),
 ])
 def test_each_head_holds_its_settings_in_order(head, keys):
     assert heads().get(head) == keys
@@ -140,6 +140,7 @@ def test_a_fold_title_controls_its_body_and_saves_each_toggle():
         ELEMENTS,
         """
 let SETTINGS = {sheet_folds: ['on_card', 'another']};
+let settingsNotice = "";
 let SETTING_SYNC = [];
 let UNINSTALL = {state: "idle"};
 const saved = [], LATEST = {repository: null};
@@ -153,11 +154,10 @@ function push(value) { saved.push(value); Object.assign(SETTINGS, value); SETTIN
         function(PAGE, "settingsBody"), function(PAGE, "syncSettings"),
         function(PAGE, "repositoryCard"), function(PAGE, "githubRow"), function(PAGE, "paintRepository"),
         function(PAGE, "uninstallRow"), function(PAGE, "paintUninstall"),
-        function(PAGE, "apiFallbackCard"), function(PAGE, "paintApiFallback"), function(PAGE, "fallbackPost"),
         function(PAGE, "makeEl"),
         """
 settingsBody();
-const card = drawer.children[1].children[0];
+const card = drawer.children[1].children[1];
 const [title, body] = card.children;
 SETTING_SYNC.forEach(fn => fn());
 const seen = [[title.tag, title.type, title.attrs['aria-expanded'], title.attrs['aria-controls'], body?.id, body?.hidden]];

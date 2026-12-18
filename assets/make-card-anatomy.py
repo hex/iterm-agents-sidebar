@@ -36,8 +36,9 @@ def trunk(x, top, mids):
 
 
 def stacked_dots(x, mid, hue):
+    """A child's busy dots as page.html stacks them, 2px each and 1.5px apart, caught mid-cascade."""
     for i in range(3):
-        A(f'  <circle cx="{x+4}" cy="{mid-4+i*4}" r="1.5" fill="{hue}" opacity="{(0.35, 1, 0.35)[i]}"/>')
+        A(f'  <circle cx="{x+4}" cy="{mid+(i-1)*3.5}" r="1" fill="{hue}" opacity="{(0.35, 1, 0.35)[i]}"/>')
 
 
 NOTES = Notes(LX)
@@ -45,7 +46,8 @@ note = NOTES.add
 
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
-  f'aria-label="A card with its folder, agent mark, Working pill, task title, report age, branch, model, context and CPU. '
+  f'aria-label="A card, Card anatomy Task first and Provider badge Icon in the corner, with its session\'s name, agent mark, Working pill, '
+  f'task title, report age, branch, model, a busy teammate, context and CPU. '
   f'A progress bar shows the reported percent and current activity, with a port it listens on at that line\'s end. Then a teammate, running and finished subagents, '
   f'a Codex job, the task list, scheduled prompts and background shells. Lines join each part to its explanation.">')
 A('  <title>What a card carries</title>')
@@ -53,9 +55,9 @@ A(f'  <rect width="{W}" height="{H}" rx="16" fill="{BG}"/>')
 
 # The card and its own lines.
 card(CX, CW, CT, H - 2 * CT)
-x = folder_line(TX, CT + 25, "token-parser")
+x = name_line(TX, CT + 25, "token-parser")
 mark("claude", CX + CW - PAD - 14, CT + 15, 14, DIM)
-note(x + 14, CT + 21, "The folder it runs in; the agent's mark is a setting")
+note(x + 14, CT + 21, "The session, then its folder if named otherwise; the mark is a setting")
 pill(CX + CW - PAD - 22, CT + 13, "Working", LIT, mix(LIT, CARD, .14))
 
 text(TX, CT + 52, "Refactor the token parser", fill=FG, size=17, weight=600, extra=' letter-spacing="-0.4"')
@@ -69,17 +71,19 @@ x = chips(TX, fy, [("branch", "main", None), ("model", "Fable 5.1", None)])
 text(x + 5, fy, "[", fill=DIM, size=12.5, family=MONO)
 text(x + 12, fy, "h", fill=EFFORT_HIGH, size=12.5, weight=600, family=MONO)
 text(x + 20, fy, "]", fill=DIM, size=12.5, family=MONO)
+# The working teammates' dots and count follow the model, as page.html builds the line, then context and CPU:
+# the dots stacked in the 8px mark slot, as a child's are, the count 3px past it.
 x = middot(x + 27, fy)
+for i in range(3):
+    A(f'  <circle cx="{x+4}" cy="{fy-4+(i-1)*3.5}" r="1" fill="{DIM}" opacity="0.75"/>')
+text(x + 11, fy, "1", fill=DIM, size=12.5)
+x = middot(x + 11 + width_of("1", 12.5), fy)
 mark("gauge", x, fy - 11, 13, ALERT)
 text(x + 17, fy, "82%", fill=ALERT, size=12.5)
 x = middot(x + 17 + width_of("82%", 12.5), fy)
 mark("cpu", x, fy - 11, 13, ALERT)
 text(x + 17, fy, "CPU", fill=ALERT, size=12.5)
-x = middot(x + 17 + width_of("CPU", 12.5), fy)
-for i in range(3):
-    A(f'  <circle cx="{x+2+i*5}" cy="{fy-4}" r="2" fill="{DIM}" opacity="0.75"/>')
-text(x + 18, fy, "1", fill=DIM, size=12.5)
-note(x + 18 + width_of("1", 12.5) + 14, fy - 4, "Branch, model and effort, then context and CPU once they matter")
+note(x + 17 + width_of("CPU", 12.5) + 14, fy - 4, "Branch, model and effort, busy teammates, then context and CPU")
 
 bar(TX, CT + 100, CW - 2 * PAD, 140)
 text(TX, CT + 118, "38% \u00b7 Reading code", fill=DIM, size=10)
@@ -101,9 +105,9 @@ ry += 30
 mids.append(ry + 13)
 stacked_dots(CX + 48, ry + 13, LIT)
 text(CX + 66, ry + 17, "explorer", fill=DIM, size=13, weight=500)
-meta(CX + 66, ry + 31, [("claude", "Opus 5", None), (None, "3m", None)])
-text(CX + 66, ry + 45, "Reading code", fill=DIM, size=11)
-note(CX + 66 + width_of("explorer", 13) + 16, ry + 13, "A running subagent: its model, how long, and what for")
+text(CX + 66, ry + 31, "Reading code", fill=DIM, size=11)
+meta(CX + 66, ry + 45, [("claude", "Opus 5", None), (None, "3m", None)])
+note(CX + 66 + width_of("explorer", 13) + 16, ry + 13, "A running subagent: what it is doing, its model and how long")
 
 ry += 50
 trunk(CX + 54, ry - 4, [ry + 13])

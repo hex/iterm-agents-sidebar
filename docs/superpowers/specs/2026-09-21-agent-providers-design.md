@@ -3,9 +3,10 @@
 Status: proposal, 2026-09-21. Nothing here is built. Written from research
 workflow `wf_a827cd6a-25e`; the raw survey with its source URLs, and the
 verified/inferred mark on every claim, is in
-`.cs/research/2026-09-21-agent-cli-survey.md`. The survey of other agents is a
-snapshot of that date and will age; re-check an agent's row before building
-for it.
+`.cs/research/2026-09-21-agent-cli-survey.md`. That file and the other
+`.cs/research/` files this record cites stay local, and the public repository
+has none of them. The survey of other agents is a snapshot of that date and
+ages; re-check an agent's row before building for it.
 
 ## Review outcome (read this first)
 
@@ -523,7 +524,7 @@ Rejected:
 
 The variable format becomes documented and versioned, because it is the only path by which a tool the panel has never heard of gets a card. Today it is undocumented, which is the sole reason this is a repo change rather than a wrapper script.
 
-`published()` (`emit-state.py:696-711`) gains `v` and `provider`; `docs/state-protocol.md` pins the rest:
+`published()` (`emit-state.py:696-711`) gains `v` and `provider`; a protocol document, proposed here and never written, would pin the rest:
 
 ```
 v              1                                   protocol version

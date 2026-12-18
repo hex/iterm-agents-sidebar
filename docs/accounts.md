@@ -30,7 +30,7 @@ its tick and reaches 80%.
 
 Uninstall deletes the panel's saved account logins by default: both
 `~/.config/agents-sidebar/accounts.json` and the Keychain items it names,
-each account's API key (`api-key:<account id>`) among them.
+with any API key once saved for an account (`api-key:<account id>`).
 The Settings confirmation counts those logins, including ones that need a new
 login. Turn on **Keep my account logins** to keep them. It starts off;
 turning it on changes the message to say the logins stay.
@@ -38,12 +38,13 @@ turning it on changes the message to say the logins stay.
 From a terminal, run `agents-sidebar uninstall --keep-accounts`, or
 `./uninstall.sh --keep-accounts` from the checkout. The flag keeps the same
 store and Keychain items, and the command reports where they remain. The
-panel's settings, state and other data still go, including account locks.
-A later install can read the saved logins again.
+panel's settings, state and other data still go, including account locks,
+the paired devices and this Mac's phone key, so every device must pair again
+after a reinstall. A later install can read the saved logins again.
 
-Either way, uninstall takes the panel's `apiKeyHelper` (see API credits below)
-out of `~/.claude/settings.json`. Another tool's `apiKeyHelper` stays, and
-uninstall says so.
+Either way, uninstall takes an `apiKeyHelper` the panel once put in
+`~/.claude/settings.json` out of it, as install does. Another tool's
+`apiKeyHelper` stays, and uninstall says so.
 
 ## Reading the meters
 
@@ -103,10 +104,10 @@ works. Then it swaps Claude Code's credential and the account in
 write, the panel puts the old login back and says so.
 
 Under the active account's bars, one line says where the last switch went, why,
-and how long ago. A chip marks a switch the panel made on its own. When a move
-to API credits or back (below) is newer than the last switch, the line says
-`On API credits · <why>` or `Back on the subscription · <why>` instead. A move
-back holds the line for an hour, then the line names the last switch again.
+and how long ago. A chip marks a switch the panel made on its own.
+
+A paired iPhone or iPad can switch, add and rename accounts and read them all
+again too, from its Limits ([docs/usage.md](usage.md#mobile-access)).
 
 ## Switching on its own
 
@@ -191,167 +192,6 @@ Each automatic switch writes a line to
 reason when notifications are on in Settings and the install built
 `Agents.app`. Run this or `cswap auto`, not both: two engines would trade the
 login between them.
-
-## API credits when every account is full
-
-Off by default, in Settings > Accounts. When every account is full, the
-switch **When every account is full, use API credits** moves running Claude
-Code sessions to prepaid API credits until an account has room again. It works
-with one account, and with Auto-switch on or off. The switch waits until you
-save a key on at least one account, and until the statusline bridge is
-installed, because the spend cap reads each session's cost from the bridge.
-
-**The keys.** Each stored account has a row under the switch, so its sessions
-can bill the Console organisation that goes with it. Paste an Anthropic API key
-into an account's field: pasting saves it, and so do Enter and its save icon (a
-floppy disk). The panel refuses text not shaped like an Anthropic API key
-(`sk-ant-` and 20 or more letters, digits, `-` or `_`) as `not an Anthropic API
-key` without asking the API. It checks a key once against the
-API's models list, refuses one the API turns down, and keeps it in the Keychain
-beside the account logins (service `agents-sidebar-accounts`, account
-`api-key:<account id>`, such as `api-key:acct-1`). The store keeps the key's
-last four characters, which the row's **Key** column shows from then on, and
-the row's trash icon, pressed twice, deletes the key. The panel never reads, writes or deletes an item named plain `api-key`
-under that service: another launcher keeps one there. Only a 401 or 403 counts
-as the API turning a key down. Any other status, or no answer at all, says
-nothing about the key: a save reports it and keeps nothing, and a check before a
-move leaves the sessions on the subscription and tries again.
-
-**Which key.** Claude Code reads one `apiKeyHelper` for every session on the
-machine, so one key is in use at a time. The panel uses the active account's
-key; when that account has none, or its key is refused or at its cap, the first
-other account with a usable key in the accounts' list order. A key passed over
-for its cap, a refusal, `billing_error` or `authentication_failed` stays passed
-over until an account has room; raising its cap lifts a cap at once, and saving
-the account's key again lifts the rest. Meanwhile its row shows the hold's word,
-such as `cap reached`, and says the panel skips the key until an account has
-room or you raise its cap, or, for any other hold, save its key again.
-
-**Moving to credits.** The panel moves when it would leave the active account
-and no account has room: the active account's figure at 90% or more with every
-other account full, or every model your sessions run full on every account. An
-account it cannot read is not full, so that never starts it, and neither does
-a projection alone: an account on course for 100% at 85% waits for 90%. Usage
-never falls before a reset, so a move made at 90% or more cannot see room
-again until a window resets. A notice says "Sessions move to API credits", with the tokens the
-active sessions read again, and offers **Not now**; the Accounts head shows
-the same with a countdown. The fallback's macOS notices, this one and those
-below, post only when notifications are on in Settings and the install built
-`Agents.app`, as a switch's do; the countdown and **Not now** in the Accounts
-head work either way. With no answer in 60 seconds, the panel checks the
-key against the API once more and points `apiKeyHelper` in
-`~/.claude/settings.json` at `api-key-helper.sh` in the checkout with the
-account id whose key it prints, as a command quoted for the shell where the
-path needs it (`/path/to/checkout/api-key-helper.sh acct-1`). If that file
-syncs to other machines, they get the line too, as the switch's note in
-Settings says. The id must be in the store's
-`acct-<n>` form before it goes into the command, and the helper refuses any
-other argument without running it. When the API refuses that key, the panel
-tries the next usable one at once. Running sessions take it on their next turn. **Not now**
-keeps the sessions on the full account until an account has room and every
-account fills again. When the API gives no verdict on the key, the panel stays
-off with no hold, says so once, and tries again at each reading until it
-answers or the accounts stop being full; a retry does not ask again, and the
-head shows `API · trying again` meanwhile. **Not now** shows `API · not now`.
-
-The panel refuses to move, with `API · refused` in the head, a notice and a line
-in `daemon.log`, when `settings.json` holds another tool's `apiKeyHelper`, when
-the daemon cannot read `settings.json`, or when it cannot read the key from the
-Keychain. That hold lifts once an account has room or you save a key.
-
-**Moving back.** The panel moves back at the first reading where an account
-the sessions can run on has room: the active account under 90% on a fresh
-reading, or, with Auto-switch on, an account it would switch to. An active
-account on course to fill has no room only while no other account has room
-either. An account that needs a login never counts. A notice says "Sessions go back to
-the subscription", with **Not now**, which keeps the sessions on credits and asks
-again in 30 minutes. With no answer in 60 seconds, the panel takes
-`apiKeyHelper` out again.
-
-**What it costs.** The prompt cache belongs to whoever pays, so each move
-makes every recently active session write its whole conversation to the cache
-again, at the new payer's price, and sessions on Fable 5.2, Sonnet 5.5 and
-Haiku 5.5 lose their earlier reasoning, as with any switch. That is why each
-move asks first. While on
-credits, claude.ai connectors and Remote Control do not work; each session
-hears so on its next prompt, and hears again once back. The Accounts head shows
-`on API · <account> · $<spent>` meanwhile; point at it for the key's spend
-against its cap, and a reminder that the total is an estimate and that
-connectors and Remote Control are off.
-
-**The spend caps.** Each key has its own **Cap**, in dollars on its row, $50
-unless you change it, kept in the account store; it is a soft cap. The row's
-**Spent** shows what this fallback spent on that key, and `in use` follows the
-name of the account whose key is in use. The figure adds
-up each Claude session's rises in `total_cost_usd` while that key is in use,
-an estimate; the Console holds the true spend, and its own limits (prepaid
-credits with auto-reload off, or a workspace spend limit) are the hard cap. A
-session whose cost comes back lower than the last one seen has restarted, so
-the new figure counts from 0: a session resumed at $0 is not hidden by its old
-total. Each move to credits starts every key's figure from 0. The cost comes
-from the statusline bridge, so with the bridge gone there is no cap to
-enforce: the panel refuses to move, or moves back as at the cap, and shows
-`API · needs the bridge` until the bridge returns or an account has room.
-
-**Moving to another key.** A key past its cap, a turn that fails with
-`billing_error` (credits ran out) or `authentication_failed` (the API turned the
-key down), and forgetting the key in use each end that key's part at once. The
-next usable key takes over with no countdown and no **Not now**: the panel
-checks it against the API, rewrites `apiKeyHelper` to that account's id, and
-then posts a notice naming whose key the sessions now use. The organisation
-that pays changes, so each recently active session writes its conversation to
-the cache once more, as at any move.
-
-A failed turn counts against a key only in a session that took that key.
-`api-key-helper.sh` notes each fetch under the asking Claude Code process's id
-in `~/.claude/agents-sidebar-status/api-key-fetches/`: the time and the
-account, never the key. A session whose last fetch before the failure did not
-take that key either fetched none and still runs on the subscription, or still
-runs on an earlier key and fails on that one, so neither failure moves the
-panel to the next key. A note goes once its
-process has ended.
-
-**What ends it at once.** The last usable key passing its cap, failing with
-`billing_error` or `authentication_failed`, or being forgotten; the statusline
-bridge going away; and turning the switch off. The helper comes out and the
-chip shows `API · cap reached`, `API · credits ran out`, `API · key refused`,
-`API · needs the bridge`, or nothing for a choice you made. After a
-cap, an error or a lost bridge, the panel does not move to credits again until
-an account has room and every account fills again, or a key is usable again:
-raising a cap lifts that key's cap at once, saving a key lifts its hold, and
-installing the bridge lifts the bridge's.
-
-**The record.** The daemon keeps whether sessions run on credits, any hold,
-when the move happened, each session's last cost, the spend on each key, whose
-key is in use and each key passed over with why, and the exact
-`apiKeyHelper` command it wrote in `api-fallback.json` in
-`~/.claude/agents-sidebar-status/`, written before `settings.json` changes, so
-a restart keeps the caps' figures and any hold. At each start and each reading the
-daemon brings `settings.json` in line with it. A helper is the panel's only
-when its command is exactly the one the record names or this checkout's own
-for one of the stored accounts; anything else, even a file also named
-`api-key-helper.sh`, is another tool's and is never touched. When the record says credits but `apiKeyHelper` has gone
-from the file or names another command, another tool rewrote it: the fallback
-ends, holds with `API · helper removed`, and `daemon.log` says so; the panel never writes the key back against another
-tool. The one exception is a daemon that stopped while writing the helper: the
-record carries a mark while the write is due, so a start that finds the mark
-and no helper knows the write never landed, and goes off with no hold. A start
-that finds the mark and the previous key's command, from a move to another key
-cut short, writes the new key's command again.
-
-**When the daemon is down.** Nothing enforces the cap then, so the helper
-checks on each key fetch that the daemon named in `endpoint.json` is running
-this checkout's `sidebar.py`, or the AutoLaunch stub that loads it; it reads
-only the pid from that file. When it is not, the helper hands the key out once
-more, so the turn in flight completes, takes its own `apiKeyHelper` out of
-`settings.json`, and leaves an `api-fallback-orphaned` marker in the status
-folder. The next daemon start finds the marker and ends the fallback with no
-hold. This check cannot catch a daemon that runs but hangs.
-
-**When the key cannot be read.** A helper that cannot read its account's key
-from the Keychain does the same thing, except that there is no key to hand out:
-it takes itself out, leaves the marker and exits non-zero. That one turn fails;
-later turns run on the subscription.
 
 ## How often it reads
 

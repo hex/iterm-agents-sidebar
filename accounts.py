@@ -5,7 +5,6 @@
 import argparse
 import fcntl
 import json
-import math
 import os
 import random
 import re
@@ -47,8 +46,6 @@ PANEL_SERVICE = "agents-sidebar-accounts"
 LIVE_SERVICE = "Claude Code-credentials"
 #: The ids add_account gives: anything else is never put into a command or an item name.
 ACCOUNT_ID = re.compile(r"acct-[0-9]+")
-#: What the API fallback may spend on an account's key while its cap is unset.
-API_KEY_CAP_DEFAULT_USD = 50.0
 
 
 def live_item():
@@ -165,11 +162,6 @@ def parse_store(text):
             raise StoreError(f"account id {ident} appears twice")
         if uuid in uuids:
             raise StoreError(f"account {uuid} is stored twice")
-        last4 = account.get("apiKeyLast4")
-        if last4 is not None and not (isinstance(last4, str) and len(last4) == 4):
-            raise StoreError(f"account {ident} has an apiKeyLast4 that is not four characters")
-        if "apiKeyCapUsd" in account and not is_positive_dollars(account["apiKeyCapUsd"]):
-            raise StoreError(f"account {ident} has an apiKeyCapUsd that is not a positive number")
         ids.add(ident)
         uuids.add(uuid)
     return accounts
@@ -177,16 +169,6 @@ def parse_store(text):
 
 def is_account_id(text):
     return isinstance(text, str) and ACCOUNT_ID.fullmatch(text) is not None
-
-
-def is_positive_dollars(value):
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value > 0)
-
-
-def api_key_cap(account):
-    """The spend cap on a stored account's key, in dollars."""
-    return float(account.get("apiKeyCapUsd", API_KEY_CAP_DEFAULT_USD))
 
 
 def next_poll(interval, outcome, now, moved=False, active=False, reset_at=None, jitter=JITTER):
@@ -426,7 +408,7 @@ def switch_decision(active_id, states, accounts, now, last_switch=None, models=N
         return STAY                  # no Claude session to serve
     if running and not models:
         return {"act": "blocked", "why": " and ".join(m["model"] for m in exhausted)
-                + " is full on every account", "reason": "model_full"}
+                + " is full on every account"}
     mine = binding(state["usage"], now, models)
     if mine is None:
         return {"act": "read", "account_id": active_id}
@@ -458,8 +440,7 @@ def switch_decision(active_id, states, accounts, now, last_switch=None, models=N
                 continue
             return {"act": "read", "account_id": account["id"]}
         # Emptier for the models running now is room, not "every account is
-        # full", even when a recent model keeps it from being a target: the
-        # API fallback reads "full" as its cue to spend credits.
+        # full", even when a recent model keeps it from being a target.
         now_figure = binding(other["usage"], now, models)
         emptier_now = emptier_now or (now_figure is not None and now_figure["figure"] < mine["figure"]
                                       and not _filling(other, now, models))
@@ -473,8 +454,8 @@ def switch_decision(active_id, states, accounts, now, last_switch=None, models=N
         if emptier_now:
             return STAY
         if passed_over:
-            return {"act": "blocked", "why": "the other accounts cannot be read", "reason": "unreadable"}
-        return {"act": "blocked", "why": "every account is full", "reason": "full"}
+            return {"act": "blocked", "why": "the other accounts cannot be read"}
+        return {"act": "blocked", "why": "every account is full"}
     return {"act": "switch", "account_id": target, "why": _why(mine, out, age)}
 
 
@@ -1417,14 +1398,6 @@ def update_account(store_path, account_id, **fields):
         save_store(store_path, [dict(a, **fields) if a["id"] == account_id else a for a in accounts])
 
 
-def stored_account(store_path, account_id):
-    """The stored entry for `account_id`; ValueError when no account has that id."""
-    found = next((a for a in load_store(store_path) if a["id"] == account_id), None)
-    if found is None:
-        raise ValueError(f"no stored account {account_id}")
-    return found
-
-
 def edit_account(store_path, account_id, change):
     """Replace one stored account with change(account), under the store lock.
     ValueError when no account has that id, so a change is never lost unseen."""
@@ -1546,54 +1519,6 @@ class AccountMeters:
         self._said = None
         return []
 
-    def fallback_view(self, now, auto):
-        """What the API fallback reads from the meters: {blocked, room, active, keys}.
-
-        `blocked` is the reason of a gate-free `switch_decision`, `full`,
-        `model_full` or `unreadable`, or None: neither the auto-switch setting
-        nor its two-account minimum stands between a full account and the
-        fallback. A "full" resting on a projection alone, with the active
-        account's own figure under the line, is not one the fallback enters
-        on; a model full everywhere is at FULL by its definition. `room` is
-        the active account's binding figure under the line on a fresh reading
-        that is not itself blocked, or, with `auto`, a switch auto-switch
-        would make. Never a decision that merely stays. `active` is the active
-        account's id, and `keys` every stored account in list order with its
-        name, its key's last four (None without one) and its cap.
-        """
-        with self._one_at_a_time:
-            try:
-                accounts = load_store(self.store_path)
-            except StoreError:
-                return {"blocked": None, "room": False, "active": None, "keys": []}
-            keys = [{"id": a["id"], "name": _name(a, self.emails.get(a["id"])), "last4": a.get("apiKeyLast4"),
-                     "cap_usd": api_key_cap(a)} for a in accounts]
-            active = account_for(accounts, _live_login(self.claude_json))
-            if active is None:
-                return {"blocked": None, "room": False, "active": None, "keys": keys}
-            decision = switch_decision(active["id"], self.states, accounts, now, self.last_switch, self.models,
-                                       self.recent)
-            figure = self._active_figure(active["id"], accounts, now)
-            if decision["act"] == "blocked":
-                projected_only = decision["reason"] == "full" and (figure is None or figure < SWITCH_THRESHOLD)
-                return {"blocked": None if projected_only else decision["reason"], "room": False,
-                        "active": active["id"], "keys": keys}
-            under_the_line = figure is not None and figure < SWITCH_THRESHOLD
-            return {"blocked": None, "room": (auto and decision["act"] == "switch") or under_the_line,
-                    "active": active["id"], "keys": keys}
-
-    def _active_figure(self, account_id, accounts, now):
-        """The binding figure on a fresh good reading of the account, or None."""
-        state = self.states.get(account_id) or {}
-        fetched = state.get("fetched_at")
-        if state.get("outcome") != "ok" or fetched is None or now - fetched > ACTIVE_READING_MAX_AGE_SECONDS:
-            return None
-        models = _deciding(self.models, exhausted_models(self.states, accounts, now), self.states)
-        if self.models and not models:
-            return None
-        mine = binding(state["usage"], now, models)
-        return mine["figure"] if mine else None
-
     def _once(self, event):
         """An event the first time it is true, nothing while it stays true."""
         if event == self._said:
@@ -1644,9 +1569,12 @@ class AccountMeters:
                                          exhausted=exhausted_models(self.states, accounts, now),
                                          live=(live_login or {}).get("emailAddress"))
 
-    def read_now(self, now):
-        """Read every account now, except one read within the last three minutes."""
+    def read_now(self, now, check):
+        """Read every account now, except one read within the last three minutes.
+        `check` raises when the asker may no longer have this run; the poller
+        holds the lock across Keychain and network calls."""
         with self._one_at_a_time:
+            check()
             self.states = read_now_states(self.states, now)
             self._tick(now)
         return {"id": None, "name": "accounts"}
@@ -1658,9 +1586,12 @@ class AccountMeters:
         self.emails[account["id"]] = (_live_login(self.claude_json) or {}).get("emailAddress")
         return {"id": account["id"], "name": _name(account, self.emails[account["id"]])}
 
-    def switch(self, account_id, now):
-        """Make a stored account the login every session uses. Raises SwitchRefused."""
+    def switch(self, account_id, now, check):
+        """Make a stored account the login every session uses. Raises SwitchRefused.
+        `check` raises when the asker may no longer have this run; the poller
+        holds the lock across Keychain and network calls."""
         with self._one_at_a_time:
+            check()
             return self._switch_locked(account_id, now, why=None, auto=False)
 
     def _switch_locked(self, account_id, now, why, auto):

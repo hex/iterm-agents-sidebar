@@ -3,6 +3,8 @@
 
 
 REMOTE_NO_REPLY = "replies do not reach a remote session yet"
+#: Claude Code's vim mode in NORMAL mode runs typed characters as commands (measured 2026-12-09).
+VIM_NORMAL = "its prompt is in vim NORMAL mode; press i there first"
 #: Every key the panel types as an answer: an option's digit, Codex's y, and Escape for no.
 ANSWER_KEYS = frozenset("0123456789y\x1b")
 
@@ -28,6 +30,8 @@ def prompt_refusal(row):
         return "the agent has exited"
     if row.get("in_front"):
         return f"{row['in_front']} is in front"
+    if row.get("vim") == "NORMAL":
+        return VIM_NORMAL
     return None
 
 

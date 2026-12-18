@@ -79,7 +79,8 @@ def test_one_process_listing_serves_shells_start_times_and_foreground_jobs(monke
 
     def fake_run(argv, **_):
         ran.append(argv[0])
-        out = WIDE if argv[0] == "/bin/ps" else "%170 /dev/ttys000 /Users/x/atlas\n"
+        out = WIDE if argv[0] == "/bin/ps" else (
+            "777 /private/tmp/scratch tmux/default %170 /dev/ttys000 /Users/x/My App\n")
         return type("Done", (), {"stdout": out})()
 
     monkeypatch.setattr(sidebar.subprocess, "run", fake_run)
@@ -88,7 +89,9 @@ def test_one_process_listing_serves_shells_start_times_and_foreground_jobs(monke
     assert ran.count("/bin/ps") == 1
     assert shells == {5001: [{"label": "ls", "command": "ls"}]}
     assert started[5001] == 1789638277
-    assert panes == {170: {"job": "codex", "path": "/Users/x/atlas", "tty": "ttys000"}}
+    # Each pane carries the pid and the socket of the default server that lists it; a space in either path survives.
+    assert panes == {170: {"job": "codex", "path": "/Users/x/My App", "tty": "ttys000", "server": 777,
+                           "socket": "/private/tmp/scratch tmux/default"}}
 
 
 def test_a_codex_subcommand_names_itself_so_only_the_tui_reads_as_codex():
@@ -102,46 +105,76 @@ def test_a_codex_subcommand_names_itself_so_only_the_tui_reads_as_codex():
     assert foreground_command(node + " --model gpt-6-astra") == "codex"
 
 
-def test_a_tmux_table_names_its_host_and_its_panes():
-    out = ("box %0 /dev/ttys001 /private/tmp\n"
-           "box %4 /dev/ttys005 /srv/My App\n\ngarbage\n")
+def test_a_tmux_table_names_its_host_its_server_its_socket_and_its_panes():
+    out = ("box 4242 /private/tmp/scratch tmux/default %0 /dev/ttys001 /private/tmp\n"
+           "box 4242 /private/tmp/scratch tmux/default %4 /dev/ttys005 /srv/My App\n\ngarbage\n")
     assert sidebar.parse_tmux_table(out) == {
         "host": "box",
+        "server": 4242,
+        "socket": "/private/tmp/scratch tmux/default",
         "panes": {0: {"tty": "ttys001", "path": "/private/tmp"},
                   4: {"tty": "ttys005", "path": "/srv/My App"}}}
 
 
+def test_a_tmux_table_from_a_tmux_without_its_socket_still_names_its_host_and_panes():
+    """An older tmux expands #{socket_path} to nothing; a socket of another shape is no socket here either."""
+    for socket in ("", "relative/default", "/" + "s" * 103):
+        table = sidebar.parse_tmux_table(f"box 4242 {socket} %4 /dev/ttys005 /srv/app\n")
+        assert table == {"host": "box", "server": 4242, "socket": None,
+                         "panes": {4: {"tty": "ttys005", "path": "/srv/app"}}}, socket
+
+
 def test_a_tmux_table_with_no_pane_names_no_host():
-    assert sidebar.parse_tmux_table("") == {"host": None, "panes": {}}
+    assert sidebar.parse_tmux_table("") == {"host": None, "server": None, "socket": None, "panes": {}}
 
 
-LOCAL_PANES = {4: {"job": "claude", "path": "/Users/x/atlas", "tty": "ttys004"}}
-TABLES = {"here": {"host": "desk", "panes": {4: {"tty": "ttys004", "path": "/Users/x/atlas"}}},
-          "there": {"host": "box", "panes": {4: {"tty": "ttys005", "path": "/srv/app"}}}}
+LOCAL_PANES = {4: {"job": "claude", "path": "/Users/x/atlas", "tty": "ttys004", "server": 1111,
+                   "socket": "/private/tmp/scratch-tmux/default"}}
+TABLES = {"here": {"host": "desk", "server": 1111, "socket": "/private/tmp/scratch-tmux/default",
+                   "panes": {4: {"tty": "ttys004", "path": "/Users/x/atlas"}}},
+          "there": {"host": "box", "server": 2222, "socket": "/private/tmp/scratch-tmux/default",
+                    "panes": {4: {"tty": "ttys005", "path": "/srv/app"}}},
+          # Under this machine's name, another server: a second one here (tmux -L other -CC), or one on a machine
+          # elsewhere that shares the name. Only the first answers here at its socket with its pid.
+          "other": {"host": "desk", "server": 3333, "socket": "/private/tmp/scratch-tmux/other",
+                    "panes": {4: {"tty": "ttys009", "path": "/Users/x/other"}}}}
+#: The tmux servers that run on this machine: the default one, and the second one when the test says so.
+HERE = {("/private/tmp/scratch-tmux/default", 1111)}
+SECOND_HERE = HERE | {("/private/tmp/scratch-tmux/other", 3333)}
 
 
 def test_a_pane_of_a_tmux_server_on_this_machine_is_the_local_pane():
-    assert sidebar.tmux_pane("here", TABLES, 4, "desk", LOCAL_PANES) == LOCAL_PANES[4]
+    assert sidebar.tmux_pane("here", TABLES, 4, "desk", LOCAL_PANES, HERE) == LOCAL_PANES[4]
 
 
 def test_a_pane_of_a_tmux_server_elsewhere_never_takes_the_local_pane_of_its_number():
-    assert sidebar.tmux_pane("there", TABLES, 4, "desk", LOCAL_PANES) == {"path": "/srv/app", "host": "box"}
+    assert sidebar.tmux_pane("there", TABLES, 4, "desk", LOCAL_PANES, HERE) == {"path": "/srv/app", "host": "box"}
+
+
+def test_a_pane_of_a_second_server_on_this_machine_is_its_own_never_the_default_servers():
+    assert sidebar.tmux_pane("other", TABLES, 4, "desk", LOCAL_PANES, SECOND_HERE) == {
+        "tty": "ttys009", "path": "/Users/x/other"}
+    assert sidebar.tmux_pane("other", TABLES, 9, "desk", LOCAL_PANES, SECOND_HERE) == {}
+
+
+def test_a_pane_of_a_machine_elsewhere_that_shares_this_ones_name_gives_its_folder_and_host_alone():
+    assert sidebar.tmux_pane("other", TABLES, 4, "desk", LOCAL_PANES, HERE) == {"path": "/Users/x/other", "host": "desk"}
 
 
 def test_a_pane_of_a_connection_that_was_not_read_is_left_to_iterm2():
-    assert sidebar.tmux_pane("lost", TABLES, 4, "desk", LOCAL_PANES) == {}
+    assert sidebar.tmux_pane("lost", TABLES, 4, "desk", LOCAL_PANES, HERE) == {}
 
 
 def test_a_session_outside_tmux_has_no_pane():
-    assert sidebar.tmux_pane(None, TABLES, None, "desk", LOCAL_PANES) == {}
+    assert sidebar.tmux_pane(None, TABLES, None, "desk", LOCAL_PANES, HERE) == {}
 
 
 def test_a_tmux_session_whose_tab_names_no_connection_is_the_local_pane():
-    assert sidebar.tmux_pane(None, {}, 4, "desk", LOCAL_PANES) == LOCAL_PANES[4]
+    assert sidebar.tmux_pane(None, {}, 4, "desk", LOCAL_PANES, HERE) == LOCAL_PANES[4]
 
 
 def test_a_foreign_pane_the_table_does_not_list_has_a_host_and_no_path():
-    assert sidebar.tmux_pane("there", TABLES, 9, "desk", LOCAL_PANES) == {"path": None, "host": "box"}
+    assert sidebar.tmux_pane("there", TABLES, 9, "desk", LOCAL_PANES, HERE) == {"path": None, "host": "box"}
 
 
 def test_this_machines_name_stops_at_its_first_dot(monkeypatch):
@@ -150,5 +183,5 @@ def test_this_machines_name_stops_at_its_first_dot(monkeypatch):
 
 
 def test_a_tmux_table_names_its_host_without_control_characters_and_clipped():
-    assert sidebar.parse_tmux_table("bo\x1bx %0 /dev/ttys001 /srv\n")["host"] == "box"
-    assert sidebar.parse_tmux_table("h" * 200 + " %0 /dev/ttys001 /srv\n")["host"] == "h" * 64
+    assert sidebar.parse_tmux_table("bo\x1bx 1 /private/tmp/t %0 /dev/ttys001 /srv\n")["host"] == "box"
+    assert sidebar.parse_tmux_table("h" * 200 + " 1 /private/tmp/t %0 /dev/ttys001 /srv\n")["host"] == "h" * 64

@@ -1,0 +1,54 @@
+[
+ [
+  400,
+  "malformed content length"
+ ],
+ [
+  400,
+  "malformed target"
+ ],
+ [
+  403,
+  "not paired"
+ ],
+ [
+  403,
+  "pairing is managed on the Mac"
+ ],
+ [
+  404,
+  "not found"
+ ],
+ [
+  413,
+  "body too large"
+ ],
+ [
+  415,
+  "expected application/json"
+ ],
+ [
+  503,
+  "phone access changed"
+ ],
+ [
+  503,
+  "phone access is suspended"
+ ],
+ [
+  503,
+  "the panel is not running"
+ ],
+ [
+  503,
+  "the panel stopped answering"
+ ],
+ [
+  503,
+  "too many requests from this phone"
+ ],
+ [
+  504,
+  "the panel did not answer"
+ ]
+]

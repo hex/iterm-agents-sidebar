@@ -1,0 +1,7 @@
+# The video spike compiled for the iPhone, Release, unsigned, on the Mac that wrote the spec (not the second Mac), at
+# 5c1acb22, the last commit to change App/, 2026-12-06. From phone-app/Spikes/VideoDecode, after
+# xcodegen generate --spec project.yml --project . --quiet:
+# taskpolicy -b xcodebuild -project VideoDecode.xcodeproj -scheme VideoDecode -configuration Release -jobs 7
+#   -destination generic/platform=iOS -derivedDataPath <scratch folder> CODE_SIGNING_ALLOWED=NO build
+# Its result line follows; the rest of the build log is left out, since it holds the build settings.
+** BUILD SUCCEEDED **

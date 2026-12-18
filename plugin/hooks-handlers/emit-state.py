@@ -15,18 +15,28 @@ agent's finished tool clear another agent's permission gate.
 What each event contributes, derived from a hook trace captured 2026-09-07,
 not guesswork:
 
-    UserPromptSubmit                       -> working, and clears the record
-                                              but keeps the subagents still
-                                              running
-    PermissionRequest                      -> opens a gate on its tool, unless
-                                              it is a command Codex's own
+    UserPromptSubmit                       -> unchanged when queued behind a
+                                              held Claude prompt; otherwise
+                                              working, clears the record but
+                                              keeps running subagents
+    PermissionRequest                      -> gates its id or the newest running
+                                              match by name and input (last tool
+                                              or unkeyed if none), unless
+                                              Codex's policy never asks or it
+                                              is a command Codex's own
                                               reviewer rules on
-    Notification type=permission_prompt    -> opens an uncorrelated gate, unless
-                                              the tool it could be about has run
-    PreToolUse                             -> working
-    PostToolUse                            -> working, closes its own gate
+    Notification type=permission_prompt    -> without an id, ignored after a
+                                              request this turn or once the
+                                              last tool ran; else opens a gate
+    PreToolUse                             -> working, remembers the tool name,
+                                              input digest and agent for a
+                                              request that carries no id
+    PostToolUse                            -> working, closes its own gate;
+                                              after a Claude REPL ends, a child
+                                              rechecks outstanding keyed gates
+                                              for results or a turn-ending Esc
     PostToolUseFailure, PermissionDenied   -> closes its own gate
-    any event, while a gate is open        -> closes each gate whose tool's
+    other events with a gate open          -> close each gate whose tool's
                                               result the transcript holds
     Notification type=idle_prompt          -> the parent is done
     Stop                                   -> the parent is done, and its
@@ -37,11 +47,8 @@ not guesswork:
                                               scheduled to wake it
     StopFailure                            -> the parent is done, as after
                                               Stop; files its error for the
-                                              panel, which ends the API
-                                              fallback on billing_error or
-                                              authentication_failed, and
-                                              names it on the card until the
-                                              next prompt
+                                              panel, which names it on the
+                                              card until the next prompt
     PreCompact                            -> working
     SessionStart                           -> the parent is done, unless it
                                               ends an automatic compaction
@@ -67,12 +74,15 @@ carries no exit reason, and eight council providers agreed it cannot be derived
 from hooks. A wrong badge is worse than no badge.
 """
 import base64
+from contextlib import closing
+from datetime import datetime
 import fcntl
 import hashlib
 import glob
 import json
 import os
 import re
+import select
 import socket
 import stat
 import subprocess
@@ -139,6 +149,7 @@ def blank_state():
     return {"parent_active": False, "agents": {}, "finished": {}, "agent_types": {},
             "agent_info": {}, "gates": {}, "gate_agents": {}, "last_tool": None,
             "last_tool_agent": None, "last_tool_ran": False, "turn_started": None, "idle_since": None, "reminded": 0, "question": None, "asks": {},
+            "tool_calls": {}, "permission_seen": False,
             "background": [], "running": {}, "plan": [], "crons": None, "crons_at": None,
             "compact_trigger": None}
 
@@ -276,22 +287,67 @@ def describe_subagents(doc, transcript_path):
     return {**doc, "agent_info": info}
 
 
-#: How much of a transcript's end is searched for a gated tool's result. The
+#: How much of a transcript's end is searched for an interrupt or tool result. The
 #: result is filed before the model's next message, so by the next hook event
 #: it sits among the last few entries; this bounds the read on every event
 #: while a gate is open.
 RESULT_SCAN_BYTES = 1024 * 1024
 
+#: Claude Code files Esc after the REPL hooks return. Only the detached child waits.
+RECHECK_SECONDS = 3.0
 
-def _results_in(path, keys):
-    """Which of `keys` end in a tool_result among the last RESULT_SCAN_BYTES of `path`."""
+
+def _transcript_tail(path):
+    """The last RESULT_SCAN_BYTES, possibly starting partway through a line."""
     try:
         with open(path, "rb") as fh:
             fh.seek(0, os.SEEK_END)
             fh.seek(max(0, fh.tell() - RESULT_SCAN_BYTES))
-            tail = fh.read()
+            return fh.read()
     except OSError:
-        return set()
+        return b""
+
+
+def prompt_interrupted(gates, transcript_path, tail=None):
+    """Esc leaves a user entry even when the rejected tool's result is late or names an outer tool."""
+    if not transcript_path:
+        return False
+    # The hook can record the gate up to two seconds after the prompt appeared.
+    opened = [at for at in gates.values() if isinstance(at, (int, float))]
+    if not opened:
+        return False
+    earliest = min(opened) - 2
+    prefix = "[Request interrupted by user"
+    if tail is None:
+        tail = _transcript_tail(_session_root(transcript_path) + ".jsonl")
+    for line in tail.splitlines():
+        if b"Request interrupted by user" not in line:
+            continue
+        try:
+            entry = json.loads(line)
+            if entry.get("type") != "user" or entry.get("isSidechain"):
+                continue
+            content = entry["message"]["content"]
+            stamp = datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00"))
+            if stamp.tzinfo is None or stamp.timestamp() < earliest:
+                continue
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError):
+            # A cut line or a missing timestamp cannot establish that this gate was dismissed.
+            continue
+        if isinstance(content, str) and content.startswith(prefix):
+            return True
+        if isinstance(content, list) and any(
+                isinstance(part, dict) and part.get("type") == "text"
+                and isinstance(part.get("text"), str) and part["text"].startswith(prefix)
+                for part in content):
+            return True
+    return False
+
+
+def _results_in(path, keys, tail=None):
+    """Which of `keys` end in a tool_result among the last RESULT_SCAN_BYTES of `path`."""
+    if tail is None:
+        tail = _transcript_tail(path)
     wanted = [key.encode() for key in keys]
     found = set()
     for line in tail.splitlines():
@@ -310,7 +366,7 @@ def _results_in(path, keys):
     return found
 
 
-def answered_tools(doc, transcript_path):
+def answered_tools(doc, transcript_path, session_tail=None):
     """The gated tools whose result the transcript already holds. -> set of tool ids.
 
     Claude Code can end a gated tool without any hook: a prompt it times out
@@ -327,7 +383,8 @@ def answered_tools(doc, transcript_path):
         agent = (doc.get("gate_agents") or {}).get(key)
         path = _subagent_file(transcript_path, agent, ".jsonl") if agent else session
         by_file.setdefault(path, []).append(key)
-    return {key for path, keys in by_file.items() for key in _results_in(path, keys)}
+    return {key for path, keys in by_file.items()
+            for key in _results_in(path, keys, session_tail if path == session else None)}
 
 
 #: The most of each part of a question the state carries. A notice shows less
@@ -459,9 +516,30 @@ def standing_question(doc):
     return doc["asks"][max(reversed(open_asks), key=doc["gates"].get)] if open_asks else None
 
 
+def input_digest(payload):
+    """Match even large tool inputs without copying them into the state file."""
+    canonical = json.dumps(payload.get("tool_input"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def gate_owner(doc, event, payload):
+    """The tool and agent whose transcript can close this gate."""
+    if payload.get("tool_use_id"):
+        return payload["tool_use_id"], payload.get("agent_id")
+    if event == "PermissionRequest" and payload.get("tool_name"):
+        digest = input_digest(payload)
+        # Insertion order distinguishes calls that started in the same millisecond.
+        for key in reversed(doc["running"]):
+            call = doc["tool_calls"].get(key)
+            if isinstance(call, dict) and call.get("name") == payload["tool_name"] and call.get("digest") == digest:
+                return key, call.get("agent")
+    return doc["last_tool"] or UNKEYED, doc["last_tool_agent"]
+
+
 def close_gate(doc, key):
     """End what one tool held open: its gate, its question, its place among those running."""
     doc["running"].pop(key, None)
+    doc["tool_calls"].pop(key, None)
     doc["gates"].pop(key, None)
     doc["asks"].pop(key, None)
     doc["question"] = standing_question(doc)
@@ -469,16 +547,21 @@ def close_gate(doc, key):
         doc["last_tool_ran"] = True
 
 
-def apply_event(doc, event, payload, said, codex=False, answered=()):
+def apply_event(doc, event, payload, said, codex=False, answered=(), interrupted=False, omp=False):
     """Fold one hook event into a session's state document. Pure.
 
     `said` is what state_for made of the event on its own -- kept as the
     reading of a single event, which is all it can honestly be, and turned
-    into a change to the record here. `codex` says whose hooks these are:
-    the two agents differ in what a tool starting proves. `answered` names
-    the gated tools whose end the transcript already holds.
+    into a change to the record here. `codex` and `omp` identify hooks from
+    other agents. Only Codex closes every gate on a tool start. `answered` names
+    the gated tools whose end the transcript already holds. An interrupt
+    distinguishes a dismissed Claude prompt from a message queued behind it.
+    Return the original document unchanged for a queued message.
     """
+    if event == "UserPromptSubmit" and not codex and not omp and doc.get("gates") and not interrupted:
+        return doc
     before = doc
+    reviewed = set(doc.get("review_gates", ()))
     doc = {"parent_active": bool(doc.get("parent_active")),
            "agents": dict(doc.get("agents") or {}),
            "finished": dict(doc.get("finished") or {}),
@@ -497,12 +580,13 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
            "asks": dict(doc.get("asks") or {}),
            "background": list(doc.get("background") or []),
            "running": dict(doc.get("running") or {}),
+           "tool_calls": dict(doc.get("tool_calls") or {}),
+           "permission_seen": bool(doc.get("permission_seen")),
            "plan": list(doc.get("plan") or []),
            "crons": doc.get("crons"),
            "crons_at": doc.get("crons_at"),
            "compact_trigger": doc.get("compact_trigger"),
-           "stop_failure": doc.get("stop_failure"),
-           "api_told": doc.get("api_told")}
+           "stop_failure": doc.get("stop_failure")}
     now = round(time.time(), 3)
 
     if event == "StopFailure" and isinstance(payload.get("error"), str):
@@ -539,8 +623,12 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
         doc["agent_info"] = {k: v for k, v in doc["agent_info"].items() if k in running}
         doc["gates"] = {}
         doc["asks"] = {}
+        if interrupted:
+            doc["question"] = None
         doc["last_tool"] = None
         doc["running"] = {}
+        doc["tool_calls"] = {}
+        doc["permission_seen"] = False
         if event == "SessionStart":
             # Background tasks and scheduled prompts live in the process, and
             # this one starts with none; its first Stop lists what it has.
@@ -549,10 +637,8 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
             doc["crons_at"] = None
 
     if event == "PreToolUse":
-        # The id a gate will need. PermissionRequest carries tool_name and
-        # tool_input but no tool_use_id -- measured across 13 real gates on
-        # 2026-09-08 -- and it arrives directly after the PreToolUse for the
-        # same tool. That event has the id, so remember it.
+        # PermissionRequest carries the name and input but can omit the id.
+        # Another REPL tool can start before this one's request arrives.
         if payload.get("tool_use_id"):
             doc["last_tool"] = payload["tool_use_id"]
             doc["last_tool_agent"] = payload.get("agent_id")
@@ -560,6 +646,8 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
             # Tools run side by side, so each is counted until its own end:
             # the newest finishing says nothing of an older one still going.
             doc["running"][payload["tool_use_id"]] = now
+            doc["tool_calls"][payload["tool_use_id"]] = {
+                "name": payload.get("tool_name"), "digest": input_digest(payload), "agent": payload.get("agent_id")}
         if codex:
             # Codex issues no tool while its prompt is up, so this one proves
             # every prompt before it was answered. Traced 2026-09-29 over nine
@@ -589,23 +677,24 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
         if key:
             close_gate(doc, key)
 
+    if event == "PermissionRequest":
+        doc["permission_seen"] = True
     if (said == "blocked" and event == "Notification" and not payload.get("tool_use_id")
-            and doc["last_tool"] and doc["last_tool_ran"]):
-        # The permission_prompt Notification comes seconds after the prompt
-        # opens, on its own clock, and can land after the tool it was about
-        # was approved and has run. The only tool it could name has finished,
-        # so it is that echo, and a gate keyed on it would never be closed:
-        # traced 2026-09-17, five minutes of blocked through steady work. A
-        # notification with no tool seen at all still holds its gate.
+            and (doc["permission_seen"] or (doc["last_tool"] and doc["last_tool_ran"]))):
+        # The echo can arrive after the answer, even with a different tool
+        # running. Without a request, a finished last tool also rules it out.
         pass
-    elif said == "blocked":
-        key = payload.get("tool_use_id") or doc["last_tool"] or UNKEYED
+    elif said in ("blocked", "review"):
+        key, agent = gate_owner(doc, event, payload)
+        if said == "review":
+            reviewed.add(key)
+        elif event == "PermissionRequest":
+            reviewed.discard(key)
         # A gate keeps the time it opened: the notification that echoes it
         # seconds later is the same prompt, not a new one.
         doc["gates"].setdefault(key, now)
         # Whose transcript will hold the tool's end: a subagent files its own.
-        doc["gate_agents"][key] = payload.get("agent_id") if payload.get("tool_use_id") \
-            else doc["last_tool_agent"]
+        doc["gate_agents"][key] = agent
         # What each gate asks, kept per gate: the notice needs the question,
         # not only the fact of one, and when the newest closes first the card
         # has to fall back to what the one still open asks. A Notification
@@ -632,10 +721,11 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
         # and the task's end wakes the session for another turn. Stop lists the
         # whole in-flight set each time, and nothing fires when one task ends,
         # so the list is replaced, never added to.
-        if event in ("Stop", "StopFailure"):
+        if event in ("Stop", "StopFailure", "Recheck"):
             # The turn is over, so no tool of it is still running; one the
             # user interrupted never reported its own end.
             doc["running"] = {}
+            doc["tool_calls"] = {}
         if event == "Stop":
             doc["background"] = [{"type": t.get("type"), "description": t.get("description")}
                                  for t in payload.get("background_tasks") or []]
@@ -656,17 +746,20 @@ def apply_event(doc, event, payload, said, codex=False, answered=()):
             if not codex and isinstance(payload.get("session_crons"), list):
                 doc["crons"] = crons_from(payload["session_crons"])
                 doc["crons_at"] = now
-        # Nothing runs while a permission prompt is open, so a turn that
-        # reached its end had none pending. This is the bound on a gate nothing
+        # A turn that reached its end has no prompts pending, even if other
+        # tools ran beside them. This is the bound on a gate nothing
         # could correlate, and it has to be this tight: waiting for the next
         # prompt instead left the badge standing for as long as the user took
         # to type, which in practice meant it never came down.
         doc["gates"] = {}
+        doc["permission_seen"] = False
         doc["asks"] = {}
         doc["question"] = None
 
     doc["gate_agents"] = {key: agent for key, agent in doc["gate_agents"].items()
                           if key in doc["gates"]}
+    if reviewed:
+        doc["review_gates"] = [gate for gate in doc["gates"] if gate in reviewed]
 
     # When the rest began: stamped as the session comes to rest and left
     # standing through the next turn, so a card that has worked only a moment
@@ -725,6 +818,8 @@ def read_state(session_id):
                           else {},
             "finished": doc.get("finished") if isinstance(doc.get("finished"), dict) else {},
             "gates": doc.get("gates") if isinstance(doc.get("gates"), dict) else {},
+            **({"review_gates": [key for key in doc["review_gates"] if isinstance(key, str)]}
+               if isinstance(doc.get("review_gates"), list) else {}),
             "gate_agents": doc.get("gate_agents") if isinstance(doc.get("gate_agents"), dict)
                            else {},
             "last_tool_agent": doc.get("last_tool_agent")
@@ -741,6 +836,8 @@ def read_state(session_id):
             "question_sent": doc.get("question_sent") if isinstance(doc.get("question_sent"), str) else None,
             "asks": doc.get("asks") if isinstance(doc.get("asks"), dict) else {},
             "running": doc.get("running") if isinstance(doc.get("running"), dict) else {},
+            "tool_calls": doc.get("tool_calls") if isinstance(doc.get("tool_calls"), dict) else {},
+            "permission_seen": bool(doc.get("permission_seen")),
             "background": doc.get("background") if isinstance(doc.get("background"), list) else [],
             "plan": doc.get("plan") if isinstance(doc.get("plan"), list) else [],
             "crons": doc.get("crons") if isinstance(doc.get("crons"), list) else None,
@@ -748,11 +845,19 @@ def read_state(session_id):
                         if isinstance(doc.get("crons_at"), (int, float)) else None,
             "compact_trigger": doc.get("compact_trigger")
                                if isinstance(doc.get("compact_trigger"), str) else None,
-            "stop_failure": doc.get("stop_failure") if isinstance(doc.get("stop_failure"), dict) else None,
-            "api_told": doc.get("api_told") if type(doc.get("api_told")) is int else None}
+            "stop_failure": doc.get("stop_failure") if isinstance(doc.get("stop_failure"), dict) else None}
 
 
-def update(session_id, event, payload, said, codex=False):
+def write_state(session_id, doc):
+    """Replace the document while the caller holds its sibling lock."""
+    path = _state_path(session_id)
+    temp = path + f".{os.getpid()}.tmp"
+    with open(temp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    os.replace(temp, path)
+
+
+def update(session_id, event, payload, said, codex=False, omp=False, gates_to_watch=None):
     """Fold the event in and store the result. -> the new document.
 
     Held under an exclusive lock across read and write, and replaced by rename:
@@ -766,21 +871,27 @@ def update(session_id, event, payload, said, codex=False):
     if not session_id:
         return apply_event(blank_state(), event, payload, said, codex)
     try:
-        os.makedirs(STATE_DIR, exist_ok=True)
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
         with open(_state_path(session_id) + ".lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             doc = read_state(session_id)
+            transcript = payload.get("transcript_path")
+            # On a Claude submit only the interrupt matters. Neither a queued
+            # message nor a fresh turn needs a second scan for tool results.
+            submitting = event == "UserPromptSubmit" and not codex and not omp
+            interrupted = submitting and bool(doc.get("gates")) and prompt_interrupted(doc["gates"], transcript)
             # Codex closes its gates on the next tool, and its rollout files
             # no Claude tool_result.
-            answered = set() if codex else answered_tools(doc, payload.get("transcript_path"))
-            doc = apply_event(doc, event, payload, said, codex, answered)
-            doc = describe_subagents(doc, payload.get("transcript_path"))
-            path = _state_path(session_id)
-            temp = path + f".{os.getpid()}.tmp"
-            with open(temp, "w", encoding="utf-8") as fh:
-                json.dump(doc, fh)
-            os.replace(temp, path)
-            return doc
+            answered = () if codex or submitting else answered_tools(doc, transcript)
+            folded = apply_event(doc, event, payload, said, codex, answered, interrupted=interrupted, omp=omp)
+            if folded is doc:
+                return doc
+            folded = describe_subagents(folded, transcript)
+            write_state(session_id, folded)
+            # Compare inside the lock so two hooks for the same prompt leave only one watcher.
+            if gates_to_watch is not None and folded["gates"] != doc["gates"]:
+                gates_to_watch.update(folded["gates"])
+            return folded
     except OSError:
         return apply_event(blank_state(), event, payload, said)
 
@@ -790,15 +901,11 @@ def _remember(session_id, field, value):
     if not session_id:
         return
     try:
-        os.makedirs(STATE_DIR, exist_ok=True)
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
         with open(_state_path(session_id) + ".lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             doc = dict(read_state(session_id), **{field: value})
-            path = _state_path(session_id)
-            temp = path + f".{os.getpid()}.tmp"
-            with open(temp, "w", encoding="utf-8") as fh:
-                json.dump(doc, fh)
-            os.replace(temp, path)
+            write_state(session_id, doc)
     except OSError:
         pass
 
@@ -954,41 +1061,6 @@ def hook_output(event, text):
     if not text:
         return {}
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
-
-
-#: The panel's API fallback record: whether sessions run on API credits, and
-#: how many times they have moved, which a session's api_told is measured by.
-FALLBACK_RECORD = os.path.expanduser("~/.claude/agents-sidebar-status/api-fallback.json")
-API_LINES = {True: "This session now runs on API credits; claude.ai connectors and Remote Control are "
-                   "unavailable until it returns to the subscription.",
-             False: "This session is back on its subscription; claude.ai connectors and Remote Control work again."}
-
-
-def read_fallback(path=None):
-    """{phase, flips} from the panel's record, or None when there is none to read."""
-    try:
-        with open(path or FALLBACK_RECORD, encoding="utf-8") as fh:
-            record = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict) or type(record.get("flips")) is not int:
-        return None
-    return {"phase": record.get("phase"), "flips": record["flips"]}
-
-
-def api_context(record, told):
-    """-> (the line a prompt adds about API credits or None, the flip count it leaves told).
-
-    Once per flip: a session told up to the record's count hears nothing. One
-    that has heard nothing hears that it runs on credits only while it does;
-    earlier flips back to the subscription are no news to it.
-    """
-    if record is None:
-        return None, told
-    on = record["phase"] in ("on", "leaving")
-    if told == record["flips"] or (told is None and not on):
-        return None, record["flips"]
-    return API_LINES[on], record["flips"]
 
 
 def link_context(session_id, now, root=None):
@@ -1209,14 +1281,24 @@ TURN_SCAN_BYTES = 32 * 1024 * 1024
 TURN_SCAN_STEP = 1024 * 1024
 
 
-def _turn_context(path, turn_id):
-    """The newest turn_context a Codex rollout holds, or the one of `turn_id` when that is given. -> dict or None."""
-    marker = b'"type":"turn_context"'
+def _turn_settings(path, turn_id):
+    """The approval settings in force at the end of a Codex rollout. -> dict or None.
+
+    That is the newest of the turn's turn_context (any turn's when `turn_id` is
+    not given) and a later thread_settings_applied: Codex applies a settings
+    change at once, in the middle of a turn, and the turn's context keeps what
+    the turn started with. Both carry approval_policy and approvals_reviewer.
+    A change counts only once the turn's context is found before it, so a
+    rollout without that context reads as None, whatever changes it holds.
+    """
+    turn_marker = b'"type":"turn_context"'
+    settings_marker = b'"type":"thread_settings_applied"'
     try:
         with open(path, "rb") as fh:
             fh.seek(0, os.SEEK_END)
             end = start = fh.tell()
             later = b""
+            changed = None
             while start > 0 and end - start < TURN_SCAN_BYTES:
                 size = min(TURN_SCAN_STEP, start)
                 start -= size
@@ -1227,38 +1309,54 @@ def _turn_context(path, turn_id):
                 if cut == 0 and start > 0:
                     later = chunk
                     continue
-                for line in reversed(chunk[cut:].splitlines() if marker in chunk else []):
-                    if marker not in line:
+                marked = turn_marker in chunk or settings_marker in chunk
+                for line in reversed(chunk[cut:].splitlines() if marked else []):
+                    if turn_marker not in line and settings_marker not in line:
                         continue
                     try:
-                        found = json.loads(line)["payload"]
+                        row = json.loads(line)
+                        found = row["payload"]
+                        if row["type"] == "event_msg" and found["type"] == "thread_settings_applied":
+                            if changed is None and isinstance(found["thread_settings"], dict):
+                                changed = found["thread_settings"]
+                            continue
+                        if row["type"] != "turn_context" or (turn_id and found["turn_id"] != turn_id):
+                            continue
                     except (ValueError, TypeError, KeyError):
                         continue
-                    if isinstance(found, dict) and (not turn_id or found.get("turn_id") == turn_id):
-                        return found
+                    if isinstance(found, dict):
+                        return changed or found
                 later = chunk[:cut]
     except OSError:
         return None
     return None
 
 
-def codex_asks_a_person(payload):
+def codex_settings(payload):
+    path = payload.get("transcript_path")
+    if not isinstance(path, str) or not path:
+        return {}
+    return _turn_settings(path, payload.get("turn_id")) or {}
+
+
+def codex_asks_a_person(payload, settings=None):
     """Whether a Codex PermissionRequest stops for a person. -> bool.
 
-    Codex fires the event for every approval request, whoever rules on it.
+    Codex fires the event for every approval request, whoever rules on it,
+    and the rollout holds the settings that say who does. Under
+    approval_policy never nobody is asked: a call that needs approval fails.
     Under approvals_reviewer auto_review a reviewer agent rules on a shell
-    command, and the turn's context in the rollout names the reviewer. Only
-    that pair is taken not to ask: Codex still brings some approvals to the
-    person under Auto-review, and nothing measured says which tools those
-    arrive as. Any other tool or reviewer, and a turn that cannot be read,
-    asks: a badge that stays is a nuisance, one missing while Codex waits is
-    the failure.
+    command. Only those are taken not to ask: Codex still brings some
+    approvals to the person under Auto-review, and nothing measured says
+    which tools those arrive as. Any other tool or reviewer, and settings
+    that cannot be read, ask: a badge that stays is a nuisance, one missing
+    while Codex waits is the failure.
     """
-    path = payload.get("transcript_path")
-    if payload.get("tool_name") != "Bash" or not isinstance(path, str) or not path:
-        return True
-    turn = _turn_context(path, payload.get("turn_id"))
-    return turn is None or turn.get("approvals_reviewer") != "auto_review"
+    if settings is None:
+        settings = codex_settings(payload)
+    if settings.get("approval_policy") == "never":
+        return False
+    return payload.get("tool_name") != "Bash" or settings.get("approvals_reviewer") != "auto_review"
 
 
 def state_for(event, payload):
@@ -1294,8 +1392,8 @@ def state_for(event, payload):
         # tool still ends up blocked rather than working.
         return "working"
     if event == "PostToolUse":
-        # There is no "permission granted" event. A tool executing is proof the
-        # prompt is gone, since nothing runs while one is open -- without this,
+        # There is no "permission granted" event. A tool executing is proof its
+        # own prompt is gone, even if another tool is waiting. Without this,
         # blocked persisted until the next Stop, minutes of claiming a session
         # needs you when it is already working again.
         return "working"
@@ -1309,9 +1407,9 @@ def state_for(event, payload):
 
 
 def is_fresh_start(event, payload):
-    """Should this event reset the session's subagent tally to zero?
+    """Does the event start a turn or a session after queued submits have been excluded?
 
-    A new turn starts from no subagents, and so does a launch. A compaction
+    A new turn keeps running subagents. A launch clears them. A compaction
     resume does neither: an auto-compact fires in the middle of a turn, so
     zeroing there drops a parent to idle while its subagents are still running.
     """
@@ -1323,14 +1421,17 @@ def is_fresh_start(event, payload):
 def pid_named(ps_output, name):
     """`ps -o pid=,comm=` output -> the pid whose executable path names the agent.
 
-    The executable is the agent's own binary, and matching on the whole path
-    is what makes this work: basename-only checks see "node". For Codex the
+    The executable is the agent's own binary, and matching any folder or file
+    name of its path is what makes this work: basename-only checks see "node",
+    and a versioned install's file is its version. A name must match whole:
+    a project's tool under ~/.claude-sessions shares the terminal and is not
+    the agent. For Codex the
     match is the native binary under vendor/, not the node launcher that
     starts it, and the commands Codex runs are that binary's children.
     """
     for line in ps_output.splitlines():
         pid, _, comm = line.strip().partition(" ")
-        if name in comm and "claude-status" not in comm:
+        if name in comm.split("/") and "claude-status" not in comm:
             try:
                 return int(pid)
             except ValueError:
@@ -1572,6 +1673,9 @@ def published(doc, pid, payload, codex, now, tasks=True, front=None):
         value["stop_error"] = stop_error(doc)
     waited_on = sum(1 for t in doc.get("background") or [] if t.get("type") not in WAITERS)
     if codex:
+        # A person's gate must show at once even alongside a reviewer's.
+        if doc.get("gates") and all(key in doc.get("review_gates", ()) for key in doc["gates"]):
+            value["under_review"] = True
         waited_on += len(doc.get("running") or {})
     if waited_on:
         value["tools_running"] = waited_on
@@ -1651,7 +1755,7 @@ def file_whole(value, session_id, directory=None):
     if not session_id:
         raise OSError("no session to file the state under")
     path = _published_path(session_id, directory)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     temp = path + f".{os.getpid()}.tmp"
     with open(temp, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(value))
@@ -1803,6 +1907,154 @@ def pid_sent(payload):
     return pid if type(pid) is int and pid > 0 else None
 
 
+def publish_to_tty(doc, payload, agent, tty, pid, front, store_locked=False):
+    """Publish the question before the state that triggers the panel's read.
+
+    The recheck holds the lock through publication. It saves the question digest
+    with the fold so it never needs to take that lock a second time.
+    """
+    session_id = session_of(payload)
+    value = published(doc, pid, payload, agent == "codex", time.time(), tasks=agent == "claude", front=front)
+    if agent == "claude":
+        text, standing = question_write(doc.get("question_sent"), value.get("question"), value.get("blocked_since"))
+        if store_locked:
+            doc["question_sent"] = standing
+            write_state(session_id, doc)
+            if not tty:
+                return
+        if text is not None:
+            emit(text, tty, QUESTION_VARIABLE)
+            if not store_locked:
+                mark_question_sent(session_id, standing)
+    emit(carried(value, session_id), tty, VARIABLES[agent])
+
+
+def needs_recheck(agent, event, payload, gates):
+    """Only Claude's outer REPL can end while an inner prompt still stands."""
+    return (agent == "claude" and event == "PostToolUse" and payload.get("tool_name") == "REPL"
+            and any(key not in (UNKEYED, payload.get("tool_use_id")) for key in gates))
+
+
+def recheck(held, payload, tty, pid, front):
+    """Poll without the state lock. A different turn or set of gates supersedes this observation."""
+    session_id = session_of(payload)
+    transcript = payload.get("transcript_path")
+    if not session_id or not transcript:
+        return
+    session = _session_root(transcript) + ".jsonl"
+    deadline = time.monotonic() + RECHECK_SECONDS
+    while time.monotonic() < deadline:
+        tail = _transcript_tail(session)
+        interrupted = prompt_interrupted(held["gates"], transcript, tail)
+        answered = () if interrupted else answered_tools(held, transcript, tail)
+        if interrupted or answered:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.25, remaining))
+    else:
+        return
+
+    fold_recheck(held, payload, tty, pid, front, interrupted, answered)
+
+
+def same_prompt(doc, held):
+    return doc["turn_started"] == held["turn_started"] and doc["gates"] == held["gates"]
+
+
+def fold_recheck(held, payload, tty, pid, front, interrupted, answered=()):
+    """Only the observer that still finds the held prompt under the lock may publish."""
+    session_id = session_of(payload)
+    # SessionEnd removes the lock file. Never recreate it for a departed session.
+    try:
+        lock = open(_state_path(session_id) + ".lock", "r+")
+    except FileNotFoundError:
+        return
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        doc = read_state(session_id)
+        if not same_prompt(doc, held):
+            return
+        folded = apply_event(doc, "Recheck", {}, "idle" if interrupted else None, answered=answered)
+        publish_to_tty(folded, payload, "claude", tty, pid, front, store_locked=True)
+
+    # A REPL result can answer just one of several prompts without another hook firing.
+    if pid and folded["gates"] and folded["gates"] != held["gates"]:
+        leave_watcher(folded, payload, tty, pid)
+
+
+def watch_prompt(held, payload, tty, pid, wake):
+    """Check once after registration too: Esc can land while the hook is still publishing."""
+    session_id = session_of(payload)
+    lock = _state_path(session_id) + ".lock"
+    source = "transcript"
+    while os.path.exists(lock) and same_prompt(read_state(session_id), held):
+        # The state folder also wakes us for every other session's hooks.
+        if source == "transcript" and prompt_interrupted(held["gates"], payload["transcript_path"]):
+            fold_recheck(held, payload, tty, pid, in_front(pid), True)
+            return
+        source = wake()
+        if source == "exit":
+            return
+
+
+def watch_gate(held, payload, tty, pid):
+    """A transcript append, a state rename or Claude's exit wakes the child without a timer."""
+    session = _session_root(payload["transcript_path"]) + ".jsonl"
+    flags = select.KQ_EV_ADD | select.KQ_EV_CLEAR
+    with closing(select.kqueue()) as queue, open(session, "rb") as transcript:
+        folder = os.open(STATE_DIR, os.O_RDONLY)
+        try:
+            # write_state replaces the file, so an open descriptor on it would miss later writes.
+            queue.control([
+                select.kevent(transcript.fileno(), filter=select.KQ_FILTER_VNODE, flags=flags,
+                              fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND),
+                select.kevent(folder, filter=select.KQ_FILTER_VNODE, flags=flags, fflags=select.KQ_NOTE_WRITE),
+                select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=flags, fflags=select.KQ_NOTE_EXIT),
+            ], 0, 0)
+
+            def wake():
+                events = queue.control(None, 3)
+                if any(event.filter == select.KQ_FILTER_PROC or event.flags & select.KQ_EV_ERROR for event in events):
+                    return "exit"
+                # A single batch can carry both the state rename and the transcript write.
+                return "transcript" if any(event.ident == transcript.fileno() for event in events) else "state"
+
+            watch_prompt(held, payload, tty, pid, wake)
+        finally:
+            os.close(folder)
+
+
+def leave_watcher(doc, payload, tty, pid):
+    held = {"turn_started": doc["turn_started"], "gates": doc["gates"]}
+    detach(watch_gate, held, payload, tty, pid)
+
+
+def leave_recheck(doc, payload, tty, pid, front):
+    detach(recheck, doc, payload, tty, pid, front)
+
+
+def detach(run, *args):
+    """Let Claude finish its hook protocol immediately, including seeing EOF on both output pipes."""
+    try:
+        if os.fork():
+            return
+    except OSError:
+        return
+    try:
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        if null > 2:
+            os.close(null)
+        os.setsid()
+        run(*args)
+    except BaseException:
+        os._exit(1)
+    os._exit(0)
+
+
 def main():
     event = sys.argv[1] if len(sys.argv) > 1 else ""
     # Codex runs this same handler: its hook events and payloads have the
@@ -1819,16 +2071,21 @@ def main():
     if agent == "omp" and pid_sent(payload) is None:
         return
     state = state_for(event, payload)
-    if codex and event == "PermissionRequest" and not codex_asks_a_person(payload):
-        state = "working"
+    if codex and event == "PermissionRequest":
+        settings = codex_settings(payload)
+        if not codex_asks_a_person(payload, settings):
+            state = "working"
+        elif settings.get("approvals_reviewer") == "auto_review":
+            state = "review"
 
     session_id = session_of(payload)
+    gates_to_watch = set()
     if event == "SessionEnd":
         clear_state(session_id)
         clear_note(session_id)
         doc = blank_state()
     else:
-        doc = update(session_id, event, payload, state, codex)
+        doc = update(session_id, event, payload, state, codex, omp=agent == "omp", gates_to_watch=gates_to_watch)
 
     # What the session is doing, not what one event said about one participant.
     # Published on every event, including the ones state_for reads as "changes
@@ -1840,7 +2097,7 @@ def main():
     tty = find_tty()
     pid = pid_sent(payload) if agent == "omp" else agent_pid(tty, agent)
     variable = VARIABLES[agent]
-
+    front = None
 
     if state is None:
         pass                     # nothing this event should change
@@ -1857,15 +2114,8 @@ def main():
         except OSError:
             pass
     else:
-        value = published(doc, pid, payload, codex, time.time(), tasks=agent == "claude", front=in_front(pid))
-        if agent == "claude":
-            text, standing = question_write(doc.get("question_sent"), value.get("question"),
-                                            value.get("blocked_since"))
-            if text is not None:
-                # Before the state: the panel reads when the state arrives.
-                emit(text, tty, QUESTION_VARIABLE)
-                mark_question_sent(session_id, standing)
-        emit(carried(value, session_id), tty, variable)
+        front = in_front(pid)
+        publish_to_tty(doc, payload, agent, tty, pid, front)
 
     # omp takes nothing back from its extension's child, and the task line's
     # commands are written for an agent that runs its own hooks.
@@ -1880,14 +2130,6 @@ def main():
         if os.path.exists(ENDPOINT) else None
     if context:
         mark_reminded(session_id, time.time())
-    # Whether this session now runs on API credits, once per flip; a subagent
-    # works inside a session that has heard it.
-    if agent == "claude" and event == "UserPromptSubmit" and not payload.get("agent_id"):
-        line, told = api_context(read_fallback(), doc.get("api_told"))
-        if told != doc.get("api_told"):
-            _remember(session_id, "api_told", told)
-        if line:
-            context = f"{context}\n\n{line}" if context else line
     if codex and event == "UserPromptSubmit":
         linked = link_context(session_id, time.time())
         if linked:
@@ -1902,6 +2144,10 @@ def main():
 
     # stdout belongs to the hook protocol. Anything else corrupts it.
     sys.stdout.write(json.dumps(hook_output(event, context)))
+    if agent == "claude" and gates_to_watch and session_id and payload.get("transcript_path") and pid:
+        leave_watcher(doc, payload, tty, pid)
+    if needs_recheck(agent, event, payload, doc["gates"]) and session_id and payload.get("transcript_path"):
+        leave_recheck(doc, payload, tty, pid, front)
 
 
 if __name__ == "__main__":

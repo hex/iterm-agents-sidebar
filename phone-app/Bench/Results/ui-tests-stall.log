@@ -1,0 +1,69 @@
+# eris job, the tree of b6a9654: the hardware-key UI tests (UITests/HardwareKeyTests.swift) on a fresh Simulator,
+# built with xcodebuild build-for-testing, then run twice with test-without-building: A through the project and
+# scheme, B through the .xctestrun file the build wrote, which reads neither. Each run was stopped once 240 s
+# passed with no test begun. The Simulator log came from simctl spawn log stream, opened before each run.
+# Another session's xcodebuild UI-test job ran on eris during this job ("xcodebuild already running", and the
+# load averages). Lines in [time] form are the job's own output, trimmed to these steps. The "stderr:" and
+# "Simulator log:" lines are selected excerpts of each run's xcodebuild stderr and Simulator log, placed after that
+# run's timeline, each with that prefix added and the log's level column dropped.
+[21:30:19 +0s] load average: { 2.56 6.02 14.59 }
+[21:30:20 +1s] host: Model Name: Mac mini;Model Identifier: Mac16,10;
+[21:30:20 +1s] macOS 27.2.1; Xcode 27.2 Build version 27B52 
+[21:30:20 +1s] launchd manager: Background; DevToolsSecurity: Developer mode is currently disabled. 
+[21:30:20 +1s] xcodebuild already running: 68901 xcodebuild;
+[21:30:20 +1s] Simulators booted by others: 1
+[21:31:11 +52s] xcframework copied
+[21:31:11 +52s] load average: { 3.87 5.81 14.02 }
+[21:31:46 +87s] swift test --filter screenCheckMutants exit 0: ✔ Test run with 1 test in 0 suites passed after 4.261 seconds. 
+[21:32:20 +121s] Simulator 7432CDF5-8922-475A-B81C-580A698337B2 booted
+[21:32:20 +122s] load average: { 112.10 31.21 22.55 }
+[21:33:31 +192s] build-for-testing exit 0
+** TEST BUILD SUCCEEDED **
+[21:33:31 +192s] xctestrun: TermBench_TermBench_iphonesimulator27.2-arm64.xctestrun
+[21:33:31 +192s] runner TermBenchUITests-Runner.app id com.hexul.agents-sidebar.termbench.uitests.xctrunner; app id com.hexul.agents-sidebar.termbench
+[21:33:31 +192s] products: include libghostty-vt-fat.a PackageFrameworks SwiftTerm.o SwiftTerm.swiftmodule TermBench.app TermBench.app.dSYM TermBench.swiftmodule TermBenchKit.o TermBenchKit.swiftmodule TermBenchUITests-Runner.app TermBenchUITests.swiftmodule 
+[21:33:34 +195s] load average: { 517.12 177.08 78.76 }
+[21:33:34 +195s] A: start
+[21:34:35 +256s] A at 60 s: xcodebuild's descendants:
+[21:34:35 +256s] A at 60 s: processes:    1 SecurityAgent;   2 testmanagerd;
+[21:34:36 +257s] A at 60 s: runner installed: no; app installed: no
+[21:34:36 +257s] A at 60 s: Simulator launchd jobs: 73102	0	com.apple.testmanagerd;
+[21:37:37 +438s] A: no test began in 240 s; stopping it
+[21:37:37 +438s] A descendants at stop:
+[21:37:48 +449s] A: xcodebuild gone: yes
+[21:37:48 +449s] A exit 124
+[21:37:48 +449s] load average: { 11.56 84.42 63.02 }
+A stderr: 2026-12-04 21:33:39.398 xcodebuild[73085:11841016] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+A stderr: ** BUILD INTERRUPTED **
+[21:37:48 +449s] A sim log lines: 1124326
+A Simulator log: 2026-12-04 21:33:40.689 testmanagerd[73102:b4aecd] [com.apple.xpc:connection] [0x1019efb40] listener failed to activate: xpc_error=[1: Operation not permitted]
+A Simulator log: 2026-12-04 21:33:40.818 testmanagerd[73102:b4aeeb] [com.apple.dt.xctest:HarnessSession] Harness initiated session for test runner with id 191478FF-F4C3-4943-A626-9A6C3310EFF0
+A Simulator log: 2026-12-04 21:33:40.818 testmanagerd[73102:b4aee8] [com.apple.dt.xctest:HarnessSession] Waiting for harness to handle response to session initiation before notifying delegate
+A Simulator log: 2026-12-04 21:33:40.819 testmanagerd[73102:b4aeea] [com.apple.dt.xctest:HarnessSession] Harness initiated control session
+A Simulator log: 2026-12-04 21:37:38.079 testmanagerd[73102:b4ccf2] [com.apple.dt.xctest:HarnessSession] XCTDHarnessSession's DTXSocketTransport for socket 7 disconnected
+A Simulator log: 2026-12-04 21:37:38.079 testmanagerd[73102:b4ccf1] [com.apple.dt.xctest:HarnessSession] XCTDHarnessSession's DTXSocketTransport for socket 5 disconnected
+A Simulator log: 2026-12-04 21:37:38.090 testmanagerd[73102:b4aef2] [com.apple.dt.xctest:Default] Session summary: 0 test sessions, 0 sessions with identifiers, 1 unidentified sessions, 0 remote automation sessions, 0 pending harness sessions, has control sessions
+A Simulator log: 2026-12-04 21:37:38.095 testmanagerd[73102:b4aef2] [com.apple.dt.xctest:Default] Session summary: 0 test sessions, 0 sessions with identifiers, 0 unidentified sessions, 0 remote automation sessions, 0 pending harness sessions, does not have control sessions
+[21:38:04 +465s] load average: { 8.77 79.07 61.59 }
+[21:38:04 +465s] B: start
+[21:39:04 +525s] B at 60 s: xcodebuild's descendants:
+[21:39:04 +525s] B at 60 s: processes:    1 SecurityAgent;   2 testmanagerd;
+[21:39:05 +526s] B at 60 s: runner installed: no; app installed: no
+[21:39:05 +526s] B at 60 s: Simulator launchd jobs: 73102	0	com.apple.testmanagerd;
+[21:42:06 +707s] B: no test began in 240 s; stopping it
+[21:42:06 +707s] B descendants at stop:
+[21:42:16 +717s] B: xcodebuild gone: yes
+[21:42:16 +717s] B exit 124
+[21:42:16 +717s] load average: { 3.34 35.81 46.60 }
+B stderr: ** BUILD INTERRUPTED **
+[21:42:16 +717s] B sim log lines: 110454
+B Simulator log: 2026-12-04 21:38:06.220 testmanagerd[73102:b4d1a7] [com.apple.dt.xctest:HarnessSession] Harness initiated control session
+B Simulator log: 2026-12-04 21:38:06.220 testmanagerd[73102:b4d038] [com.apple.dt.xctest:HarnessSession] Harness initiated session for test runner with id C2FB881E-27E6-4B24-9975-3850083112AA
+B Simulator log: 2026-12-04 21:38:06.220 testmanagerd[73102:b4ccf4] [com.apple.dt.xctest:HarnessSession] Waiting for harness to handle response to session initiation before notifying delegate
+B Simulator log: 2026-12-04 21:42:06.762 testmanagerd[73102:b4e87c] [com.apple.dt.xctest:HarnessSession] XCTDHarnessSession's DTXSocketTransport for socket 8 disconnected
+B Simulator log: 2026-12-04 21:42:06.762 testmanagerd[73102:b4e87d] [com.apple.dt.xctest:HarnessSession] XCTDHarnessSession's DTXSocketTransport for socket 5 disconnected
+B Simulator log: 2026-12-04 21:42:06.766 testmanagerd[73102:b4e87c] [com.apple.dt.xctest:Default] Session summary: 0 test sessions, 1 sessions with identifiers, 1 unidentified sessions, 0 remote automation sessions, 0 pending harness sessions, does not have control sessions
+B Simulator log: 2026-12-04 21:42:06.777 testmanagerd[73102:b4e87c] [com.apple.dt.xctest:Default] Session summary: 0 test sessions, 0 sessions with identifiers, 0 unidentified sessions, 0 remote automation sessions, 0 pending harness sessions, does not have control sessions
+[21:42:18 +719s] done
+[21:42:20 +721s] Simulators named fixr-bench left: 0
+[21:42:20 +721s] xcodebuild left: 1

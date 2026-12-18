@@ -1,5 +1,7 @@
 # API credits when every account is full
 
+> The panel dropped the API fallback on 2026-12-02, since promotional API credits do not cover Claude Code.
+
 Approved 2026-11-09, after a design consult and six live probes against
 Claude Code 2.1.319. Auto-switch moves sessions between subscription
 accounts; when every account is full it can only say so. This adds one more

@@ -1,6 +1,7 @@
 # ABOUTME: Runs the statusline bridge with disposable commands and cached lines.
 # ABOUTME: Checks missing-command diagnostics without reaching the user's statusline.
 import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -8,6 +9,16 @@ import pytest
 
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+def test_private_state_folder_for_the_bridge(tmp_path):
+    status = tmp_path / ".claude" / "agents-sidebar-status"
+    for mode in (0o700, 0o755):
+        subprocess.run(["bash", str(REPO / "plugin" / "statusline-bridge.sh")],
+                       input="{}", capture_output=True, text=True, timeout=10, check=True,
+                       env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, umask=0o022)
+        assert stat.S_IMODE(status.stat().st_mode) == mode
+        status.chmod(0o755)
 
 
 def render(home, command):

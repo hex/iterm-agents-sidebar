@@ -1,17 +1,21 @@
 #!/usr/bin/env python3.10
 # ABOUTME: The activity report: per day, project and provider, what Claude Code and Codex did, from their own logs.
-# ABOUTME: Local files only; a file's figures are kept on disk against its size and mtime, so only a changed one is read again.
+# ABOUTME: Local logs and local git only; a log's figures are kept on disk against its size and mtime, so only a changed one is read again.
 """Claude Code writes a transcript per conversation under ~/.claude/projects;
 every line carries when it was written and the directory it ran in, and a
 reply carries its token usage. Codex writes a rollout per thread under
 ~/.codex/sessions, with its running token totals. Days are this machine's
-days, from each line's own time, never from when the file was last written."""
+days, from each line's own time, never from when the file was last written.
+Commits come from git, run in each project that is the top level of a
+checkout."""
 import datetime
 import hashlib
 import json
 import os
 import re
+import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PROJECTS_DIR = os.path.expanduser("~/.claude/projects")
@@ -31,16 +35,21 @@ CODEX_TOKENS = (("input", "input_tokens"), ("cached_input", "cached_input_tokens
                 ("reasoning_output", "reasoning_output_tokens"), ("total", "total_tokens"))
 
 
-def _local_day(stamp, tz):
-    """An ISO 8601 time with its offset, as Claude Code and Codex write it -> the day it fell
-    on in `tz`, or in this machine's time when `tz` is None, as YYYY-MM-DD."""
+def _moment(stamp):
+    """An ISO 8601 time with its offset, as Claude Code and Codex write it -> that moment."""
     if not isinstance(stamp, str):
         raise ValueError(f"no time: {stamp!r}")
     # Python 3.10, which runs the daemon, reads no "Z".
     moment = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     if moment.tzinfo is None:
         raise ValueError(f"a time with no offset: {stamp!r}")
-    return moment.astimezone(tz).date().isoformat()
+    return moment
+
+
+def _local_day(stamp, tz):
+    """An ISO 8601 time with its offset -> the day it fell on in `tz`, or in this machine's time
+    when `tz` is None, as YYYY-MM-DD."""
+    return _moment(stamp).astimezone(tz).date().isoformat()
 
 
 #: Where Claude Code puts a subagent's worktree inside the checkout it came from.
@@ -135,8 +144,26 @@ def _rows(path, bad):
                 bad.append(number)
 
 
+def _edit_lines(result):
+    """An Edit's or a Write's tool result -> ([added, removed], made): its hunks' "+" and "-" lines,
+    as Claude Code totals them, and for a file Write made with no hunks, made is (its path, the
+    lines its text splits into at a newline, the last one included), else None. ValueError for one
+    not in that shape."""
+    hunks = result["structuredPatch"]
+    if not isinstance(hunks, list) or not all(isinstance(h, dict) and isinstance(h.get("lines"), list)
+                                              and all(isinstance(line, str) for line in h["lines"]) for h in hunks):
+        raise ValueError("a structuredPatch that is not hunks of lines")
+    if not hunks and result.get("type") == "create":
+        if not isinstance(result.get("content"), str) or not isinstance(result.get("filePath"), str):
+            raise ValueError("a created file with no text or no path")
+        return [0, 0], (result["filePath"], len(result["content"].split("\n")))
+    lines = [line for h in hunks for line in h["lines"]]
+    return [sum(line.startswith("+") for line in lines), sum(line.startswith("-") for line in lines)], None
+
+
 def claude_file(path, subagent, tz=None):
-    """One transcript -> {"days": {day: {(project, entrypoint): {"prompts", "tokens"}}}, "cost", "problems": [text]}.
+    """One transcript -> {"days": {day: {(project, entrypoint): {"prompts", "tokens", "lines", "prs", "created"}}},
+    "cost", "problems": [text]}.
 
     A reply is written once per content block with the whole reply's usage on
     each line, so its usage counts once, by its message id. A prompt is a line
@@ -146,6 +173,21 @@ def claude_file(path, subagent, tz=None):
     transcript (`subagent`) has replies and no prompts: its task is the
     model's text.
 
+    `lines` is [added, removed] by the hunks of the Edit and Write results on
+    the cell's lines; files a shell command changed are not counted, as
+    Claude Code does not count them. `created` is [path, time as written,
+    lines] for each file a Write made with no hunks on the cell's lines, by
+    path, each file once, at its latest making in this transcript (the later
+    line when two share a time): report() counts each file once over every
+    transcript. `prs` is [URL, time as written] for each pull request the
+    conversation linked first on the cell's lines, by URL: Claude Code
+    writes a link again and again, so each URL is on its earliest link in
+    this transcript (the earlier line when two share a time), and report()
+    counts each once over every transcript. A pr-link line has a time and no
+    directory, so it is on its own day with the project and entry point of
+    the line before it, or where none comes before, of the next; with
+    neither, nowhere.
+
     `cost` is the conversation's from its last cost-state line, which Claude
     Code rewrites as the cost grows, with the project of its first line; None
     when it has none.
@@ -153,16 +195,41 @@ def claude_file(path, subagent, tz=None):
     days, seen, bad = {}, set(), []
     tagged, plain = False, []
     cost, first = None, None
+    # The (project, entrypoint) of the last user or assistant line, and the links read before there was one.
+    place, unplaced = None, []
+    # Each linked pull request's earliest link: URL -> [(moment, line number), time as written, day, place].
+    links = {}
+    # Each made file's latest making: path -> (moment, time as written, lines, cell).
+    made = {}
     for number, row in _rows(path, bad):
         kind = row.get("type")
         if kind == "cost-state" and not subagent:
             cost = (number, row)
             continue
+        if kind == "pr-link":
+            url = row.get("prUrl")
+            try:
+                link = [(_moment(row.get("timestamp")), number), row["timestamp"], _local_day(row["timestamp"], tz),
+                        place]
+            except ValueError:
+                bad.append(number)
+                continue
+            if not isinstance(url, str):
+                bad.append(number)
+                continue
+            if place is None:
+                unplaced.append(link)
+            if url not in links or link[0] < links[url][0]:
+                links[url] = link
+            continue
         if kind not in ("user", "assistant"):
             continue
         try:
             day = _local_day(row.get("timestamp"), tz)
-            usage = None
+            usage, lines, creation = None, None, None
+            if kind == "user" and isinstance(row.get("toolUseResult"), dict) and "structuredPatch" in row["toolUseResult"]:
+                lines, creation = _edit_lines(row["toolUseResult"])
+            moment = _moment(row["timestamp"]) if creation else None
             if kind == "assistant":
                 message = row.get("message") if isinstance(row.get("message"), dict) else {}
                 ident = message.get("id") or row.get("uuid")
@@ -175,7 +242,11 @@ def claude_file(path, subagent, tz=None):
         key = (_project(row.get("cwd")), row.get("entrypoint"))
         if first is None:
             first = key[0]
-        cell = days.setdefault(day, {}).setdefault(key, {"prompts": 0, "tokens": [0] * len(CLAUDE_TOKENS)})
+        place = key
+        for link in unplaced:
+            link[3] = key
+        unplaced.clear()
+        cell = days.setdefault(day, {}).setdefault(key, _claude_cell())
         if kind == "user" and not subagent:
             if "turnOrigin" in row:
                 tagged = True
@@ -184,6 +255,15 @@ def claude_file(path, subagent, tz=None):
                 plain.append(cell)
         if usage:
             cell["tokens"] = _plus(cell["tokens"], usage)
+        if lines:
+            cell["lines"] = _plus(cell["lines"], lines)
+        if creation and (creation[0] not in made or moment >= made[creation[0]][0]):
+            made[creation[0]] = (moment, row["timestamp"], creation[1], cell)
+    for file, (_, stamp, count, cell) in sorted(made.items()):
+        cell["created"].append([file, stamp, count])
+    for url, (_, stamp, day, where) in sorted(links.items()):
+        if where is not None:
+            days.setdefault(day, {}).setdefault(where, _claude_cell())["prs"].append([url, stamp])
     if not tagged:
         for cell in plain:
             cell["prompts"] += 1
@@ -194,6 +274,12 @@ def claude_file(path, subagent, tz=None):
             bad.append(cost[0])
             cost = None
     return {"days": days, "cost": cost, "problems": _unreadable(sorted(bad))}
+
+
+def _claude_cell():
+    """A (day, project, entrypoint)'s figures while a transcript is read; its linked pull requests and made files
+    are filled in at the end."""
+    return {"prompts": 0, "tokens": [0] * len(CLAUDE_TOKENS), "lines": [0, 0], "prs": [], "created": []}
 
 
 def codex_file(path, tz=None):
@@ -299,8 +385,122 @@ def _window(days, now, tz):
     return [d.isoformat() for d in dates], start.timestamp()
 
 
+#: How many git commands the report runs at once, and how long it waits for each.
+GIT_AT_ONCE = 8
+GIT_SECONDS = 10
+
+
+class GitFailed(Exception):
+    """A git that could not run, refused, did not answer in time, or printed what the report cannot read; what it
+    said where it said why."""
+
+
+def _git(where, *args):
+    """git's output for `args`, run in the directory `where`. Raises GitFailed."""
+    try:
+        return subprocess.run(["git", "-C", where, *args], capture_output=True, text=True,
+                              timeout=GIT_SECONDS, check=True).stdout
+    except subprocess.CalledProcessError as refused:
+        raise GitFailed(f"git {args[0]}: {refused.stderr.strip() or f'exit {refused.returncode}'}") from None
+    except subprocess.TimeoutExpired:
+        raise GitFailed(f"git {args[0]}: no answer in {GIT_SECONDS} s") from None
+    except OSError as failure:
+        raise GitFailed(f"git {args[0]}: {failure}") from None
+
+
+def _checkout(project):
+    """A project -> (its git dir, its repository's common dir) when it is the top level of a
+    checkout, its main worktree or a linked one, else None: a folder inside a checkout, in none,
+    gone, or with no work tree (a bare repository, or a .git folder). Raises GitFailed."""
+    if not os.path.isdir(project):
+        return None
+    try:
+        out = _git(project, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+    except GitFailed as failure:
+        # A bare repository, or a .git folder, has no work tree to be the top level of.
+        if "not a git repository" in str(failure) or "must be run in a work tree" in str(failure):
+            return None
+        raise
+    top, git_dir, common = out.splitlines()
+    if os.path.realpath(top) != os.path.realpath(project):
+        return None
+    return os.path.realpath(git_dir), os.path.realpath(common)
+
+
+def _repository_commits(where, main, linked, since, tz):
+    """One repository's commits by its user.email on its branches since `since`, merges left out, run in `where`
+    -> {project: {day: n}} for its main worktree `main` (None when that is no project) and each
+    linked worktree in `linked`; {} when it has no user.email. A commit counts once: to the first
+    linked worktree whose HEAD reaches it while the main worktree's HEAD does not, else to the
+    main worktree. Raises GitFailed."""
+    email = _git(where, "config", "--default", "", "--get", "user.email").strip()
+    if not email:
+        return {}
+    # --author matches inside "Name <email>", so the brackets keep out an address that merely contains this one.
+    written = {}
+    # --no-show-signature: log.showSignature would add gpg's lines and run the repository's gpg.program.
+    for line in _git(where, "log", "--no-show-signature", "--branches", "--no-merges", f"--since=@{int(since)}",
+                     "--fixed-strings", f"--author=<{email}>", "--format=%H %at").splitlines():
+        try:
+            sha, at = line.split()
+            written[sha] = datetime.datetime.fromtimestamp(int(at), tz).date().isoformat()
+        except (ValueError, OverflowError, OSError):
+            raise GitFailed(f"git log: {line!r} is not a commit and its time") from None
+    # --ignore-missing, before both: a worktree on a branch with no commit yet has no HEAD, and reaches nothing.
+    alone = [(project, set(_git(project, "rev-list", "--ignore-missing", "HEAD", "--not", "main-worktree/HEAD",
+                                f"--since=@{int(since)}").split())) for project in linked]
+    counts = {project: {} for project in ([main] if main else []) + linked}
+    for sha, day in written.items():
+        owner = next((project for project, reached in alone if sha in reached), main)
+        if owner:
+            counts[owner][day] = counts[owner].get(day, 0) + 1
+    return counts
+
+
+def _attempt(read, *args):
+    """(read(*args), None), or (None, why) when git failed."""
+    try:
+        return read(*args), None
+    except GitFailed as failure:
+        return None, str(failure)
+
+
+def _commits(projects, since, dates, tz):
+    """The user's commits per day of `dates` for each of `projects` that is the top level of a
+    checkout in a repository with a user.email -> ([{"project", "days"}], [{"path", "error"}] for
+    each git that failed, its projects then having no count). Git is asked GIT_AT_ONCE at a time."""
+    problems, repositories = [], {}
+    with ThreadPoolExecutor(GIT_AT_ONCE) as pool:
+        for project, (checkout, failure) in zip(projects, pool.map(lambda p: _attempt(_checkout, p), projects)):
+            if failure:
+                problems.append({"path": project, "error": failure})
+            elif checkout:
+                git_dir, common = checkout
+                repositories.setdefault(common, []).append((project, git_dir == common))
+        asks = []
+        for members in repositories.values():
+            main = next((project for project, is_main in members if is_main), None)
+            linked = sorted(project for project, is_main in members if not is_main)
+            asks.append((main or linked[0], main, linked))
+        answers = pool.map(lambda ask: _attempt(_repository_commits, *ask, since, tz), asks)
+        commits = []
+        for (where, _, _), (counts, failure) in zip(asks, answers):
+            if failure:
+                problems.append({"path": where, "error": failure})
+                continue
+            commits += [{"project": project, "days": {day: n for day, n in days.items() if day in dates}}
+                        for project, days in counts.items()]
+    commits.sort(key=lambda c: c["project"])
+    problems.sort(key=lambda p: p["path"])
+    return commits, problems
+
+
 def report(projects_dir, sessions_dir, days, now, cache, tz=None):
-    """The activity of the last `days` days, newest first; see docs/development.md.
+    """The activity of the last `days` days, newest first, and each project's sessions and linked
+    pull requests over them; see docs/development.md. A file made with no hunks adds its lines
+    once, at its latest making in the window, the transcript whose path sorts last taking a tie.
+    A pull request counts once, at its earliest link in any transcript read, the transcript whose
+    path sorts first taking a tie, and nowhere when that link is before the window.
 
     `cache` is a dict the caller keeps between reports: each file's figures,
     against the reader ("claude" or "codex"), size and mtime they were read
@@ -310,6 +510,12 @@ def report(projects_dir, sessions_dir, days, now, cache, tz=None):
     claude = {date: {} for date in dates}
     codex = {date: {} for date in dates}
     unread, kept, costs = [], {}, []
+    # Each project's conversations and rollouts, and how many pull requests it linked first, over the window.
+    sessions, linked = {}, {}
+    # Each pull request's earliest link, the window's days or not: URL -> ((moment, transcript), day, key).
+    first_links = {}
+    # Each made file's latest making in the window: path -> ((moment, transcript), day, key, lines).
+    made = {}
     for path, conversation, subagent in _claude_files(projects_dir, unread):
         try:
             figures = _figures(path, "claude", lambda p: claude_file(p, subagent, tz), start, cache, kept)
@@ -322,14 +528,24 @@ def report(projects_dir, sessions_dir, days, now, cache, tz=None):
         if figures["cost"] and any(day in claude for day in figures["days"]):
             costs.append(dict(session_id=conversation, **figures["cost"]))
         for day, cells in figures["days"].items():
+            for key, cell in cells.items():
+                for url, stamp in cell["prs"]:
+                    order = (_moment(stamp), path)
+                    if url not in first_links or order < first_links[url][0]:
+                        first_links[url] = (order, day, key)
             if day not in claude:
                 continue
             for key, cell in cells.items():
-                merged = claude[day].setdefault(key, {"conversations": set(), "prompts": 0,
-                                                     "tokens": [0] * len(CLAUDE_TOKENS)})
+                merged = claude[day].setdefault(key, dict(_claude_cell(), conversations=set(), prs=0))
                 merged["conversations"].add(conversation)
                 merged["prompts"] += cell["prompts"]
                 merged["tokens"] = _plus(merged["tokens"], cell["tokens"])
+                merged["lines"] = _plus(merged["lines"], cell["lines"])
+                sessions.setdefault(key[0], set()).add(conversation)
+                for file, stamp, count in cell["created"]:
+                    order = (_moment(stamp), path)
+                    if file not in made or order > made[file][0]:
+                        made[file] = (order, day, key, count)
     for path in _codex_files(sessions_dir):
         try:
             figures = _figures(path, "codex", lambda p: codex_file(p, tz), start, cache, kept)
@@ -346,7 +562,14 @@ def report(projects_dir, sessions_dir, days, now, cache, tz=None):
                                            {"rollouts": 0, "turns": 0, "tokens": [0] * len(CODEX_TOKENS)})
             merged["rollouts"] += 1
             merged["turns"] += cell["turns"]
+            sessions.setdefault(figures["project"], set()).add(path)
             merged["tokens"] = _plus(merged["tokens"], cell["tokens"])
+    for _, day, key, count in made.values():
+        claude[day][key]["lines"][0] += count
+    for _, day, key in first_links.values():
+        if day in claude:
+            claude[day][key]["prs"] += 1
+            linked[key[0]] = linked.get(key[0], 0) + 1
     cache.clear()
     cache.update(kept)
     out = []
@@ -354,7 +577,9 @@ def report(projects_dir, sessions_dir, days, now, cache, tz=None):
         rows = [{"project": where, "scratch": _scratch(where), "entrypoint": entrypoint,
                  "conversations": len(cell["conversations"]),
                  "prompts": cell["prompts"],
-                 "tokens": {name: n for (name, _), n in zip(CLAUDE_TOKENS, cell["tokens"])}}
+                 "tokens": {name: n for (name, _), n in zip(CLAUDE_TOKENS, cell["tokens"])},
+                 "lines": {"added": cell["lines"][0], "removed": cell["lines"][1]},
+                 "prs": cell["prs"]}
                 for (where, entrypoint), cell in claude[date].items()]
         rows.sort(key=lambda r: (-sum(r["tokens"].values()), r["project"] or "", r["entrypoint"] or ""))
         threads = [{"project": where, "scratch": _scratch(where), "originator": originator,
@@ -365,7 +590,11 @@ def report(projects_dir, sessions_dir, days, now, cache, tz=None):
         out.append({"date": date, "claude": rows, "codex": threads})
     unread.sort(key=lambda u: u["path"])
     costs.sort(key=lambda c: (-c["cost_usd"], c["session_id"]))
-    return {"generated_at": int(now), "days": out, "conversations": costs, "unread": unread}
+    projects = [{"project": where, "sessions": len(held), "prs": linked.get(where, 0)}
+                for where, held in sorted(sessions.items(), key=lambda p: (p[0] is not None, p[0] or ""))]
+    commits, commit_problems = _commits(sorted(where for where in sessions if where is not None), start, set(dates), tz)
+    return {"generated_at": int(now), "days": out, "projects": projects, "commits": commits,
+            "commit_problems": commit_problems, "conversations": costs, "unread": unread}
 
 
 #: The kept file's layout; a file in any other is not read.
@@ -393,7 +622,9 @@ def kept(cache, zone):
     for path, ((kind, size, mtime_ns), figures) in cache.items():
         if kind == "claude":
             # A day's cells are keyed by (project, entrypoint); JSON keys are text alone.
-            figures = dict(figures, days={day: [[*where, cell["prompts"], cell["tokens"]] for where, cell in cells.items()]
+            figures = dict(figures, days={day: [[*where, cell["prompts"], cell["tokens"], cell["lines"], cell["prs"],
+                                                 cell["created"]]
+                                                for where, cell in cells.items()]
                                           for day, cells in figures["days"].items()})
         files[path] = {"kind": kind, "size": size, "mtime_ns": mtime_ns, "figures": figures}
     return {"format": KEPT_FORMAT, "parse": PARSE, "zone": zone, "files": files}
@@ -426,6 +657,30 @@ def _is_problems(value):
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
+def _is_moment(value):
+    try:
+        _moment(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_linked(value):
+    """[[URL, time as written]], one per URL, by URL."""
+    return (isinstance(value, list)
+            and all(isinstance(link, list) and len(link) == 2 and isinstance(link[0], str) and _is_moment(link[1])
+                    for link in value)
+            and [link[0] for link in value] == sorted({link[0] for link in value}))
+
+
+def _is_created(value):
+    """[[path, time as written, lines]], one per path, by path."""
+    return (isinstance(value, list)
+            and all(isinstance(made, list) and len(made) == 3 and isinstance(made[0], str) and _is_moment(made[1])
+                    and _is_count(made[2]) for made in value)
+            and [made[0] for made in value] == sorted({made[0] for made in value}))
+
+
 def _claude_figures(raw, where):
     """A kept transcript's figures -> them as claude_file returns them."""
     _check(isinstance(raw, dict) and set(raw) == {"days", "cost", "problems"} and isinstance(raw["days"], dict),
@@ -435,10 +690,12 @@ def _claude_figures(raw, where):
         _check(_DAY.fullmatch(day) and isinstance(cells, list), f"{where}.days[{day!r}]", cells)
         days[day] = {}
         for n, cell in enumerate(cells):
-            _check(isinstance(cell, list) and len(cell) == 4 and _is_place(cell[0]) and isinstance(cell[1], _SCALAR)
-                   and _is_count(cell[2]) and _is_counts(cell[3], len(CLAUDE_TOKENS))
-                   and (cell[0], cell[1]) not in days[day], f"{where}.days[{day!r}][{n}]", cell)
-            days[day][(cell[0], cell[1])] = {"prompts": cell[2], "tokens": cell[3]}
+            _check(isinstance(cell, list) and len(cell) == 7 and _is_place(cell[0]) and isinstance(cell[1], _SCALAR)
+                   and _is_count(cell[2]) and _is_counts(cell[3], len(CLAUDE_TOKENS)) and _is_counts(cell[4], 2)
+                   and _is_linked(cell[5]) and _is_created(cell[6]) and (cell[0], cell[1]) not in days[day],
+                   f"{where}.days[{day!r}][{n}]", cell)
+            days[day][(cell[0], cell[1])] = {"prompts": cell[2], "tokens": cell[3], "lines": cell[4], "prs": cell[5],
+                                             "created": cell[6]}
     cost = raw["cost"]
     if cost is not None:
         _check(isinstance(cost, dict) and set(cost) == {"project", "cost_usd", "started", "models"}

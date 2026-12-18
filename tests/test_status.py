@@ -34,7 +34,7 @@ def test_a_payload_missing_the_fields_reports_nothing():
     """
     assert sidebar.parse_status(json.dumps({"session_id": "x"})) == {
         "context": None, "model": None, "effort": None, "details": {},
-        "transcript": None, "session": "x", "directory": None}
+        "transcript": None, "session": "x", "directory": None, "vim": None}
 
 
 def test_unreadable_input_is_not_a_crash():
@@ -44,7 +44,7 @@ def test_unreadable_input_is_not_a_crash():
     for raw in ("", None, "not json", "[1,2]", '{"context_window": "wrong"}'):
         assert sidebar.parse_status(raw) == {
             "context": None, "model": None, "effort": None, "details": {},
-        "transcript": None, "session": None, "directory": None}
+        "transcript": None, "session": None, "directory": None, "vim": None}
 
 
 def test_no_pid_means_no_reading():
@@ -147,6 +147,13 @@ def test_the_model_name_drops_its_parenthetical():
     """
     payload = json.dumps({"model": {"display_name": "Opus 5 (1M context)"}})
     assert sidebar.parse_status(payload)["model"] == "Opus 5"
+
+
+def test_a_model_name_that_is_not_text_is_left_out():
+    """A row carries its model only as text: the phone refuses a row whose model is anything else, and
+    model_use reads a family from it with str methods."""
+    for name in (5, 1.5, True, ["Opus 5"], {"name": "Opus 5"}):
+        assert sidebar.parse_status(json.dumps({"model": {"display_name": name}}))["model"] is None
 
 
 def test_a_model_name_without_a_parenthetical_is_left_alone():

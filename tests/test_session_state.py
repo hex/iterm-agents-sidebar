@@ -97,14 +97,32 @@ def test_a_gate_with_no_tool_id_is_held_rather_than_guessed_away():
     assert emit_state.aggregate(doc) == "blocked"
 
 
-def test_a_new_turn_clears_every_gate():
-    """The bound on holding a gate we cannot correlate. Typing the next prompt
-    is proof the prompt before it was answered, whatever we failed to observe.
+def test_a_gate_nothing_correlates_holds_through_a_queued_message_until_the_turn_ends():
+    """A message typed while Claude Code holds a prompt waits in its queue and
+    fires UserPromptSubmit at once, with the prompt still open. The bound on a
+    gate we cannot correlate is the end of the turn that raised it.
+    """
+    doc = blank()
+    held = emit_state.apply_event(doc, "Notification",
+                                  {"notification_type": "permission_prompt"}, "blocked")
+    queued = emit_state.apply_event(held, "UserPromptSubmit", {"prompt": "go"}, "working")
+    assert queued == held
+    assert emit_state.aggregate(queued) == "blocked"
+    ended = emit_state.apply_event(queued, "Stop", {"stop_hook_active": False}, "idle")
+    assert ended["gates"] == {}
+    assert emit_state.aggregate(ended) == "idle"
+
+
+def test_a_message_after_esc_clears_a_gate_nothing_correlates():
+    """Esc dismisses the prompt without a tool end to close its gate, so the
+    message typed after it is the proof the prompt is gone.
     """
     doc = blank()
     doc = emit_state.apply_event(doc, "Notification",
                                  {"notification_type": "permission_prompt"}, "blocked")
-    doc = emit_state.apply_event(doc, "UserPromptSubmit", {"prompt": "go"}, "working")
+    doc = emit_state.apply_event(doc, "UserPromptSubmit", {"prompt": "go"}, "working",
+                                 interrupted=True)
+    assert doc["gates"] == {}
     assert emit_state.aggregate(doc) == "working"
 
 

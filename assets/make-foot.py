@@ -3,7 +3,7 @@
 import pathlib, sys
 from panel_draw import *  # noqa: F401,F403
 
-W, H = 880, 526
+W, H = 880, 492
 PX, PW = 24, 430
 IX, IW = PX + 20, PW - 40      # the content's edges inside the panel
 LX = PX + PW + 40
@@ -52,7 +52,7 @@ def switch(x, y, on, w=20, h=12):
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
   f'aria-label="The panel\'s foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account\'s '
-  f'5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, the Add button, '
+  f'5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, '
   f'Codex\'s own limits, and the bar with the release, the Update button for a newer one, reload and the gear">')
 A('  <title>The foot of the panel</title>')
 A(f'  <rect width="{W}" height="{H}" rx="16" fill="{BG}"/>')
@@ -141,13 +141,9 @@ note(IX + IW + 12, oy + 7, "Another account: point at it for Switch, then Confir
 meter(oy + 30, "5-hour", 18, "1h", faded=True)
 meter(oy + 45, "Weekly", 34, "5d", tick=60, faded=True)
 meter(oy + 60, "Fable", 22, "5d", tick=60, faded=True)
-by = oy + 74
-A(f'  <rect x="{IX}" y="{by}" width="130" height="19" rx="4" fill="none" stroke="{FG}" opacity="0.22" stroke-width="0.5"/>')
-mono(IX + 7, by + 13, "Add you@example.com", fill=FG)
-note(IX + IW + 12, by + 9, "Store the login Claude Code is using now")
 
 # Codex's own limits, under their own mark.
-cy = by + 32
+cy = oy + 72
 hairline(cy, dotted=True)
 cy += 10
 mark("openai", IX, cy + 1, 12, FG)

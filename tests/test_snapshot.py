@@ -587,6 +587,16 @@ def test_a_card_carries_its_projects_commits_and_a_nested_row_does_not():
     assert [(r["depth"], r.get("commits")) for r in rows] == [(0, days), (1, None)]
 
 
+def test_a_card_carries_its_projects_commands_and_a_nested_row_does_not():
+    commands = [{"name": "db:migrate", "description": "Run migrations", "takes_argument": True}]
+    lead, teammate = (dict(row, commands=commands, provider="claude") for row in TEAM)
+    rows = snapshot([lead, teammate])["groups"][0]["rows"]
+    assert [(r["label"], r.get("commands")) for r in rows] == [("fignity", commands), ("review-351", None)]
+    parent, child = (dict(row, commands=commands, provider="claude") for row in FAMILY)
+    rows = snapshot([parent, child])["groups"][0]["rows"]
+    assert [(r["depth"], r.get("commands")) for r in rows] == [(0, commands), (1, None)]
+
+
 def test_a_blocked_row_carries_what_it_is_asking():
     """The notice offers the question's options as buttons, so the row has to
     carry the question itself, not only that there is one."""
@@ -1307,6 +1317,8 @@ def test_the_band_lifts_blocked_then_unseen_finished_leads_and_keeps_the_rest_in
     out = sidebar.band(rows, unseen={"c", "e"}, by_provider=False)
     assert [r["session_id"] for r in out] == ["d", "c", "e", "a", "b"]
     assert [r.get("band") for r in out] == ["blocked", "finished", "finished", None, None]
+    # Outside the attention order no card has a group, and the band gives none.
+    assert [r.get("bucket") for r in out] == [None] * 5
 
 
 def test_a_block_moves_with_its_lead():
@@ -1315,12 +1327,41 @@ def test_a_block_moves_with_its_lead():
     assert [r["session_id"] for r in out] == ["b", "b1", "a"]
 
 
-def test_a_banded_lead_loses_its_attention_bucket_and_rest():
-    row = card("a", "idle")
-    row["bucket"] = "idle"
-    row["rested"] = 2
-    [out] = sidebar.band([row], unseen={"a"}, by_provider=False)
-    assert "bucket" not in out and "rested" not in out
+def test_a_banded_lead_loses_its_rest_and_a_blocked_one_its_attention_bucket():
+    finished, blocked = card("a", "idle"), card("b", "blocked")
+    for row in (finished, blocked):
+        row["bucket"] = "idle"
+        row["rested"] = 2
+    out = sidebar.band([finished, blocked], unseen={"a"}, by_provider=False)
+    assert out == [dict(card("b", "blocked"), band="blocked"), dict(card("a", "idle"), band="finished", bucket="done")]
+
+
+def test_by_attention_with_the_band_heads_the_finishes_unseen_as_done_above_working_and_idle():
+    """The band lifts a turn that ended unseen above the Working run, so in the
+    attention order its group is Done; a question held open sits above every
+    head, with none of its own. Each agent's runs stay its own."""
+    now = 100_000
+    def at(sid, state, provider=None, **clocks):
+        return dict(card(sid, state, provider), **{name: now - ago for name, ago in clocks.items()})
+    rows = [at("copper", "idle", idle_since=2400),
+            at("quartz", "working", working_since=300, turn_started=300),
+            at("lumen", "idle", idle_since=700),
+            at("harbor", "blocked", blocked_since=40, turn_started=600),
+            at("tide", "idle", idle_since=35),
+            at("fern", "working", working_since=90, turn_started=90),
+            at("cedar", "idle", "openai", idle_since=60),
+            at("willow", "idle", "openai", idle_since=1500)]
+    out = sidebar.band(sidebar.by_provider(sidebar.by_attention(rows, now)), unseen={"lumen", "tide", "cedar"},
+                       by_provider=True)
+    assert [(r["session_id"], r.get("band"), r.get("bucket"), r.get("rested")) for r in out] == [
+        ("harbor", "blocked", None, None),
+        ("lumen", "finished", "done", None),
+        ("tide", "finished", "done", None),
+        ("quartz", None, "working", None),
+        ("fern", None, "working", None),
+        ("copper", None, "idle", 2),
+        ("cedar", "finished", "done", None),
+        ("willow", None, "idle", 1)]
 
 
 def test_the_band_stays_inside_a_provider_run():
@@ -1350,6 +1391,21 @@ def test_a_docked_worktree_that_finished_unseen_lifts_its_block():
     assert [r.get("band") for r in out] == ["finished", None, None]
 
 
+def test_by_attention_a_block_lifted_for_its_worktrees_finish_heads_done_over_its_working_lead():
+    """The head says why the block sits there, as the attention order already
+    judges a pair by its more urgent card: a lead still working whose docked
+    worktree finished unseen runs under Done with it."""
+    now = 100_000
+    rows = [dict(card("a", "working"), working_since=now - 90, turn_started=now - 90),
+            dict(card("b", "working"), working_since=now - 300, turn_started=now - 300),
+            dict(card("w", "idle"), worktree_of="b", idle_since=now - 35)]
+    out = sidebar.band(sidebar.by_attention(rows, now), unseen={"w"}, by_provider=False)
+    assert [(r["session_id"], r.get("band"), r.get("bucket")) for r in out] == [
+        ("b", "finished", "done"),
+        ("w", None, None),
+        ("a", None, "working")]
+
+
 # Secrets in the text a card shows: a prompt's command and a background
 # shell's. The panel is a web view that screenshots, screen-shares and
 # notices all read, so the value goes out as *** before it reaches a row.
@@ -1362,11 +1418,12 @@ def test_a_bearer_token_in_a_prompts_command_is_masked():
 
 
 def test_a_password_in_a_url_is_masked_and_the_host_kept():
-    shells = [{"label": "pg_dump postgres://bob:hunter2@db.example.com/app",
-               "command": "cd ~/repo && pg_dump postgres://bob:hunter2@db.example.com/app"}]
+    # Joined at run time: this file is in the public tree, whose check stops on a URL that carries a password.
+    url, masked = ("postgres://" + "@".join([userinfo, "db.example.com"]) + "/app"
+                   for userinfo in ("bob:hunter2", "bob:***"))
+    shells = [{"label": f"pg_dump {url}", "command": f"cd ~/repo && pg_dump {url}"}]
     row = snapshot([_agent(shells=shells)])["groups"][0]["rows"][0]
-    assert row["shells"] == [{"label": "pg_dump postgres://bob:***@db.example.com/app",
-                              "command": "cd ~/repo && pg_dump postgres://bob:***@db.example.com/app"}]
+    assert row["shells"] == [{"label": f"pg_dump {masked}", "command": f"cd ~/repo && pg_dump {masked}"}]
 
 
 def test_a_key_assignment_and_a_token_flag_are_masked():

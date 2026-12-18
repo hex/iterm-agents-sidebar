@@ -1,4 +1,4 @@
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/banner.svg" width="100%" alt="An iTerm2 window with the Agents panel docked on the right: one card per session, each with a Working, Waiting or Idle pill, a server a session runs as a port pill in its language's tint at the end of its card's report line, the one waiting on a question turning amber, and under the cards the History fold, then Accounts and the release">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/banner.svg" width="100%" alt="An iTerm2 window with the Agents panel docked on the right, Card anatomy Name first and Provider badge Tag by the name: the search field and its state chips, then one card per session, each with a Working, Waiting or Idle pill, a server a session runs as a port pill in its language's tint at the end of its card's report line, the one waiting on a question turning amber, a terminal running a command under Sessions, and under the cards the History fold, then Accounts and the release">
 
 # Agents sidebar
 
@@ -15,11 +15,45 @@ That clones the repository to `~/.local/share/agents-sidebar/src` and runs
 `install.sh` there. The bar at the foot names the release you run and, once
 a newer one is out, offers it with an Update button. Running the same line
 again on an installed machine stops with a pointer to that button. Or clone it anywhere yourself and run `./install.sh`: the
-clone is the install, so leave it in place; the Update button updates it too. It needs nothing else: one iTerm2 Basic
-script, no pip, no virtualenv, nothing beyond the standard library.
+clone is the install, so leave it in place; the Update button updates it too.
+
+It needs iTerm2 with its Python 3.10 runtime, which iTerm2 offers to download
+the first time the script runs, and `git` and `python3` on your `PATH`, which
+the Xcode Command Line Tools (`xcode-select --install`) provide. The panel
+itself is one iTerm2 Basic script on iTerm2's Python module and the standard
+library: no pip, no virtualenv. Mobile access needs an Apple silicon Mac, and
+notifications need `swiftc`.
+
+The install also sets up the phone gateway, the process behind Mobile access.
+It's a LaunchAgent (`~/Library/LaunchAgents/com.hexul.agents-sidebar.gateway.plist`),
+so launchd keeps it running from login on, and it opens no port until you turn
+Mobile access on. No install flag skips it. The iPhone and iPad app that
+Mobile access serves is not available yet.
+
+It runs on its own Python. The first install downloads CPython 3.12 from
+python-build-standalone's GitHub releases (about 25 MB, 73 MB unpacked),
+checks it against the sha256 in `gateway-runtime.pin` and keeps it under
+`~/.local/share/agents-sidebar/python`, so later installs don't download it
+again. The gateway runs from a copy of its modules under
+`~/.local/share/agents-sidebar/gateway`, so a pull never touches a running
+gateway's files. When the copy changes, the gateway restarts on the new one the
+next time the panel starts, or within 30 seconds when no panel is running. An
+install also restarts a gateway with nothing listening on its socket, such as
+one that could not start before a repair, and says so when it still does not
+answer.
+
+Only Apple silicon Macs get the gateway, Rosetta shells included. On an Intel
+Mac the install skips it with a line saying so, and Mobile access has no gateway to reach.
+
+The download and its check run before the install writes anything else. If
+either fails, the install stops with the reason and changes nothing you had
+installed, running gateway included. If launchd won't start the new
+gateway, the install puts the previous one back and fails with launchd's
+reason.
 
 The install starts the daemon when iTerm2 is running. If a daemon already
-runs, it leaves it alone and prints its restart command. If iTerm2 isn't running,
+runs, it leaves it alone and prints the path to `restart-daemon.sh`.
+If iTerm2 isn't running,
 open it and choose Scripts > AutoLaunch > `agents_sidebar` to start the panel.
 A launch failure prints iTerm2's error and leaves the install in place.
 View > Toolbelt > Agents opens the panel.
@@ -61,17 +95,25 @@ of that name it did not write.
 Through the one-liner, a flag goes after `bash -s --`. See
 [docs/integrations.md](docs/integrations.md) for the detail and how to undo
 any of it. Run `agents-sidebar uninstall`, or choose **Uninstall the panel…**
-at the bottom of Settings and confirm. Both remove the script, the hook,
+at the bottom of Settings and confirm. Both stop the phone gateway and remove
+its LaunchAgent, Python, copies and link folder and the photos phones sent,
+then the script, the hook,
 our entries from Codex's hooks, the `agents-sidebar` MCP server from Codex's config, the omp extension,
-the notifier, the `agents-sidebar` command, the panel's own `apiKeyHelper` in
-`~/.claude/settings.json` (another tool's stays, and uninstall says so), and the
+the notifier, the `agents-sidebar` command, an `apiKeyHelper` the panel once put
+in `~/.claude/settings.json` (another tool's stays, and uninstall says so), and the
 panel's settings, state and account store with the Keychain items
-behind it, the account logins and API keys, by default. To keep saved logins, turn on **Keep my account logins**
+behind it, the account logins and any saved API keys, by default. To keep saved logins, turn on **Keep my account logins**
 in the confirmation, or run `agents-sidebar uninstall --keep-accounts`.
 This keeps `~/.config/agents-sidebar/accounts.json` and its Keychain items;
-the other panel data still goes. It leaves the checkout, the `.before-agents-sidebar` backups and
+the other panel data still goes. With or without it, uninstall deletes the
+pairing records and this Mac's pairing key, so every device pairs again after
+a reinstall. The exception is a gateway still loaded 10 seconds after
+uninstall stops it: uninstall then leaves its LaunchAgent, Python, copies,
+link folder and log, the photos, the pairing records and the key for another
+uninstall, names them on its `gateway` line and exits with status 1. It leaves the checkout, the `.before-agents-sidebar` backups and
 the writable directory line in `~/.codex/config.toml`. The command prints a
-quoted command to delete the checkout. Settings shows the uninstall log's path.
+quoted command to delete the checkout. Settings shows the uninstall log's path,
+in `$TMPDIR`.
 Uninstall restores your saved statusline unless its absolute script path is
 missing; then it removes `statusLine` and warns with that path. You can also
 run `./uninstall.sh` from the checkout, with `--keep-accounts` to keep logins.
@@ -93,21 +135,31 @@ its sound and banner style.
 | Cmd+Enter or Ctrl+Enter | Send a newline, to unblock an agent sitting at a prompt |
 
 Click an empty part of the panel first to give it keyboard focus. Arrow keys
-only; iTerm2 keeps the other combinations for itself.
+only; iTerm2 keeps the other combinations for itself. A redraw or a scroll
+of the panel does not move the keyboard into it. A card that moves while the panel has the
+keyboard keeps the focus. One that moves while you type in a pane, as when a
+question lifts it to the top, leaves the keyboard with the pane. The exception
+is a question that lands in the moment right after you switch to the pane,
+before the panel learns it lost the keyboard: that one can still take it.
+
+The search field above the cards keeps only the sessions whose name, terminal
+title, folder, branch, model or task line holds every word you type. Its chips
+show only the cards that need you, or only the working, idle or exited ones,
+each with its count; a finish you have not seen counts only under All. Escape empties the field. See [Searching](docs/usage.md#searching).
 
 A card that starts waiting on you, or asks something new while it waits, scrolls into
 view when it sits out of sight; so does a card whose row under "Waiting on you" you click.
 
 ### What a card says
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/card-states.svg" width="100%" alt="Five cards, each with its folder on the first line: one amber with a Waiting for you pill, its question and a button per answer, one at work with a Working pill, its task as the title, how long since it reported and a bar with the percent, one grey with an Idle pill, one washed green with a Done badge and a full bar, and one at work for 25 minutes with a warm Long pill">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/card-states.svg" width="100%" alt="Five cards, Card anatomy Task first and Provider badge Group by provider, each naming its session on the first line over a task title and wearing its agent's mark on the model: one amber with a Waiting for you pill, its question and a button per answer, one at work with a Working pill, its task as the title, how long since it reported and a bar with the percent, one grey with an Idle pill, one washed green with a Done badge and a full bar, and one at work for 25 minutes with a warm Long pill">
 
 | State | How it looks |
 | --- | --- |
-| Waiting on you | The whole card amber, with a `Waiting for you` pill (`Waiting` under Name first) and what it asks: the question with a button per answer (a question that takes more than one answer gets a box per option and a Submit button), or the reason it gave, the tool and the command it wants to run, with Yes and No. A token, key or password in a command shows as `***`, on the card and in its notice |
+| Waiting on you | The whole card amber, with a `Waiting for you` pill (`Waiting` under Name first) and what it asks: the question with a button per answer (a question that takes more than one answer gets a box per option and a Submit button), or the reason it gave, the tool and the first line of the command it wants to run, up to 200 characters, wrapped to three lines at most, with Yes and No. A token, key or password in a command shows as `***`, on the card and in its notice |
 | Working | A green `Working` pill, the task as the title, and how long since it reported |
 | Idle | A grey `Idle` pill, the title in grey |
-| Finished while you looked elsewhere | The whole card washed green with a Done badge in place of Idle, lifted under any waiting card, and the word Done as iTerm2's badge in its pane, until you look at that session |
+| Finished while you looked elsewhere | The whole card washed green with a Done badge in place of Idle, lifted under any waiting card (By attention heads these cards Done, above Working and Idle), and the word Done as iTerm2's badge in its pane, until you look at that session |
 | Working 20 minutes or more | A warm `Long 25m` pill, in case it has stalled |
 | Exited | Faded, with an `Exited` pill and a Resume button: the agent's process died and the pane is back at its shell prompt |
 | Unknown | A grey `No report` pill: a turn silent for five minutes with no command or tool running under it |
@@ -117,11 +169,12 @@ What the agents did this week is on History's Activity tab: prompts and tokens a
 A server a session runs shows on its card as a port pill, `:5173`, at the end of its report line, or of the line with its branch and model when the card reports nothing. The pill takes the colour of its server's language: violet for JavaScript (`node`, `bun` or `deno`), blue for Python, red for Ruby and grey for anything else. One grey `+N` pill stands for the rest. The pill opens each one's program, uptime and address, with Open and Stop ([usage](docs/usage.md#ports)).
 In the list the pill opens, an amber globe marks an address the network can reach. A card waiting on you hides its pill while it shows its answers or Yes and No, and the pill comes back once you answer. Under about 300 px, Open and Stop show only their icons.
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/card-anatomy.svg" width="100%" alt="A card with its folder, agent mark, Working pill, task title, report age, branch, model, context and CPU. A progress bar shows the reported percent and current activity, with a port it listens on at that line's end. Then a teammate, running and finished subagents, a Codex job, the task list, scheduled prompts and background shells. Lines join each part to its explanation.">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/card-anatomy.svg" width="100%" alt="A card, Card anatomy Task first and Provider badge Icon in the corner, with its session's name, agent mark, Working pill, task title, report age, branch, model, a busy teammate, context and CPU. A progress bar shows the reported percent and current activity, with a port it listens on at that line's end. Then a teammate, running and finished subagents, a Codex job, the task list, scheduled prompts and background shells. Lines join each part to its explanation.">
 
-Card anatomy in Settings > Look offers Task first, with the folder, state
-pill, active task title and update age, or Name first; new installs use Task
-first, while saved settings keep Name first until changed.
+Card anatomy in Settings > Look offers Task first, with the session's name
+over its task title (its folder after the name when the two differ), the state
+pill and the update age, or Name first; new installs use Task first, while
+saved settings keep Name first until changed.
 
 Serenity, in Settings > Look, leaves the branch and the subagent, task,
 scheduled-prompt and shell lists off the card at full width, and Details shows
@@ -235,18 +288,31 @@ The banner can answer for you, so a session in another tab doesn't wait.
 | A question's option button | Sends that option's number into the prompt, and Enter after it when the options show previews. A question that takes more than one answer gets no buttons and no Other |
 | Other | Picks that option, then types your text. A question whose options show previews has no Other, so its banner has no reply field |
 | Allow, on a permission gate | Answers Yes. It shows the command's first line and approves the whole command, so No stays in the terminal |
-| Reply, on a finished turn | Your text becomes the session's next prompt. The panel types nothing if the session has since started waiting on you, its agent has exited, or another program is in front of its agent |
+| Reply, on a finished turn | Your text becomes the session's next prompt. The panel types nothing if the session has closed or no agent runs in it, it has since started waiting on you, its agent has exited, another program is in front of its agent, its prompt is in vim `NORMAL` mode, it runs on another machine, its Claude Code prompt holds text you have not sent, or tmux would copy the keys to the other panes of its window (`synchronize-panes`) or the panel cannot read that option |
+
+While a Claude Code prompt holds text you have not sent, an option button,
+Other, Allow and Reply type nothing. The pane comes forward, and a banner
+without buttons says why, unless you are looking at that session.
+
+### Restoring closed windows
+
+When iTerm2 quits or crashes with windows open, the panel offers them at its
+next start, for example **6 sessions in 2 windows were open when iTerm2
+closed**, with Restore and Dismiss. Restore opens each window again with its
+tabs, splits, pane sizes and folders, and resumes each Claude Code, Codex or
+cs session in its pane. Nothing opens without the click. See
+[docs/usage.md](docs/usage.md#restoring-the-windows-iterm2-closed).
 
 ### Settings
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/settings.svg" width="100%" alt="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental, Accounts and Repository. Every setting with its default, On a card expanded, and the button to show the foot's offers again">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/settings.svg" width="100%" alt="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository, then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, the button that shows the foot's offers again among them">
 
 The gear opens the drawer. On a card starts folded and remembers whether you
 open it; the figure shows it expanded. Sound and notification options hide
 while their switches in Alerts are off. Other indented settings hide while
-the switch above them is off. The figure also draws the options the defaults
-hide, greyed, and Show the foot's offers again, which shows only while an
-offer stays dismissed.
+the switch above them is off. The figure also draws, greyed, the options the
+defaults hide, among them Show the foot's offers again, which shows only while
+an offer stays dismissed.
 
 | Card | Settings |
 | --- | --- |
@@ -256,8 +322,7 @@ offer stays dismissed.
 | Look | Card style, Card anatomy, Follow the terminal's background, Session colour on the tab, Text size, Shell names, Provider badge: see [Card style](docs/usage.md#card-style) and [The session's colour on its tab](docs/usage.md#the-sessions-colour-on-its-tab) |
 | On a card | Branch, Task (under it What it is doing, How old the report is (Name first), Progress bar, Task list), Model, Subagents, Background shells (under it Start expanded) |
 | Rows | Warn above, CPU heavy at, Memory heavy at, Order, Show the foot's offers again (while an offer stays dismissed) |
-| Experimental | Link cards, Keep remote control after a switch, Commit heatmap and Hand Codex Claude's memory index, each off until you turn it on: see [Linking two sessions](docs/usage.md#linking-two-sessions), [Remote control](docs/usage.md#remote-control), [Commit heatmap](docs/usage.md#commit-heatmap) and [Claude's memory index in Codex](docs/usage.md#claudes-memory-index-in-codex) |
-| Accounts | When every account is full, use API credits, and per account its API key and that key's Cap: see [API credits](docs/usage.md#api-credits) |
+| Experimental | Link cards, Commit heatmap, Hand Codex Claude's memory index and Mobile access, each off until you turn it on; Project commands, Menu and card until you pick another place or Off: see [Linking two sessions](docs/usage.md#linking-two-sessions), [Commit heatmap](docs/usage.md#commit-heatmap), [Claude's memory index in Codex](docs/usage.md#claudes-memory-index-in-codex), [Mobile access](docs/usage.md#mobile-access) and [Project commands](docs/usage.md#project-commands) |
 | Repository | Nothing to set: the GitHub repository the install updates from, and Release notes, each opening its page in your browser |
 
 Some have limits the picture doesn't show:
@@ -269,7 +334,7 @@ Some have limits the picture doesn't show:
 | Memory heavy at | 0.5 to 8 GB |
 | Text size | Minus and plus buttons over nine sizes, 0.8 to 1.6 times the size as designed |
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/foot.svg" width="100%" alt="The panel's foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account's 5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, the Add button, Codex's own limits, and the bar with the release, the Update button for a newer one, reload and the gear">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/foot.svg" width="100%" alt="The panel's foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account's 5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, Codex's own limits, and the bar with the release, the Update button for a newer one, reload and the gear">
 
 The foot lists the sessions waiting on you, oldest first, each with what it
 asks: the question's header and text, or the tool and its command. Under them are
@@ -288,15 +353,7 @@ model used in the last two hours.
 While Auto-switch is on, you have two or more accounts and a switch is near,
 a chip reads the account's name and `soon`, or `near 100%` when every other
 account is over 90% too, and gives the reason on hover; [docs/accounts.md](docs/accounts.md#switching-on-its-own)
-lists its other readings. With **When every account is full, use API credits** on in Settings, a key saved on an account
-and the statusline bridge installed, the sessions
-move to API credits when every account is full, or every model they run is full
-on every account, and back at the first reading
-that shows room, each move asked with a notice and **Not now** first. They use the
-active account's key, or the next account's in list order, each key under a
-soft spend cap of its own. A key at its cap, out of credits or refused hands
-over to the next key at once, and with none left the sessions go back at once
-([docs/accounts.md](docs/accounts.md#api-credits-when-every-account-is-full)).
+lists its other readings.
 Codex's own limits sit under them, read from
 its session log: a 5-hour and a weekly window, or weekly alone, depending on
 the plan, and a row for the fallback allowance while Codex draws on one, such
@@ -316,7 +373,7 @@ then runs `install.sh` and restarts the daemon, after which the panel
 needs reopening from View > Toolbelt. See
 [docs/usage.md](docs/usage.md#updating).
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/menu.svg" width="100%" alt="An idle card with its right-click menu open: Details, /compact, /rotate, /clear, then Close">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/menu.svg" width="100%" alt="An idle card, Card anatomy Name first and Provider badge Tag by the name, with its right-click menu open: Details, /compact and /rotate, then past a hairline /clear and Close">
 
 Right-click an agent row, or press Shift+F10 on a selected one, for
 Details, `/compact`, `/rotate`, `/clear` and Close. A card linked to a
@@ -328,9 +385,23 @@ click. The menu stays where it opened while the cards under it grow, shrink,
 arrive or leave, and scrolling the list closes it. A Codex row gets Details, `/compact` and Close, since Codex has no `/rotate` or
 `/clear`. An omp row gets Details, `/compact`, `/clear` and Close. A plain terminal's
 row gets Close alone. A command is not typed while the session waits on you,
-since the prompt would take it as your answer, after its agent has exited, or
+since the prompt would take it as your answer, after its agent has exited,
 while another program (an editor, or the shell of a suspended agent) is in
-front of the agent. The card says why for a few seconds.
+front of the agent, while its prompt is in vim `NORMAL` mode, while a Claude
+Code prompt holds text you have not sent, or when the session runs on another
+machine. The card says why for a few seconds, and for unsent text the pane
+comes forward. Nor is it typed
+while tmux would copy the keys to the other panes of its window
+(`synchronize-panes`), or when the panel cannot read that option; the card
+then says nothing, and `daemon.log` gets `typing refused` and the reason.
+
+A Claude Code card also offers the slash commands its own project defines in
+`.claude/commands` and `.claude/skills`, most used first: in its menu under
+`/rotate`, and as chips under an idle card. A click types the command; for one
+that takes an argument, the panel types it without Return and brings its pane
+forward. Project commands, under Experimental in settings, picks the
+places or turns it off. See
+[docs/usage.md](docs/usage.md#project-commands).
 
 Drag an agent card up or down to put it there. The drop switches Order to By
 hand, which keeps the cards where you put them; see
@@ -349,6 +420,16 @@ up its latest result and the session under it starts working on it, with
 nothing typed in either terminal; Codex and omp take their part with your next prompt
 there. See [docs/usage.md](docs/usage.md#linking-two-sessions).
 
+### The phone camera
+
+On a paired phone, open a local Claude Code card's tray and tap **Camera**.
+Take a shot, draw on it or add text, then tap **Put in prompt**. The camera
+stays open. Send the prompt at the Mac or in the phone's terminal. The panel
+refuses the camera's **Send** while the prompt holds the shot's path, which
+counts as unsent text.
+The reply appears over the live view. Tap **Open photo** to see where
+Claude pointed. See [Mobile access](docs/usage.md#mobile-access).
+
 ### From a script
 
 The install links an `agents-sidebar` command into `~/.local/bin`, which
@@ -366,11 +447,14 @@ named, and 1 on a timeout, a closed session or no panel. See
 
 ## What it reads, and where it goes
 
-Everything stays on your Mac unless you store an account or turn on Hand Codex
-Claude's memory index. The daemon reads:
+Everything stays on your Mac unless you store an account, turn on Hand Codex
+Claude's memory index, or turn on Mobile access. The daemon reads:
 
 - iTerm2, through its API: every session's title, working directory and
-  foreground job, and the pane in front.
+  foreground job, the pane in front, and each window's frame, tabs, splits and
+  pane sizes, kept in `layout.json` to restore the windows iTerm2 closed.
+- On a Restore, each display's frame, through `osascript` and AppKit, to put
+  a window back only where a display still shows it.
 - What the hooks publish from Claude Code, Codex and omp: the state, the
   working directory, the tool names, the task line, the prompts a session has
   scheduled, and the question or the permission a session waits on. That
@@ -378,10 +462,40 @@ Claude's memory index. The daemon reads:
   token, key or password in a command or a scheduled prompt shows as `***`;
   free text in a question reads as the agent wrote it.
 - The statusline payload: context, model, effort, cost and limits.
+- For the camera, each local Claude Code session's readiness and shot states.
+  When the phone asks for an answer, the daemon reads the reply and marks
+  from that conversation's files under `~/.claude/agents-sidebar-links`.
+- Right before it types an answer, keys or a prompt into a local Claude Code
+  session, whether its prompt box holds text you have not sent: a true or false
+  that the plugin's mod files as `draft.json` in that conversation's folder
+  under `~/.claude/agents-sidebar-links` whenever the box gains or loses text,
+  never the text itself.
 - The first 64 KB of each transcript under `~/.claude/projects`, for
   History's **Sessions** tab: the directory and the first prompt, nothing after.
-- `ps`, for each session's process tree, and `git` in each session's
-  directory, for its branch.
+- `ps`, for each session's process tree, and each session's `.git/HEAD`, read
+  as a file, for its branch.
+- While Commit heatmap is on, `git log` in each local agent's folder, at most
+  once a minute per folder, for the commits per day its card's Details shows.
+- While Project commands is on, each local Claude Code card's
+  `.claude/commands` and `.claude/skills` folders, at most once a minute per
+  project, for the commands its card and menu offer.
+- While Project commands is on, Claude Code's prompt history,
+  `~/.claude/history.jsonl`, to count each command by the folder its session
+  ran in. The daemon reads the whole file once, then at every refresh only the
+  lines added since, and the whole file again when another file takes its place
+  or it shrinks. It keeps those counts and nothing of the prompts.
+- `tmux list-panes` on this Mac's default tmux server, for each pane's
+  terminal and directory and the server's pid and socket. For a tab of iTerm2's
+  tmux integration under this Mac's name whose server is another, `tmux
+  display-message` at the socket that server names, only one in your own tmux
+  folder, at most once every 30 seconds per socket, never starting a server
+  and handed none of the daemon's environment, to tell a second server here
+  from a machine elsewhere with the same name.
+- Right before it types into a session in tmux, that pane's
+  `synchronize-panes`: for a tab of iTerm2's tmux integration, `tmux
+  display-message` over that tab's own tmux connection; for a session with
+  plain tmux in front, `tmux list-clients` at each socket in your own tmux
+  folder, never starting a server and handed none of the daemon's environment.
 - `lsof`, every 5 seconds at most and again a second after a Stop, for the
   ports on the cards: each listening
   TCP socket's address, port and the pid and name of the process that holds
@@ -390,28 +504,112 @@ Claude's memory index. The daemon reads:
 - Claude Code's transcripts under `~/.claude/projects` and Codex's rollouts
   under `~/.codex/sessions`, when History shows its **Activity** tab: each line's time,
   directory and token counts, which lines are prompts, the client that wrote
-  them, and a conversation's cost. It keeps none of the text.
+  them and a conversation's cost, and from Claude Code's, the lines each edit
+  added and removed, the paths of the files it created and the pull request
+  links it recorded. It keeps those figures, paths and links, and the path of
+  each log it read, in `activity.json`, and none of the other text. Each time
+  it also runs `git rev-parse`, `git config user.email`, `git log` and
+  `git rev-list` in each folder those sessions ran in, for the commits per
+  day by that repository's `user.email`.
 
-It writes under `~/.claude/agents-sidebar-*`, `~/.config/agents-sidebar` and
-`~/.local/share/agents-sidebar`, readable by your user alone; the list is in
+The phone gateway, a process of its own beside the daemon, reads four things more:
+
+- With Mobile access on, `tailscale status --json` every 30 seconds, of which it
+  reads whether Tailscale is running and this Mac's Tailscale IPv4 address alone.
+- With Mobile access on, `scutil` every 10 seconds: the IPv4 state of each
+  network service, and `scutil --nwi` when two Wi-Fi or Ethernet services have
+  a router, of which it reads the router's IP and hardware address and this
+  Mac's IPv4 address beside it. The
+  networks you turn on under Mobile access sit in the settings file as
+  `phone_networks` ([docs/usage.md](docs/usage.md#mobile-access)).
+- With Mobile access on and this Mac on a Wi-Fi or Ethernet network with a
+  router, `scutil` for `Setup:/Network/HostNames` every 10 seconds and as it
+  draws a pairing code, of which it reads this Mac's Local hostname alone, for
+  the code and each paired device's live stream.
+- While a paired device has a terminal open, `tmux display-message` for that
+  pane every second, of which it reads only whether the pane is still there,
+  and when the terminal ends, `tmux kill-session` for the session the gateway
+  made for that device.
+
+The two keep their own files under `~/.claude/agents-sidebar-*`, `~/.config/agents-sidebar`,
+`~/.local/share/agents-sidebar` and `~/Library/Application Support/agents-sidebar`. Their settings, records, keys, logs,
+sockets and photos are readable by your user alone; the installed code and the gateway's Python, also under
+`~/.local/share/agents-sidebar`, are ordinary files. The list is in
 [docs/development.md](docs/development.md#what-the-panel-keeps-on-disk).
+Outside them, the daemon also writes the uninstall log and Update's temporary
+folder in `$TMPDIR`, `~/.claude/settings.json`, iTerm2's settings as below,
+the Keychain, `~/.claude.json` and Claude Code's lock files on an account
+switch ([docs/accounts.md](docs/accounts.md#switching)), and through Update,
+the checkout and what `install.sh` writes.
 An earlier release may have left `tab-underline.json`, its record of whether it
 hid iTerm2's line under the selected tab. Where it did, the daemon puts that line
 back once at its start, with `defaults write` or `defaults delete` on
 `com.googlecode.iterm2`, unless you changed it since. Uninstall does the same
 ([docs/integrations.md](docs/integrations.md#uninstall)).
 The daemon serves the panel on `127.0.0.1` behind a random token minted at
-every start. It sends nothing anywhere, with four exceptions: the update
-check fetches this repository from GitHub; `ssh` reaches the hosts your panes
+every start. It sends nothing anywhere, with three exceptions: the update
+check fetches this repository from GitHub, and an update that changes the
+gateway's pinned Python downloads it from GitHub's releases; `ssh` reaches the hosts your panes
 already reach; once you store an account, the panel keeps that login's
 refresh token in its own Keychain item and calls Anthropic's token and usage
 endpoints with it, which [docs/accounts.md](docs/accounts.md#before-you-store-anything)
-explains before you do; and once you save an API key on an account, the panel calls the
-API's models list with it when you save it and before each move to credits or to that key.
-While sessions run on credits, it also writes `apiKeyHelper` into
-`~/.claude/settings.json`
-([docs/integrations.md](docs/integrations.md#api-credits-and-settingsjson)).
+explains before you do.
 The panel sends no telemetry.
+
+The iPhone and iPad app is not available yet.
+With Mobile access on, under Experimental and off until you turn it on, the
+phone gateway also listens on two ports, 47821 and 47822, at this Mac's
+address on the Wi-Fi or Ethernet network macOS uses first, while you have that
+network turned on under Mobile access, and at its Tailscale
+IPv4 address while Tailscale runs, never on any other address, over TLS with both ends pinned. Only a device holding
+the certificate you paired gets the panel; 47822 is open only while a pairing
+is waiting. The pairing QR code carries those addresses, this Mac's `.local`
+hostname, both port numbers, the hash of this Mac's public key and a single-use
+code; each paired device's live stream starts with the same addresses and
+hostname once every one of them listens and a read gave the hostname, and
+sends none until then, so the app follows an address that changes. While an
+address on a local network listens, the gateway also advertises this Mac there
+with Bonjour, as `_agents-sidebar._tcp` at 47821 under the hash of this Mac's
+public key, a name any device on that network can see. The gateway hands each paired device's request to the daemon over a
+Unix socket in `~/.local/share/agents-sidebar/link`, a folder only your user
+can open. No device reaches the daemon any other way. A paired device may ask the daemon for what
+the panel's own page asks, except Uninstall and Mobile access itself, which stay on this Mac. The app
+also has no Restore or Dismiss for closed windows, no project command chips
+or menu entries, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice
+on Activity, so those stay on this Mac too. A paired device can also
+open a terminal on a card whose session runs in a pane of this Mac's tmux, in a
+tab of iTerm2's tmux integration: the
+gateway runs a tmux client of that pane for it, and what the device types goes
+straight into the pane ([docs/usage.md](docs/usage.md#mobile-access)). The app
+shows the pane at the phone's size, with a key bar (Esc, ^C, Tab, Shift-Tab, the
+arrows, Enter and next window) and a composer that sends a whole line at once. That
+client is a full tmux client: tmux's own keys reach the server's other sessions
+and panes too. The gateway keeps this Mac's pairing key and the paired devices under
+`~/.config/agents-sidebar` ([docs/usage.md](docs/usage.md#mobile-access)).
+A paired device can also send a photo to a Claude Code session on this Mac,
+with **Send photo** in the card's tray or the camera in the terminal's
+composer. The phone takes the location and the rest of the metadata off first,
+keeping only the photo's colour profile. The gateway keeps the photo in
+`~/Library/Application Support/agents-sidebar/phone-photos` for 7 days, and
+the daemon puts it into the session's prompt: an `@` mention of its path for a
+photo of at most 256 KiB, which is what the phone sends unless you turn on
+**Full size**, and a paste of the path for a larger one. You add your words and
+send it yourself. Once sent, the image stays in Claude Code's
+transcript after the file goes.
+
+The **Camera** tile sends a JPEG with your drawing and text already in it.
+The gateway keeps these shots in
+`~/Library/Application Support/agents-sidebar/phone-shots` for 7 days.
+The mod asks to register `mark_photo` in every Claude Code session. Only
+while the session has the tool, the mod adds one line of context when you
+submit a camera shot to an idle session. It names the camera and
+`mcp__agents-sidebar__mark_photo`, says the reply appears on the phone and
+gives positions as fractions of the photo from 0 to 1. The line goes to
+the model without appearing in your prompt.
+
+The gateway sends the reply's text and marks only to the phone that sent
+the shot. Any session on the Mac running as your user can change what a
+card's camera answer shows by writing to the same files.
 
 Hand Codex Claude's memory index, under Experimental and off until you turn it
 on, makes the Codex hook read the project's Claude Code memory index,
@@ -427,7 +625,7 @@ of the file and the notes the index lists
 - [docs/integrations.md](docs/integrations.md): the statusline bridge, Codex hooks, the omp extension and linked cards, and how to opt out
 - [docs/troubleshooting.md](docs/troubleshooting.md): `STALE`, `?`, a white panel,
   tracing the statusline bridge
-- [docs/development.md](docs/development.md): how it works, tests, releases
+- [docs/development.md](docs/development.md): how it works, tests, releases, phone builds
 
 The panel would rather show nothing than a believable wrong answer. Every row
 dims behind a `STALE` banner when the list is no longer known to be true, and a

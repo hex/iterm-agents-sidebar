@@ -1,6 +1,6 @@
 """The README's drawings are what their scripts draw.
 
-Each script reads its marks and colours out of page.html, so a committed SVG
+Each script reads its marks out of page.html and copies its colours from it, so a committed SVG
 that its script no longer reproduces is one that has drifted from the panel.
 """
 import html
@@ -40,7 +40,7 @@ def test_the_settings_figure_lists_every_setting_the_sheet_has():
     svg = (ASSETS / "settings.svg").read_text()
     rows = setting_rows()
     labels = [row["label"] for row in rows if "k" in row]
-    assert len(labels) == 38
+    assert len(labels) == 39
     for label in [row["label"] for row in rows if "label" in row]:
         assert f">{label}<" in svg, label
 
@@ -66,7 +66,7 @@ def test_the_card_states_figure_washes_the_unseen_finish_in_the_panels_finished_
     dark = css[css.index("@media (prefers-color-scheme: dark)"):]
     wash = dark[dark.index("--finished-bg:"):].split(";")[0].split(":")[1].strip()
     svg = (ASSETS / "card-states.svg").read_text()
-    washed = re.search(rf'<rect [^>]*rx="10" fill="{wash}"[^>]*/>(.*?)<rect [^>]*rx="10"', svg, re.S).group(1)
+    washed = re.search(rf'<rect [^>]*rx="8" fill="{wash}"[^>]*/>(.*?)<rect [^>]*rx="8"', svg, re.S).group(1)
     assert re.search(r'<text [^>]*fill="#f2f2f7"[^>]*>cinder</text>', washed)
 
 

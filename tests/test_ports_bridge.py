@@ -176,7 +176,7 @@ def test_a_stop_sends_sigterm_to_a_real_server_after_its_checks_and_it_leaves_it
     b.loop = asyncio.new_event_loop()
     try:
         place(b, card_rows(agent[0], started), table, started, args)
-        b.stop_port(detached[0], detached[1], started[detached[0]])
+        b.stop_port(detached[0], detached[1], started[detached[0]], sidebar.FROM_MAC)
         deadline = time.monotonic() + 5
         while detached[0] in system()[1] and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -345,12 +345,12 @@ def stopping(monkeypatch, holder=done(LISTENING), lstart=done("Thu Sep 17 12:00:
 
 def test_a_stop_of_a_holder_still_listening_since_its_start_sends_sigterm_once(monkeypatch, utc):
     b, killed = stopping(monkeypatch)
-    b.stop_port(PID, 5173, START)
+    b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     assert killed == [(PID, signal.SIGTERM)]
     assert log() == [f"stop-port {PID} :5173 vite"]
     # Spent: a second click waits for the reading after the signal.
     with pytest.raises(ports.Refused) as refused:
-        b.stop_port(PID, 5173, START)
+        b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     assert (str(refused.value), killed) == ("already stopping", [(PID, signal.SIGTERM)])
 
 
@@ -364,7 +364,7 @@ async def test_a_stop_reads_the_ports_again_a_second_later(monkeypatch, utc):
         rebuilt.append((time.monotonic(), b.listening_at))
     b.rebuild_or_report = rebuild
     sent = time.monotonic()
-    await asyncio.to_thread(b.stop_port, PID, 5173, START)
+    await asyncio.to_thread(b.stop_port, PID, 5173, START, sidebar.FROM_MAC)
     await asyncio.sleep(0.5)
     assert rebuilt == []
     # The floor proves the wait; the ceiling leaves room for a loaded machine.
@@ -376,7 +376,7 @@ async def test_a_stop_reads_the_ports_again_a_second_later(monkeypatch, utc):
 def test_the_next_reading_takes_the_spent_mark_off_a_holder_that_is_still_listening(monkeypatch, utc):
     """It ignored SIGTERM: once the ports are read again, its card offers Stop again and the daemon sends it."""
     b, killed = stopping(monkeypatch)
-    b.stop_port(PID, 5173, START)
+    b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     checks = sidebar.subprocess.run
 
     def run(argv, **kwargs):
@@ -385,7 +385,7 @@ def test_the_next_reading_takes_the_spent_mark_off_a_holder_that_is_still_listen
     rows = [{"session_id": "pane-a", "agent_pid": 500, "started_at": START - 600, "conversation": None}]
     place(b, rows, {500: (1, 0.0, 1, None), PID: (500, 0.0, 1, None)}, {500: START - 600, PID: START},
           {500: "claude", PID: "node vite"})
-    b.stop_port(PID, 5173, START)
+    b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     assert killed == [(PID, signal.SIGTERM)] * 2
 
 
@@ -393,7 +393,7 @@ def test_the_next_reading_takes_the_spent_mark_off_a_holder_that_is_still_listen
 def test_a_stop_of_a_listener_the_last_reading_does_not_hold_is_refused(monkeypatch, utc, ask):
     b, killed = stopping(monkeypatch)
     with pytest.raises(ports.Refused) as refused:
-        b.stop_port(*ask)
+        b.stop_port(*ask, sidebar.FROM_MAC)
     assert (str(refused.value), killed) == ("not in the last reading", [])
 
 
@@ -401,7 +401,7 @@ def test_a_holder_that_became_a_cards_agent_since_the_reading_is_refused(monkeyp
     b, killed = stopping(monkeypatch)
     b.rows[0]["agent_pid"] = PID
     with pytest.raises(ports.Refused) as refused:
-        b.stop_port(PID, 5173, START)
+        b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     assert (str(refused.value), killed) == ("alpha's agent", [])
 
 
@@ -417,7 +417,7 @@ def test_a_holder_that_became_a_cards_agent_since_the_reading_is_refused(monkeyp
 def test_a_stop_whose_holder_changed_since_the_reading_is_refused_before_any_signal(monkeypatch, utc, checks, reason):
     b, killed = stopping(monkeypatch, **checks)
     with pytest.raises(ports.Refused) as refused:
-        b.stop_port(PID, 5173, START)
+        b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     assert (str(refused.value), killed, log()) == (reason, [], [])
 
 
@@ -428,7 +428,7 @@ def test_a_stop_whose_holder_changed_since_the_reading_is_refused_before_any_sig
 def test_a_signal_the_system_refuses_says_why(monkeypatch, utc, error, reason):
     b, killed = stopping(monkeypatch, kill=error)
     with pytest.raises(ports.Refused) as refused:
-        b.stop_port(PID, 5173, START)
+        b.stop_port(PID, 5173, START, sidebar.FROM_MAC)
     assert (str(refused.value), killed, log()) == (reason, [(PID, signal.SIGTERM)], [])
 
 
@@ -449,7 +449,7 @@ def opening(monkeypatch, answer=done()):
 
 def test_open_sends_the_browser_to_the_listeners_port_on_localhost(monkeypatch):
     b, opened = opening(monkeypatch)
-    b.open_port(PID, 5173, START)
+    b.open_port(PID, 5173, START, sidebar.FROM_MAC)
     assert opened == [["open", "http://localhost:5173"]]
 
 
@@ -463,5 +463,5 @@ def test_open_sends_the_browser_to_the_listeners_port_on_localhost(monkeypatch):
 def test_an_open_the_daemon_cannot_make_says_why(monkeypatch, answer, ask, reason):
     b, opened = opening(monkeypatch, answer)
     with pytest.raises(ports.Refused) as refused:
-        b.open_port(*ask)
+        b.open_port(*ask, sidebar.FROM_MAC)
     assert str(refused.value) == reason

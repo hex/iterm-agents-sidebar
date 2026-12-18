@@ -1,0 +1,5 @@
+App/Streams/
+Generated/
+VideoDecode.xcodeproj/
+Generator/.build/
+results/

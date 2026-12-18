@@ -1,0 +1,115 @@
+{
+ "mode": "video",
+ "write": "gated",
+ "lowat_bytes": 16384,
+ "sndbuf_set": 0,
+ "sndbuf_read": 131768,
+ "budget": 0,
+ "stream": {
+  "name": "pane-phone-stream",
+  "width": 1180,
+  "height": 738,
+  "fps": 30,
+  "targetBitrate": 1500000,
+  "achievedBitrate": 1618971
+ },
+ "keyframe_bytes": [
+  59442,
+  76983,
+  77901,
+  82333,
+  90458
+ ],
+ "clock": {
+  "source": "unthrottled round-trip runs",
+  "bound_ms": 0.1253335,
+  "offset_change_ms": -0.001812
+ },
+ "round_trip_ms": {
+  "run": {
+   "n": 40,
+   "min": 0.250292,
+   "median": 0.686916,
+   "p90": 0.744084,
+   "p99": 0.764791,
+   "max": 0.764791
+  },
+  "rtt_run_1": {
+   "n": 20,
+   "min": 0.250667,
+   "median": 0.675292,
+   "p90": 0.764708,
+   "p99": 0.826584,
+   "max": 0.826584
+  },
+  "rtt_run_2": {
+   "n": 20,
+   "min": 0.220625,
+   "median": 0.668833,
+   "p90": 0.697875,
+   "p99": 0.71175,
+   "max": 0.71175
+  }
+ },
+ "record_to_decode_ms": {
+  "n": 1800,
+  "min": 0.599905625,
+  "median": 2.7320835,
+  "p90": 3.133344875,
+  "p99": 4.38306475,
+  "max": 90.603321875
+ },
+ "record_to_echo_at_mac_ms (upper bound)": {
+  "n": 1800,
+  "min": 0.729917,
+  "median": 3.128084,
+  "p90": 3.545916,
+  "p99": 4.803708,
+  "max": 90.842083
+ },
+ "phone_decode_ms": {
+  "n": 1800,
+  "min": 0.494958,
+  "median": 2.239375,
+  "p90": 2.577125,
+  "p99": 3.633916,
+  "max": 89.637584
+ },
+ "longest_gap_between_decodes_ms": 36.50966625,
+ "markers": {
+  "read": 1800,
+  "wrong frame": 0,
+  "corrupt": 0,
+  "unread": 0,
+  "decode error": 0,
+  "not decoded (gap)": 0,
+  "no echo": 0
+ },
+ "units": {
+  "queued": 1800,
+  "relayed": 1800,
+  "dropped": 0,
+  "skipped_waiting_for_keyframe": 0,
+  "relayed_kbit_s": 1618.9712,
+  "delivered_kbit_s": 1619.7398351477595
+ },
+ "pacing_late_max_ms": 2.308459,
+ "bytes": {
+  "so_sndbuf_peak": 131768,
+  "so_sndbuf_least": 131768,
+  "so_nwrite_peak": 14189,
+  "unsent_peak": 0,
+  "unsent_least": 0,
+  "samples_with_unsent_over_so_nwrite": 0,
+  "in_flight_peak": 14189,
+  "transport_held_peak": 0,
+  "queue_bytes_peak": 15957,
+  "past_queue_peak": 14189,
+  "unacked_app_peak": null,
+  "queue_head_age_peak_ms": 0.145459,
+  "retransmitted_bytes": 0
+ },
+ "send_buffer_drained_after_end_ms": 11.055208,
+ "drops": [],
+ "worst_wait_ms": null
+}

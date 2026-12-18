@@ -1,11 +1,11 @@
 # Integrations
 
 What `./install.sh` changes outside its own files, the statusline bridge, the
-Codex hooks and the omp extension, and how to undo them. `agents-sidebar uninstall`
-undoes most of it at once, the panel's own data included; below says what it
-leaves. The bridge, the hooks and the extension each have an opt-out,
-`--no-statusline`, `--no-codex` and `--no-omp`. The README has the short
-version.
+Codex hooks, the omp extension and the phone gateway, and how to undo them.
+`agents-sidebar uninstall` undoes most of it at once, the panel's own data
+included; below says what it leaves. The bridge, the hooks and the extension
+each have an opt-out, `--no-statusline`, `--no-codex` and `--no-omp`; the
+gateway has none. The README has the short version.
 
 ## What the install writes
 
@@ -18,15 +18,26 @@ version.
 | `~/.claude/settings.json` | The statusline bridge, below |
 | `~/.codex/hooks.json` and `~/.codex/config.toml` | The Codex hooks and the task tools' MCP server, below |
 | `~/.omp/agent/extensions/agents-sidebar.ts` | The omp extension, below. A profile or a moved agent directory puts it elsewhere |
-| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per session for linked cards, below |
+| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per Claude Code session: the files of linked cards, below, and in every session the mod's report of whether its prompt box holds unsent text, and the camera's shot files |
+| `~/.local/share/agents-sidebar/python/<sha256>` | The phone gateway's Python, CPython 3.12.16 from python-build-standalone. When that Python is not there yet, the install downloads it, about 25 MB that unpack to 73 MB, from the address in `gateway-runtime.pin` and checks it against the sha256 there. A failed fetch or check stops the install before it changes anything else |
+| `~/.local/share/agents-sidebar/gateway/<digest>` | A copy of the gateway's files, and `current`, a link to the copy launchd runs |
+| `~/Library/LaunchAgents/com.hexul.agents-sidebar.gateway.plist` | The gateway's LaunchAgent, with `RunAtLoad` and `KeepAlive`: the install loads it, and launchd starts the gateway then, at each login, and again whenever it stops |
+| `~/.claude/agents-sidebar-status/gateway.log` | The gateway's output, which launchd writes |
+| `~/.local/share/agents-sidebar/link` | A folder only you can open, where the gateway and the daemon reach each other. Whichever of the two starts first makes it |
 
 `--statusline` also exists. The bridge goes in by default, so the flag only
 cancels an earlier `--no-statusline` on the same command line.
 
+The phone gateway lets the iPhone and iPad app reach the panel. Until you
+turn on Mobile access ([docs/usage.md](usage.md#mobile-access)), it opens no
+network port. The app is not available yet. An Intel Mac has no pinned
+Python, so the install skips the gateway there and says so on its `gateway`
+line.
+
 At the end, the install starts the daemon if iTerm2 is running and no daemon
 is running. It excludes iTerm2's `it2_api_wrapper` process from that check.
-An existing daemon stays running; the install prints its process ID and a restart
-command. With iTerm2 closed, it prints the manual start instructions.
+An existing daemon stays running; the install prints the path of
+`restart-daemon.sh`, which restarts it. With iTerm2 closed, it prints the manual start instructions.
 If iTerm2 refuses the launch, its error appears as a warning and the install
 still succeeds.
 
@@ -82,39 +93,36 @@ directory. It leaves the rest of `settings.json` alone, later edits included. Co
 backup over `settings.json` also works, but it throws away every edit made
 since the latest install.
 
-## API credits and settings.json
+## An earlier apiKeyHelper in settings.json
 
 Otherwise the panel writes `~/.claude/settings.json` only at install, at
 uninstall or on a click: the bridge's `statusLine` above, and the `cc-status`
 hooks that **Remove iTerm2 hooks** takes out after backing the file up to
 `settings.json.before-tab-status`. The file has no lock and no owner field,
-and other tools rewrite it from templates. The API fallback is the one
-exception that writes on its own, and it writes only `apiKeyHelper`, from the
-daemon or from `api-key-helper.sh` when it takes itself out; uninstall takes
-it out too:
+and other tools rewrite it from templates.
+
+An earlier version could run sessions on API credits by writing
+`apiKeyHelper`. That helper names `api-key-helper.sh`, which the checkout no
+longer has, and Claude Code fails every turn on a helper that does not run. Install,
+unless `--no-statusline` keeps `settings.json` untouched, and
+uninstall both take it out, with the status files that went with it
+(`api-fallback.json`, `api-fallback-orphaned` and `api-key-fetches/`):
 
 - Only that key changes; every other key goes back as the panel read it.
 - The panel reads the file, changes it and replaces it whole, through a
   temporary file and a rename. It reads it again just before the replace and
-  once after it; a
-  change from anyone else at either point runs the step once more from a
-  fresh read, and a second one stops it, leaves the file as that writer left
-  it, and refuses the move with the reason.
+  once after it; a change from anyone else at either point runs the step once
+  more from a fresh read, and a second one stops it, leaves the file as that
+  writer left it, and the `api key` line warns with the reason.
 - The file keeps its mode, a symlink (the write goes through it to the
   target), and non-ASCII text, which is written as itself. The JSON goes back
   with two-space indentation, so any other indentation is not kept.
-- A helper is the panel's only when its command is exactly the one the
-  fallback's record says the daemon wrote, or this checkout's own for one of
-  the stored accounts (`api-key-helper.sh <account id>`). Anything else
-  is never touched, even a file also named `api-key-helper.sh`, and the panel
-  never copies another tool's command into anything it shows or logs. The
-  fallback stays off and says "another tool's apiKeyHelper".
-- Losing the key is safe: a template rewrite or a `chezmoi apply` that drops it
-  sends the sessions back to the subscription, where they were.
-
-A plugin's own settings cannot name a helper, and a `--settings` file is read
-only at start, so the user settings file is the one switch that reaches
-running sessions. See [docs/accounts.md](accounts.md#api-credits-when-every-account-is-full).
+- A helper is the panel's only when its command is exactly the one
+  `api-fallback.json` in the status folder names, or this
+  checkout's `api-key-helper.sh <account id>` for one of the stored
+  accounts. Anything else is never touched, even a file also named
+  `api-key-helper.sh`, and the panel never copies another tool's command
+  into anything it shows or logs.
 
 ## Codex hooks
 
@@ -201,8 +209,10 @@ every open link and unties every partnership.
 Linking two cards (see `docs/usage.md`) goes through files, never through a
 terminal. Each agent session has its own folder,
 `~/.claude/agents-sidebar-links/<its session id>/`, open only to you. Every
-link file there is `0600`, except the mod's `ready`, which holds only the
-session id. The panel writes a link's ask or delivery there as
+link file there is `0600`, except three the mod writes. `ready` holds only the
+session id. `task-tools.json` and `shot-tools.json` hold the session id and
+the names of the mod's tools, or the error that refused them. The panel
+writes a link's ask or delivery there as
 `ask-<link>.json`. The agent's side takes it by renaming it to
 `taken-<link>.json`, so it runs once, and never after its `expires` time, 30
 minutes after the ask. The panel refuses a session id that is not a plain
@@ -283,32 +293,15 @@ tool back. While a session is not linked they say so; while linking is off
 they say that and where to turn it on. A subagent's call is
 refused.
 
-### Remote control after a switch
+## Remote control
 
 For every Claude Code card the panel reads `~/.claude/sessions/<pid>.json`,
 the state file Claude Code keeps for each running session, and takes two
 fields: `pid`, which must be the card's agent process, and `bridgeSessionId`,
 a string while Remote Control runs and `null` or absent otherwise. The panel
 logs a file it cannot read that way in `daemon.log`, once per process and
-fault. With Keep remote control after a switch on (see
-`docs/usage.md`), a switch the panel makes leaves these files in the session's
-links folder:
-
-| File | Written by | What it holds |
-|---|---|---|
-| `remote-control.json` | panel | `{switch_at, expires}`: turn Remote Control back on, written once the session reads off after the switch, live for five minutes. It names no command |
-| `remote-control-taken.json` | mod | the same file, renamed when the mod takes it, so it runs once |
-| `remote-control-result.json` | mod | `{switch_at, outcome, reason}`, the outcome `done`, `already-on` or `failed` |
-
-The mod runs `/remote-control` through `$.command.run` only while its own
-state file says `idle` and `bridgeSessionId` is still unset: run while on,
-the command opens its menu instead. The panel moves an untaken
-`remote-control.json` to the new conversation's folder after a `/clear`,
-forgets the debt when another agent starts in the pane, and removes an ask
-not yet taken when you turn the setting off. A result nothing will read (one
-already taken still runs, and a session can answer after the panel saw it
-back) is removed once a minute old. What it owes lives in memory only, so
-a daemon restart forgets it.
+fault. While the field holds a string, the card shows a broadcast glyph after
+the session's name ([docs/usage.md](usage.md#remote-control)).
 
 ## Hooks on a second machine
 
@@ -335,25 +328,44 @@ streams its output and returns its exit status. Running `./uninstall.sh`
 from that checkout does the same removal. Both accept `--keep-accounts` to
 keep saved logins; without it, they delete them.
 
-Settings first names what it removes, counts the saved account logins it
-deletes, and offers **Uninstall** and **Cancel**. Turn on **Keep my account logins**
-to keep them; it starts off, and turning it on changes the message to say
-the logins stay.
+Settings first names what it removes (on a Mac with the phone gateway, the
+gateway, the photos paired devices sent and the paired devices too), counts
+the saved account logins it deletes, and offers **Uninstall** and **Cancel**.
+Turn on **Keep my account logins** to keep them; it starts off, and turning
+it on changes the message to say the logins stay.
 Escape or a click outside the confirmation cancels it. Once confirmed, the
 card reads **Uninstalling the panel**, says the panel stops once the uninstall finishes,
 and gives the path of a log in `$TMPDIR`. The uninstall runs in its own process session and outlives the
 daemon it stops. A refused request leaves the confirmation open with its
 reason and keeps your choice for another try.
 
-Uninstall stops the daemon and removes:
+Uninstall first boots the phone gateway's LaunchAgent out and waits, up to
+10 seconds, until launchd reports it gone. Then it removes the agent's plist,
+the gateway's Python and copies, and the link folder under
+`~/.local/share/agents-sidebar`, and the whole
+`~/Library/Application Support/agents-sidebar`, which holds the photos
+paired devices sent and their camera shots, in `phone-shots`. When `agents-sidebar`, `~/Library` or
+`~/Library/Application Support` is a link, not a folder, or not yours,
+uninstall leaves it, and the `photos` line says so. A gateway still loaded
+after the 10 seconds keeps its files, the photos and camera shots, the paired devices, this
+Mac's phone key and `gateway.log`, and the `gateway` line names all but the shots; the
+uninstall runs its other steps and exits with status 1, and running
+`./uninstall.sh` from the checkout once more tries again. Started from
+Settings, it writes that line to its log, and the card does not change.
+
+Uninstall then stops the daemon of this home folder: the Python process
+running this home folder's AutoLaunch stub, by its own path or by the
+`~/.config/iterm2/AppSupport` path iTerm2 starts it through, or, once an
+Update has restarted it, running this checkout's `sidebar.py`. The daemon that
+started the uninstall from Settings is included. Then it removes:
 
 - the AutoLaunch stub, the plugin copy and `Agents.app`
 - the `agents-sidebar` link, when it points at this checkout, and the
   daemon's `endpoint.json`
 - the bridge from `settings.json`, putting back only the `statusLine` key
-- `apiKeyHelper` from `settings.json`, while its command is exactly this
-  checkout's own for a stored account or the one the fallback's record says the
-  daemon wrote; another tool's stays, and the `api key` line says so
+- an `apiKeyHelper` the panel once wrote in `settings.json` (see
+  [An earlier apiKeyHelper in settings.json](#an-earlier-apikeyhelper-in-settingsjson));
+  another tool's stays, and the `api key` line says so
 - our entries from `~/.codex/hooks.json`, through `codex-hooks.sh --remove`
 - the `agents-sidebar` MCP server from `~/.codex/config.toml`, through
   `codex mcp remove`; without the `codex` binary, the `codex` line warns and
@@ -361,8 +373,11 @@ Uninstall stops the daemon and removes:
 - the omp extension, through `omp-extension.sh --remove`, while its third line
   is still the panel's marker
 - the panel's settings, state and linked-cards folder
+- the paired devices and this Mac's phone key, in `~/.config/agents-sidebar`,
+  with or without `--keep-accounts`, so every device must pair again after a
+  reinstall; a gateway still loaded keeps them, as above
 - by default, the account store and the Keychain items of every stored login,
-  and each stored account's API key (`api-key:<account id>`); an item named
+  and any API key once saved for a stored account (`api-key:<account id>`); an item named
   plain `api-key` belongs to another launcher and stays. They go from the
   Keychain `security` searches unless `AGENTS_SIDEBAR_KEYCHAIN` names a keychain file; when
   that file does not exist, the `accounts` line warns `keychain not found at
@@ -385,10 +400,10 @@ status folder. If the line is still hidden after either of those, bring it
 back with `defaults delete com.googlecode.iterm2 MinimalSelectedTabUnderlineProminence`.
 
 With **Keep my account logins** or `--keep-accounts`, it leaves
-`~/.config/agents-sidebar/accounts.json` and its Keychain items, the
-accounts' API keys among them. Other files
-in that directory, including account locks, still go. The command reports
-where it kept the logins.
+`~/.config/agents-sidebar/accounts.json` and its Keychain items, any saved
+API keys among them. Other files in that directory still go, including
+account locks, the paired devices and this Mac's phone key. The command
+reports where it kept the logins.
 
 It leaves the `writable_roots` entry in `~/.codex/config.toml`, the
 `.before-agents-sidebar` backups, and the checkout itself.
@@ -413,10 +428,14 @@ installs only where omp is, and stops the whole install before it writes
 anything when omp is missing. With `--omp`, the install also fails when
 `omp-extension.sh` refuses to write the extension; without it, the install
 warns and goes on. That failure comes late: the install exits nonzero, but
-what it wrote before the extension stays in place (the AutoLaunch script,
-the state hook plugin, the `agents-sidebar` command, the statusline bridge
-and the Codex hooks); it never reaches the notifier app, which it builds
-after. Run the install again once `omp-extension.sh` can write the extension.
+what it wrote before the extension stays in place (the gateway's Python and
+copy, the AutoLaunch script, the state hook plugin, the links folder, the
+`agents-sidebar` command, the statusline bridge with an earlier
+`apiKeyHelper` taken out, and the Codex hooks and `config.toml` entries).
+It never reaches what comes after: the notifier app, the gateway's
+LaunchAgent and `current` link, and the daemon start, so a gateway an
+earlier install started keeps running its old copy. Run the install again
+once `omp-extension.sh` can write the extension.
 `--no-omp` leaves omp's directory alone.
 
 `omp-extension.sh` does the writing. The file's third line, after its two

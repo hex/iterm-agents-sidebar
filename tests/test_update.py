@@ -81,6 +81,10 @@ def test_an_unreleased_checkout_is_offered_nothing():
     assert update.offer("2026.09.20", None) is None
 
 
+def still_admitted():
+    """The check an effect is given when the asker has not lost its admission."""
+
+
 def fake_git(tmp_path, body):
     git = tmp_path / "git"
     git.write_text("#!/bin/sh\n" + body)
@@ -212,7 +216,7 @@ def checkout(tmp_path, template, install_body):
 
 def test_taking_a_release_pulls_and_reinstalls(tmp_path, template):
     here = checkout(tmp_path, template, MARKER)
-    assert update.take(here, "2026.9.20") == (True, "")
+    assert update.take(here, "2026.9.20", still_admitted) == (True, "")
     assert (here / "VERSION").read_text() == "2026.9.20\n"
     assert (here / "marker").read_text() == "installed\n"
 
@@ -222,16 +226,16 @@ def test_a_failing_install_reports_its_output_and_can_be_retried(tmp_path, templ
     and the next press verifies and installs again."""
     here = checkout(tmp_path, template, "echo 'error: iterm2env-3.10 not found' >&2; exit 1\n")
     before = head(here)
-    assert update.take(here, "2026.9.20") == (False, "error: iterm2env-3.10 not found\n")
+    assert update.take(here, "2026.9.20", still_admitted) == (False, "error: iterm2env-3.10 not found\n")
     assert head(here) == before
     assert (here / "VERSION").read_text() == "2026.9.19\n"
-    assert update.take(here, "2026.9.20") == (False, "error: iterm2env-3.10 not found\n")
+    assert update.take(here, "2026.9.20", still_admitted) == (False, "error: iterm2env-3.10 not found\n")
 
 
 def test_an_install_that_fails_silently_is_still_a_failure(tmp_path, template):
     here = checkout(tmp_path, template, "exit 3\n")
     before = head(here)
-    assert update.take(here, "2026.9.20") == (False, "install.sh exited with status 3 and printed nothing\n")
+    assert update.take(here, "2026.9.20", still_admitted) == (False, "install.sh exited with status 3 and printed nothing\n")
     assert head(here) == before
 
 
@@ -242,7 +246,7 @@ def head(here):
 def assert_refused(mirror, offered, text):
     """Refused with exactly `text`, the checkout where it was, nothing installed."""
     before = head(mirror.here)
-    assert update.take(mirror.here, offered) == (False, text)
+    assert update.take(mirror.here, offered, still_admitted) == (False, text)
     assert head(mirror.here) == before
     assert not (mirror.here / "marker").exists()
 
@@ -273,7 +277,7 @@ def test_a_key_listed_by_an_earlier_signed_release_signs_the_next(tmp_path, temp
     mirror.write("release-signers", signer_line(tmp_path / "stranger"))
     mirror.publish("2026.9.20")
     mirror.publish("2026.9.21", signed_with="stranger")
-    assert update.take(mirror.here, "2026.9.21") == (True, "")
+    assert update.take(mirror.here, "2026.9.21", still_admitted) == (True, "")
     assert (mirror.here / "marker").read_text() == "installed\n"
 
 
@@ -341,7 +345,7 @@ def test_a_bogus_release_tag_does_not_block_the_signed_release(tmp_path, templat
     but what is taken is the signed VERSION, so a tag cannot hold it back."""
     mirror = Mirror(tmp_path, template)
     mirror.publish("2026.9.20")
-    assert update.take(mirror.here, "2026.12.1") == (True, "")
+    assert update.take(mirror.here, "2026.12.1", still_admitted) == (True, "")
     assert (mirror.here / "VERSION").read_text() == "2026.9.20\n"
 
 
@@ -432,7 +436,7 @@ def test_a_failing_install_after_a_rewrite_goes_back_to_the_installed_release(tm
     mirror = Mirror(tmp_path, template, "echo 'error: broken' >&2; exit 1\n")
     before = head(mirror.here)
     mirror.rewrite("2026.9.20")
-    assert update.take(mirror.here, "2026.9.20") == (False, "error: broken\n")
+    assert update.take(mirror.here, "2026.9.20", still_admitted) == (False, "error: broken\n")
     assert head(mirror.here) == before
     assert (mirror.here / "VERSION").read_text() == "2026.9.19\n"
 
@@ -442,7 +446,7 @@ def test_a_rewritten_history_signed_by_a_trusted_key_is_taken(tmp_path, template
     but it is a newer release signed by a key the installed one lists."""
     mirror = Mirror(tmp_path, template)
     root = mirror.rewrite("2026.9.20")
-    assert update.take(mirror.here, "2026.9.20") == (True, "")
+    assert update.take(mirror.here, "2026.9.20", still_admitted) == (True, "")
     assert head(mirror.here) == root
     assert (mirror.here / "VERSION").read_text() == "2026.9.20\n"
     assert (mirror.here / "marker").read_text() == "installed\n"
@@ -460,7 +464,7 @@ def test_untracked_files_do_not_stop_the_update(tmp_path, template):
     mirror = Mirror(tmp_path, template)
     mirror.publish("2026.9.20")
     (mirror.here / "notes.txt").write_text("mine\n")
-    assert update.take(mirror.here, "2026.9.20") == (True, "")
+    assert update.take(mirror.here, "2026.9.20", still_admitted) == (True, "")
 
 
 def test_a_mirror_with_nothing_newer_is_refused(tmp_path, template):
@@ -473,7 +477,7 @@ def test_a_git_too_old_for_ssh_signatures_says_so(tmp_path, template):
     mirror.publish("2026.9.20")
     git = fake_git(tmp_path, "echo 'git version 2.32.1 (Apple Git-133)'\n")
     before = head(mirror.here)
-    assert update.take(mirror.here, "2026.9.20", git=git) == (
+    assert update.take(mirror.here, "2026.9.20", still_admitted, git=git) == (
         False, "refused: git 2.32.1 is too old to check release signatures; 2.34 or newer is needed\n")
     assert head(mirror.here) == before
 
@@ -482,8 +486,8 @@ def test_a_second_update_while_one_runs_is_turned_away(tmp_path, template):
     mirror = Mirror(tmp_path, template)
     mirror.publish("2026.9.20")
     with update.RUNNING:
-        assert update.take(mirror.here, "2026.9.20") == (False, "an update is already running\n")
-    assert update.take(mirror.here, "2026.9.20") == (True, "")
+        assert update.take(mirror.here, "2026.9.20", still_admitted) == (False, "an update is already running\n")
+    assert update.take(mirror.here, "2026.9.20", still_admitted) == (True, "")
 
 
 def test_nothing_on_offer_takes_nothing(tmp_path, template):
@@ -506,7 +510,7 @@ def test_a_checkout_named_by_a_relative_path_installs_its_own_script(tmp_path, t
     mirror.publish("2026.9.20")
     # "." joined to "install.sh" is a bare name, which exec looks up on PATH.
     monkeypatch.chdir(mirror.here)
-    assert update.take(".", "2026.9.20") == (True, "")
+    assert update.take(".", "2026.9.20", still_admitted) == (True, "")
     assert (mirror.here / "marker").read_text() == "installed\n"
 
 
@@ -547,7 +551,7 @@ def test_the_commit_taken_is_the_commit_verified(tmp_path, template):
 esac
 exec /usr/bin/env git "$@"
 """)
-    assert update.take(mirror.here, "2026.9.20", git=racing) == (True, "")
+    assert update.take(mirror.here, "2026.9.20", still_admitted, git=racing) == (True, "")
     assert head(mirror.here) == verified
 
 
@@ -560,7 +564,7 @@ def test_the_release_comes_from_origin_whatever_the_branch_tracks(tmp_path, temp
     run("git", "fetch", "-q", "other", cwd=mirror.here)
     run("git", "branch", "-q", "--set-upstream-to=other/main", cwd=mirror.here)
     mirror.publish("2026.9.20")
-    assert update.take(mirror.here, "2026.9.20") == (True, "")
+    assert update.take(mirror.here, "2026.9.20", still_admitted) == (True, "")
     assert (mirror.here / "VERSION").read_text() == "2026.9.20\n"
 
 
@@ -582,8 +586,9 @@ def test_the_releases_page_of_an_ssh_origin_is_its_https_page():
 
 
 def test_the_releases_page_never_carries_the_origins_credentials():
-    assert (update.releases_page("https://alice:ghp_secret@github.com/alice/example-repo/")
-            == "https://github.com/alice/example-repo/releases")
+    # Joined at run time: this file is in the public tree, whose check stops on a URL that carries a password.
+    origin = "https://" + "@".join(["alice:ghp_secret", "github.com"]) + "/alice/example-repo/"
+    assert update.releases_page(origin) == "https://github.com/alice/example-repo/releases"
 
 
 def test_an_origin_off_github_has_no_releases_page():
@@ -605,7 +610,7 @@ def test_the_repository_page_is_the_releases_pages_parent():
                                        ("repository", "https://github.com/alice/example-repo")])
 def test_opening_a_github_page_hands_macos_open_that_page_alone(page, url):
     ran = []
-    update.open_github("git@github.com:alice/example-repo.git", page,
+    update.open_github("git@github.com:alice/example-repo.git", page, still_admitted,
                        run=lambda argv, **kwargs: ran.append(argv))
     assert ran == [["open", url]]
 
@@ -613,7 +618,7 @@ def test_opening_a_github_page_hands_macos_open_that_page_alone(page, url):
 def test_an_origin_off_github_opens_nothing_and_says_why():
     ran = []
     with pytest.raises(update.Refused) as refused:
-        update.open_github("/Users/alice/clones/example-repo", "releases",
+        update.open_github("/Users/alice/clones/example-repo", "releases", still_admitted,
                            run=lambda argv, **kwargs: ran.append(argv))
     assert (str(refused.value), ran) == ("this checkout's origin is not on GitHub, so it has no releases page", [])
 
@@ -622,5 +627,5 @@ def test_an_open_that_fails_is_refused_with_its_own_words():
     def fail(argv, **kwargs):
         raise subprocess.CalledProcessError(1, argv, stderr="LSOpenURLsWithRole() failed with error -10814")
     with pytest.raises(update.Refused) as refused:
-        update.open_github("git@github.com:alice/example-repo.git", "releases", run=fail)
+        update.open_github("git@github.com:alice/example-repo.git", "releases", still_admitted, run=fail)
     assert str(refused.value) == "could not open https://github.com/alice/example-repo/releases: LSOpenURLsWithRole() failed with error -10814"

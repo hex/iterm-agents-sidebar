@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import pytest
+
 import past
 import sidebar
 
@@ -27,6 +29,12 @@ def _transcript(projects, cwd, conversation, lines, age=3600, name="x"):
     path.write_text("".join(json.dumps(dict(line, cwd=cwd, sessionId=conversation)) + "\n" for line in lines))
     os.utime(path, (NOW - age, NOW - age))
     return path
+
+
+@pytest.fixture(autouse=True)
+def sessions_root(tmp_path, monkeypatch):
+    """Every test's cs sessions live in its own tmp_path/sessions, as `cs .` reads them."""
+    monkeypatch.setattr(past, "SESSIONS_ROOT", str(tmp_path / "sessions"))
 
 
 def _user(text):
@@ -57,6 +65,16 @@ def test_a_cs_session_is_one_row_named_after_itself_at_its_newest_conversation(t
     _transcript(tmp_path / "projects", str(session), "22222222-2222-4222-8222-222222222222", [_user("second")], age=300)
     assert _rows(tmp_path) == [
         {"kind": "cs", "name": "demo", "path": str(session), "conversation": None, "title": None, "at": NOW - 300}]
+
+
+def test_a_cs_folder_outside_the_sessions_root_lists_its_conversations_one_by_one(tmp_path):
+    """A home directory can hold a .cs folder without being a session `cs .` opens."""
+    home = tmp_path / "home"; (home / ".cs").mkdir(parents=True)
+    (tmp_path / "sessions").mkdir()
+    _transcript(tmp_path / "projects", str(home), "11111111-1111-4111-8111-111111111111", [_user("hi")], age=300)
+    assert _rows(tmp_path) == [
+        {"kind": "claude", "name": "home", "path": str(home), "conversation": "11111111-1111-4111-8111-111111111111",
+         "title": "hi", "at": NOW - 300}]
 
 
 def test_live_conversations_and_open_cs_sessions_are_not_past(tmp_path):
@@ -117,7 +135,7 @@ class Shell:
     async def async_get_variable(self, name):
         return "-zsh" if name == "jobName" else None
 
-    async def async_send_text(self, text):
+    async def async_send_text(self, text, suppress_broadcast=False):
         self.typed.append(text)
 
     async def async_activate(self, select_tab, order_window_front):
@@ -140,7 +158,7 @@ def typed_on_resume(row):
     bridge.past = [row]
 
     async def resume():
-        bridge.reopen(row["kind"], row["path"], row["conversation"])
+        bridge.reopen(row["kind"], row["path"], row["conversation"], sidebar.FROM_MAC)
         await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
 
     asyncio.run(resume())

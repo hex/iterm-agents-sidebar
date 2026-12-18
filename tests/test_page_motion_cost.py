@@ -10,7 +10,8 @@ file has to be told about.
 
 Failure modes, written before the code: a CSS animation that runs without end
 over a property other than transform or opacity; the same started from script
-with `iterations: Infinity`; an endless CSS animation with no rule pausing it
+with `iterations: Infinity`, in any keyframe array a condition picks between, or
+with keyframes spread in from a name the guard cannot read; an endless CSS animation with no rule pausing it
 while the page is hidden, or none pausing it while its row is out of the
 list's view; an endless scripted animation, which CSS play states never reach,
 left running in either case; a blur, backdrop blur or SVG filter added
@@ -130,16 +131,41 @@ def closing(text, at):
             return end
 
 
+def first_argument(args):
+    """-> the first argument of the call whose parenthesised arguments are `args`."""
+    depth = 0
+    for at, ch in enumerate(args):
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(ch, 0)
+        if (ch == "," and depth == 1) or depth == 0:
+            return args[1:at]
+    raise ValueError(f"unclosed call arguments: {args[:80]!r}")
+
+
+def keyframe_properties(frames):
+    """-> the properties every keyframe array in `frames` sets, from each array a
+    condition picks between, with "..." for a spread whose properties it cannot read
+    and "[]" when no array is written out there, as for keyframes kept in a name."""
+    if "[" not in frames:
+        return {"[]"}
+    found, at = set(), frames.find("[")
+    while at != -1:
+        end = closing(frames, at)
+        found |= set(re.findall(r"(\w+)\s*:", frames[at:end])) - {"offset", "easing", "composite"}
+        at = frames.find("[", end)
+    if "..." in frames:
+        found.add("...")
+    return found
+
+
 def endless_scripted():
     """-> [(the function starting it, keyframe properties)] for each `.animate()` without end."""
     text, found = page(), []
     for call in re.finditer(r"\.animate\(", text):
         args = text[call.end() - 1:closing(text, call.end() - 1)]
         if re.search(r"iterations\s*:\s*Infinity", args):
-            frames = args[args.index("["):closing(args, args.index("["))]
             starts = text.rfind("\nfunction ", 0, call.start())
             name = re.match(r"\nfunction (\w+)", text[starts:])[1]
-            found.append((name, set(re.findall(r"(\w+)\s*:", frames)) - {"offset", "easing", "composite"}))
+            found.append((name, keyframe_properties(first_argument(args))))
     return found
 
 

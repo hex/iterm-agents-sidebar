@@ -21,6 +21,15 @@ import pytest
 import sound
 
 
+def test_private_state_folder_for_tones(tmp_path):
+    status = tmp_path / ".claude" / "agents-sidebar-status"
+    sound.write_tones(status / "tones")
+    assert stat.S_IMODE(status.stat().st_mode) == 0o700
+    status.chmod(0o755)
+    sound.write_tones(status / "tones")
+    assert stat.S_IMODE(status.stat().st_mode) == 0o755
+
+
 def player_script(tmp_path, body):
     """A real executable in place of afplay, which records how it was run."""
     script = tmp_path / "player"

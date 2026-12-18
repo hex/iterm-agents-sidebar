@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -69,6 +70,342 @@ def _tokens(input=0, output=0, cache_read=0, cache_write=0):
     return {"input": input, "output": output, "cache_read": cache_read, "cache_write": cache_write}
 
 
+def _edited(at, *hunks, created=None, path="/work/app/main.py"):
+    """The line Claude Code writes when an Edit or Write lands on `path`: each hunk its lines, each
+    starting "+", "-" or " ". A Write that makes a file can come with no hunks and the file's
+    `created` text instead."""
+    patch = [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": list(lines)} for lines in hunks]
+    result = {"filePath": path, "structuredPatch": patch, "originalFile": None, "userModified": False}
+    if created is not None:
+        result.update(type="create", content=created)
+    return {"type": "user", "timestamp": at,
+            "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}, "toolUseResult": result}
+
+
+def _row(project, conversations=1, prompts=0, entrypoint="cli", added=0, removed=0, prs=0, **tokens):
+    return {"project": project, "scratch": False, "entrypoint": entrypoint, "conversations": conversations,
+            "prompts": prompts, "tokens": _tokens(**tokens), "lines": {"added": added, "removed": removed}, "prs": prs}
+
+
+def test_the_lines_an_edit_or_a_new_file_writes_count_on_its_day_a_subagents_too_and_a_shells_never(tmp_path):
+    """Each hunk's "+" lines are added and its "-" lines removed, as Claude Code totals them. A file
+    Write makes with no hunks adds as many lines as its text splits into at a newline, the last
+    one included. A subagent's edits are its conversation's. Files a shell command changed, which
+    Claude Code shows as bashEditDiff, are not counted, as Claude Code does not count them."""
+    _transcript(tmp_path, CONVERSATION, [
+        _prompt("2026-11-04T09:00:00.000Z"),
+        _edited("2026-11-04T09:00:10.000Z", ["-old", "+new", " kept"]),
+        _edited("2026-11-05T09:00:10.000Z", [" a", "+b", "+c"], ["-d", "-e", "+f"]),
+        _edited("2026-11-05T09:01:00.000Z", created="one\ntwo\n"),
+        {"type": "user", "timestamp": "2026-11-05T09:02:00.000Z", "message": {"role": "user", "content": "ok"},
+         "toolUseResult": {"stdout": "", "bashEditDiff": {"files": [{"hunks": [{"lines": ["+x", "-y"]}]}]}}},
+    ])
+    _transcript(tmp_path, CONVERSATION, [_edited("2026-11-05T09:03:00.000Z", ["+g", "-h", "-i"])],
+                cwd="/work/app/.claude/worktrees/agent-a1", agent="agent-a1.jsonl")
+    assert [(day["date"], day["claude"]) for day in _report(tmp_path, days=2)["days"]] == [
+        ("2026-11-05", [_row("/work/app", added=7, removed=4)]),
+        ("2026-11-04", [_row("/work/app", prompts=1, added=1, removed=1)])]
+
+
+def test_a_file_made_again_counts_once_its_latest_makings_lines_on_its_day_while_every_edit_counts(tmp_path):
+    """A file a Write makes with no hunks counts once over the window, however many transcripts
+    made it, with the lines of its latest making, on that making's day and in that line's row; a
+    making it replaced counts nothing. Within one transcript the later making wins too. Two made at
+    the same moment go to the transcript whose path sorts last. Edits count every time, a made
+    file's included."""
+    _transcript(tmp_path, CONVERSATION, [
+        _prompt("2026-11-04T09:00:00.000Z"),
+        _edited("2026-11-04T09:00:10.000Z", created="a\nb\nc\nd", path="/work/app/notes.md"),
+        _edited("2026-11-04T10:00:00.000Z", created="x", path="/work/app/twice.py"),
+        _edited("2026-11-04T11:00:00.000Z", created="x\ny", path="/work/app/twice.py"),
+        _edited("2026-11-04T12:00:00.000Z", ["+z", "-y"], path="/work/app/twice.py"),
+        _edited("2026-11-05T10:00:00.000Z", created="1\n2\n3", path="/work/shared.txt"),
+    ])
+    _transcript(tmp_path, CONVERSATION, [_edited("2026-11-05T09:00:00.000Z", created="a\nb", path="/work/app/notes.md")],
+                cwd="/work/app/.claude/worktrees/agent-a1", agent="agent-a1.jsonl")
+    _transcript(tmp_path, OTHER, [_edited("2026-11-05T10:00:00.000Z", created="1\n2\n3\n4\n5", path="/work/shared.txt")],
+                cwd="/work/lib")
+    assert [(day["date"], day["claude"]) for day in _report(tmp_path, days=2)["days"]] == [
+        ("2026-11-05", [_row("/work/app", added=2), _row("/work/lib", added=5)]),
+        ("2026-11-04", [_row("/work/app", prompts=1, added=3, removed=1)])]
+
+
+def _linked(at, number):
+    """The line Claude Code writes, again and again, for a pull request a conversation linked; it has no directory."""
+    return {"type": "pr-link", "sessionId": CONVERSATION, "prNumber": number, "prRepository": "acme/app",
+            "prUrl": f"https://github.com/acme/app/pull/{number}", "timestamp": at}
+
+
+def test_a_linked_pull_request_counts_once_at_its_first_link_to_the_project_of_the_line_before_it(tmp_path):
+    """Claude Code writes the same link many times over and on later days. It counts once, on
+    its first link's day, to the project and entry point of the user or assistant line before
+    that link, or of the one after it where none comes before; a later link makes no row."""
+    _transcript(tmp_path, CONVERSATION, [
+        _prompt("2026-11-04T10:00:00.000Z"),
+        _linked("2026-11-04T10:05:00.000Z", 7),
+        _linked("2026-11-04T10:06:00.000Z", 7),
+        _linked("2026-11-04T10:07:00.000Z", 8),
+        _linked("2026-11-05T09:00:00.000Z", 7),
+    ])
+    _transcript(tmp_path, OTHER, [
+        _linked("2026-11-05T08:00:00.000Z", 9),
+        _prompt("2026-11-05T08:01:00.000Z", entrypoint="sdk-cli"),
+    ], cwd="/work/site")
+    assert [(day["date"], day["claude"]) for day in _report(tmp_path, days=2)["days"]] == [
+        ("2026-11-05", [_row("/work/site", prompts=1, entrypoint="sdk-cli", prs=1)]),
+        ("2026-11-04", [_row("/work/app", prompts=1, prs=2)])]
+
+
+def test_a_pull_request_linked_in_several_conversations_counts_once_at_its_earliest_link_of_all(tmp_path):
+    """Across every transcript read, a pull request counts only at its earliest link: on that
+    day, in that link's row. One first linked before the window counts nowhere, though linked
+    again inside it. Two links at one moment go to the transcript whose path sorts first."""
+    _transcript(tmp_path, CONVERSATION, [
+        _prompt("2026-11-03T10:00:00.000Z"), _linked("2026-11-03T10:05:00.000Z", 7),
+        _prompt("2026-11-05T09:00:00.000Z"), _linked("2026-11-05T09:05:00.000Z", 7),
+        _linked("2026-11-05T10:00:00.000Z", 9)])
+    _transcript(tmp_path, OTHER, [
+        _prompt("2026-11-04T10:00:00.000Z"), _linked("2026-11-04T10:05:00.000Z", 8),
+        _prompt("2026-11-05T09:00:00.000Z"), _linked("2026-11-05T10:00:00.000Z", 9)], cwd="/work/site")
+    _transcript(tmp_path, "33333333-3333-4333-8333-333333333333", [
+        _prompt("2026-11-05T11:00:00.000Z"), _linked("2026-11-05T11:05:00.000Z", 8)], cwd="/work/lib")
+    out = _report(tmp_path, days=2)
+    assert [(day["date"], day["claude"]) for day in out["days"]] == [
+        ("2026-11-05", [_row("/work/app", prompts=1, prs=1), _row("/work/lib", prompts=1),
+                        _row("/work/site", prompts=1)]),
+        ("2026-11-04", [_row("/work/site", prompts=1, prs=1)])]
+    assert out["projects"] == [{"project": "/work/app", "sessions": 1, "prs": 1},
+                               {"project": "/work/lib", "sessions": 1, "prs": 0},
+                               {"project": "/work/site", "sessions": 1, "prs": 1}]
+
+
+def test_a_projects_sessions_and_pull_requests_over_the_window_count_each_once_however_many_days_hold_them(tmp_path):
+    """A conversation that runs on two days, or under two entry points, is one session of the
+    week, its subagents part of it, and a Codex rollout written on two days is one too; so is a
+    pull request linked on two days. Every project with a row in the window is listed."""
+    _transcript(tmp_path, CONVERSATION, [
+        _prompt("2026-11-04T10:00:00.000Z"), _linked("2026-11-04T10:05:00.000Z", 7),
+        _prompt("2026-11-05T10:00:00.000Z"), _linked("2026-11-05T10:05:00.000Z", 7)])
+    _transcript(tmp_path, OTHER, [_prompt("2026-11-05T11:00:00.000Z", entrypoint="sdk-cli")])
+    _transcript(tmp_path, OTHER, [_reply("2026-11-05T11:01:00.000Z", "msg_01", output=3)],
+                cwd="/work/app/.claude/worktrees/agent-a1", agent="agent-a1.jsonl")
+    _rollout(tmp_path, "2026/11/04", "2026-11-04T09-00-00-r1", [
+        _meta("2026-11-04T09:00:00.000Z", "/work/app", "codex_exec", "r1"), _turn("2026-11-04T09:00:01.000Z"),
+        _turn("2026-11-05T09:00:01.000Z")])
+    _transcript(tmp_path, "33333333-3333-4333-8333-333333333333", [_prompt("2026-11-05T12:00:00.000Z")],
+                cwd="/tmp/e2e")
+    out = _report(tmp_path, days=2)
+    assert [sum(row["conversations"] for row in day["claude"]) + sum(row["rollouts"] for row in day["codex"])
+            for day in out["days"]] == [5, 2]
+    assert out["projects"] == [{"project": "/tmp/e2e", "sessions": 1, "prs": 0},
+                               {"project": "/work/app", "sessions": 3, "prs": 1}]
+
+
+@pytest.fixture
+def own_git(monkeypatch):
+    """Git as the report runs it, with no config but each repository's own: no global user.email,
+    hook or signing key of this machine reaches a fixture repository or the report's reading of it."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+def _git(where, *args):
+    subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True)
+
+
+def _repo(path, email="me@example.com"):
+    """A repository at `path` on branch main, whose user.email is `email`, or none."""
+    path.mkdir(parents=True)
+    _git(path, "init", "-q", "-b", "main")
+    if email:
+        _git(path, "config", "user.email", email)
+    return path
+
+
+def _commit(where, at, email="me@example.com", *command):
+    """An empty commit written and committed at `at`, by `email`; with `command`, that git
+    command's commit instead."""
+    subprocess.run(["git", "-C", str(where), *(command or ("commit", "-q", "--allow-empty", "-m", at))],
+                   check=True, capture_output=True,
+                   env={**os.environ, "GIT_AUTHOR_DATE": at, "GIT_COMMITTER_DATE": at, "GIT_AUTHOR_NAME": "A",
+                        "GIT_COMMITTER_NAME": "A", "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_EMAIL": email})
+
+
+def _worked_in(tmp_path, *paths):
+    """A conversation in each of `paths`, so each is a project of the report."""
+    for n, path in enumerate(paths):
+        _transcript(tmp_path, f"{n:08}-1111-4111-8111-111111111111", [_prompt("2026-11-05T09:00:00.000Z")],
+                    cwd=str(path))
+
+
+def test_a_checkouts_commits_are_its_users_on_its_branches_by_day_each_once_to_the_worktree_that_alone_holds_it(
+        tmp_path, own_git):
+    """Days are the author's time in the report's zone: 23:30Z on the 2nd is the 3rd two hours
+    east. Another author is left out, one whose address merely contains the user's too, and so is
+    a commit only a tag reaches. A branch no project's worktree has checked out counts to the
+    main worktree, as does a linked worktree's that is no project; a linked worktree that is a
+    project takes what its HEAD alone reaches. A folder inside a checkout, even one whose
+    checkout is no project, a folder in no
+    repository, one that is gone and a repository with no user.email get no count; a checkout
+    with no commit of the user's in the window gets none on any day."""
+    code = tmp_path.resolve() / "code"
+    app = _repo(code / "app")
+    _commit(app, "2026-10-20T10:00:00+00:00")
+    _commit(app, "2026-11-02T23:30:00+00:00")
+    _commit(app, "2026-11-03T10:00:00+00:00")
+    _commit(app, "2026-11-04T10:00:00+00:00", email="some@example.com")
+    _git(app, "switch", "-q", "-c", "side")
+    _commit(app, "2026-11-04T11:00:00+00:00")
+    _git(app, "switch", "-q", "--detach")
+    _commit(app, "2026-11-05T07:00:00+00:00")
+    _git(app, "tag", "only-a-tag")
+    _git(app, "switch", "-q", "main")
+    _git(app, "worktree", "add", "-q", "-b", "variant", str(code / "app@variant"), "main")
+    _commit(code / "app@variant", "2026-11-05T08:00:00+00:00")
+    _git(app, "worktree", "add", "-q", "-b", "other", str(code / "app-other"), "main")
+    _commit(code / "app-other", "2026-11-05T09:00:00+00:00")
+    (app / "pkg").mkdir()
+    lib = _repo(code / "lib")
+    _commit(lib, "2026-11-05T10:00:00+00:00")
+    (lib / "src").mkdir()
+    quiet = _repo(code / "quiet")
+    _commit(quiet, "2026-10-01T10:00:00+00:00")
+    anon = _repo(code / "anon", email=None)
+    _commit(anon, "2026-11-05T10:00:00+00:00")
+    (code / "plain").mkdir()
+    _worked_in(tmp_path, app, code / "app@variant", app / "pkg", lib / "src", quiet, anon, code / "plain", code / "gone")
+    east = datetime.timezone(datetime.timedelta(hours=2))
+    out = _report(tmp_path, days=7, tz=east)
+    assert (out["commits"], out["commit_problems"]) == ([
+        {"project": str(app), "days": {"2026-11-03": 2, "2026-11-04": 1, "2026-11-05": 1}},
+        {"project": str(code / "app@variant"), "days": {"2026-11-05": 1}},
+        {"project": str(quiet), "days": {}}], [])
+
+
+def test_a_merge_commit_by_the_user_is_not_counted(tmp_path, own_git):
+    """A merge joins work already counted, so only the commits it joins count."""
+    app = _repo(tmp_path.resolve() / "app")
+    _commit(app, "2026-11-03T10:00:00+00:00")
+    _git(app, "switch", "-q", "-c", "side")
+    _commit(app, "2026-11-04T10:00:00+00:00")
+    _git(app, "switch", "-q", "main")
+    _commit(app, "2026-11-04T11:00:00+00:00")
+    _commit(app, "2026-11-05T10:00:00+00:00", "me@example.com", "merge", "-q", "--no-ff", "-m", "join", "side")
+    _worked_in(tmp_path, app)
+    assert _report(tmp_path, days=7)["commits"] == [
+        {"project": str(app), "days": {"2026-11-03": 1, "2026-11-04": 2}}]
+
+
+def _signed(where, gpg):
+    """`where`'s HEAD commit made again with a signature header, on its branch, and the repository set
+    to show signatures in its log through `gpg`: a script that leaves a file named ran beside it and
+    says what gpg says. No key is needed: git only asks gpg to check a signature it shows."""
+    gpg.write_text('#!/bin/sh\ntouch "$(dirname "$0")/ran"\necho "gpg: Signature made on a day" >&2\n'
+                   'echo "[GNUPG:] GOODSIG 0 someone"\n')
+    gpg.chmod(0o755)
+    body = subprocess.run(["git", "-C", str(where), "cat-file", "commit", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout
+    signed = body.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n c2lnbmVk\n -----END PGP SIGNATURE-----\n\n", 1)
+    sha = subprocess.run(["git", "-C", str(where), "hash-object", "-t", "commit", "-w", "--stdin"], input=signed,
+                         check=True, capture_output=True, text=True).stdout.strip()
+    _git(where, "update-ref", "HEAD", sha)
+    _git(where, "config", "log.showSignature", "true")
+    _git(where, "config", "gpg.program", str(gpg))
+
+
+def test_a_checkout_set_to_show_signatures_counts_its_signed_commits_and_never_runs_its_gpg(tmp_path, own_git):
+    """log.showSignature makes git log say gpg's words beside each signed commit and run the
+    repository's gpg.program to get them; the report asks for neither."""
+    app = _repo(tmp_path.resolve() / "app")
+    _commit(app, "2026-11-04T10:00:00+00:00")
+    _signed(app, tmp_path / "gpg")
+    _worked_in(tmp_path, app)
+    out = _report(tmp_path, days=7)
+    assert (out["commits"], out["commit_problems"]) == ([{"project": str(app), "days": {"2026-11-04": 1}}], [])
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_main_worktree_with_no_commit_reaches_nothing_so_its_linked_worktree_takes_what_its_head_reaches(
+        tmp_path, own_git):
+    """A main worktree switched to a branch with no commit yet still counts what no linked
+    worktree's HEAD reaches."""
+    code = tmp_path.resolve() / "code"
+    app = _repo(code / "app")
+    _commit(app, "2026-11-03T10:00:00+00:00")
+    _git(app, "worktree", "add", "-q", "-b", "variant", str(code / "app@variant"), "main")
+    _commit(code / "app@variant", "2026-11-05T08:00:00+00:00")
+    _git(app, "switch", "-q", "-c", "side")
+    _commit(app, "2026-11-04T10:00:00+00:00")
+    _git(app, "switch", "-q", "--orphan", "fresh")
+    _worked_in(tmp_path, app, code / "app@variant")
+    out = _report(tmp_path, days=7)
+    assert (out["commits"], out["commit_problems"]) == ([
+        {"project": str(app), "days": {"2026-11-04": 1}},
+        {"project": str(code / "app@variant"), "days": {"2026-11-03": 1, "2026-11-05": 1}}], [])
+
+
+def test_a_linked_worktree_with_no_commit_reaches_nothing_and_its_repository_keeps_its_counts(tmp_path, own_git):
+    """A linked worktree made on a branch with no commit yet has no HEAD: it takes nothing, and
+    the main worktree still counts its own."""
+    code = tmp_path.resolve() / "code"
+    app = _repo(code / "app")
+    _commit(app, "2026-11-04T10:00:00+00:00")
+    _git(app, "worktree", "add", "-q", "--orphan", "-b", "fresh", str(code / "app@fresh"))
+    _worked_in(tmp_path, app, code / "app@fresh")
+    out = _report(tmp_path, days=7)
+    assert (out["commits"], out["commit_problems"]) == ([
+        {"project": str(app), "days": {"2026-11-04": 1}},
+        {"project": str(code / "app@fresh"), "days": {}}], [])
+
+
+def test_a_bare_repository_or_a_git_folder_is_no_checkout_top_level(tmp_path, own_git):
+    """Neither has a work tree, so neither gets a count, and neither is a problem."""
+    code = tmp_path.resolve() / "code"
+    app = _repo(code / "app")
+    _commit(app, "2026-11-04T10:00:00+00:00")
+    _git(code, "init", "-q", "--bare", "bare.git")
+    _worked_in(tmp_path, app / ".git", code / "bare.git")
+    out = _report(tmp_path, days=7)
+    assert (out["commits"], out["commit_problems"]) == ([], [])
+
+
+def test_a_log_line_that_is_no_commit_and_time_is_that_checkouts_problem_and_the_rest_of_the_report_stands(
+        tmp_path, own_git):
+    """A commit whose author line has no time, which git keeps and shows as a hash alone, leaves
+    its checkout with no count and says the line."""
+    odd, fine = _repo(tmp_path.resolve() / "odd"), _repo(tmp_path.resolve() / "fine")
+    _commit(fine, "2026-11-04T10:00:00+00:00")
+    commit = ("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <me@example.com>\n"
+              "committer A <me@example.com> 1793872800 +0000\n\nno time\n")
+    sha = subprocess.run(["git", "-C", str(odd), "hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
+                         input=commit, check=True, capture_output=True, text=True).stdout.strip()
+    _git(odd, "update-ref", "refs/heads/main", sha)
+    _worked_in(tmp_path, odd, fine)
+    out = _report(tmp_path, days=7)
+    assert (out["commits"], out["commit_problems"]) == (
+        [{"project": str(fine), "days": {"2026-11-04": 1}}],
+        [{"path": str(odd), "error": f"git log: {sha + ' '!r} is not a commit and its time"}])
+
+
+def test_a_git_that_fails_leaves_its_checkouts_with_no_count_and_the_daemon_logs_why(tmp_path, own_git, monkeypatch):
+    """A repository git refuses, here for a branch naming a commit it does not hold, is said with
+    git's own words, and the rest of the report stands."""
+    monkeypatch.setattr(activity, "PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setattr(activity, "SESSIONS_DIR", str(tmp_path / "sessions"))
+    at = datetime.datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    broken, fine = _repo(tmp_path.resolve() / "broken"), _repo(tmp_path.resolve() / "fine")
+    for repo in (broken, fine):
+        _commit(repo, at)
+    (broken / ".git" / "refs" / "heads" / "lost").write_text("de" * 20 + "\n")
+    for n, repo in enumerate((broken, fine)):
+        os.utime(_transcript(tmp_path, f"{n:08}-1111-4111-8111-111111111111", [_prompt(at)], cwd=str(repo)))
+    out = sidebar.Bridge(None, None).read_activity(2)
+    assert (out["commits"], out["commit_problems"]) == (
+        [{"project": str(fine), "days": {datetime.datetime.now().date().isoformat(): 1}}],
+        [{"path": str(broken), "error": "git log: fatal: bad object lost"}])
+    assert _logged() == [f"activity: commits in {broken} not counted, git log: fatal: bad object lost"]
+
+
 def test_a_reply_written_as_several_blocks_counts_its_usage_once(tmp_path):
     _transcript(tmp_path, CONVERSATION, [
         _prompt("2026-11-05T09:00:00.000Z"),
@@ -81,7 +418,10 @@ def test_a_reply_written_as_several_blocks_counts_its_usage_once(tmp_path):
         "generated_at": NOW,
         "days": [{"date": "2026-11-05", "claude": [
             {"project": "/work/app", "scratch": False, "entrypoint": "cli", "conversations": 1, "prompts": 1,
-             "tokens": _tokens(input=11, output=220, cache_read=5100, cache_write=300)}], "codex": []}],
+             "tokens": _tokens(input=11, output=220, cache_read=5100, cache_write=300), "lines": {"added": 0, "removed": 0}, "prs": 0}], "codex": []}],
+        "projects": [{"project": "/work/app", "sessions": 1, "prs": 0}],
+        "commits": [],
+        "commit_problems": [],
         "conversations": [],
         "unread": []}
 
@@ -97,10 +437,10 @@ def test_a_line_counts_on_the_day_it_fell_on_here_not_in_utc_and_every_day_of_th
     east = datetime.timezone(datetime.timedelta(hours=2))
     assert _report(tmp_path, days=3, tz=east)["days"] == [
         {"date": "2026-11-05", "claude": [{"project": "/work/app", "scratch": False, "entrypoint": "cli",
-                                           "conversations": 1, "prompts": 1, "tokens": _tokens(input=4, output=40)}],
+                                           "conversations": 1, "prompts": 1, "tokens": _tokens(input=4, output=40), "lines": {"added": 0, "removed": 0}, "prs": 0}],
          "codex": []},
         {"date": "2026-11-04", "claude": [{"project": "/work/app", "scratch": False, "entrypoint": "cli",
-                                           "conversations": 1, "prompts": 1, "tokens": _tokens(input=3, output=30)}],
+                                           "conversations": 1, "prompts": 1, "tokens": _tokens(input=3, output=30), "lines": {"added": 0, "removed": 0}, "prs": 0}],
          "codex": []},
         {"date": "2026-11-03", "claude": [], "codex": []}]
 
@@ -116,9 +456,9 @@ def test_a_worktree_counts_as_the_checkout_it_belongs_to_and_a_cs_folder_as_itse
                 [_reply("2026-11-05T09:00:00.000Z", "msg_03", output=1)], cwd="/work/app/.cs/memory")
     assert _report(tmp_path)["days"][0]["claude"] == [
         {"project": "/work/app", "scratch": False, "entrypoint": "cli", "conversations": 2, "prompts": 0,
-         "tokens": _tokens(output=30)},
+         "tokens": _tokens(output=30), "lines": {"added": 0, "removed": 0}, "prs": 0},
         {"project": "/work/app/.cs/memory", "scratch": False, "entrypoint": "cli", "conversations": 1, "prompts": 0,
-         "tokens": _tokens(output=1)}]
+         "tokens": _tokens(output=1), "lines": {"added": 0, "removed": 0}, "prs": 0}]
 
 
 def test_a_project_in_or_under_a_temporary_root_is_a_scratch_dir_by_either_of_its_names(tmp_path):
@@ -196,7 +536,7 @@ def test_a_subagents_usage_counts_to_its_conversation_and_its_task_is_not_a_prom
            [{"type": "launched"}])
     assert _report(tmp_path)["days"][0]["claude"] == [
         {"project": "/work/app", "scratch": False, "entrypoint": "cli", "conversations": 1, "prompts": 1,
-         "tokens": _tokens(input=6, output=60, cache_read=200, cache_write=300)}]
+         "tokens": _tokens(input=6, output=60, cache_read=200, cache_write=300), "lines": {"added": 0, "removed": 0}, "prs": 0}]
 
 
 def _rollout(tmp_path, folder, name, rows, age=60):
@@ -483,7 +823,7 @@ def test_a_daemon_started_again_reads_no_log_the_last_one_read_while_it_is_as_it
     assert parsed == []
     assert [(day["claude"], day["codex"]) for day in again["days"] if day["claude"] or day["codex"]] == [(
         [{"project": "/work/app", "scratch": False, "entrypoint": "cli", "conversations": 1, "prompts": 1,
-          "tokens": _tokens(input=2, output=47, cache_read=900)}],
+          "tokens": _tokens(input=2, output=47, cache_read=900), "lines": {"added": 0, "removed": 0}, "prs": 0}],
         [{"project": "/work/app", "scratch": False, "originator": "codex_exec", "rollouts": 1, "turns": 1,
           "tokens": _codex_tokens(input=30, cached_input=10, output=3, reasoning_output=1)}])]
     assert again["conversations"] == [
@@ -495,6 +835,31 @@ def test_a_daemon_started_again_reads_no_log_the_last_one_read_while_it_is_as_it
     Path(sidebar.STATUS_DIR, "activity.json").unlink()
     started.read_activity(2)
     assert parsed == []
+
+
+def test_kept_figures_read_back_as_the_transcript_gave_them_lines_and_pull_requests_too(tmp_path):
+    """A kept Claude cell is its project, entry point, prompts, tokens, lines its edits added and
+    removed, the pull requests it first linked, each by its URL and that link's time as written,
+    sorted, and the files it made, each by its path, its
+    latest making's time as written and its lines, sorted; read back, it is the figures the
+    transcript gave."""
+    path = _transcript(tmp_path, CONVERSATION, [
+        _prompt("2026-11-05T09:00:00.000Z"), _edited("2026-11-05T09:00:10.000Z", ["+a", "+b", "-c"]),
+        _linked("2026-11-05T09:01:00.000Z", 8), _linked("2026-11-05T09:02:00.000Z", 7),
+        _linked("2026-11-05T09:02:30.000Z", 8),
+        _edited("2026-11-05T09:03:00.000Z", created="x\ny", path="/work/app/z.md"),
+        _edited("2026-11-05T09:04:00.000Z", created="x", path="/work/app/a.md"),
+        _edited("2026-11-05T09:05:00.000Z", created="x\ny\nz", path="/work/app/z.md")])
+    cache = {}
+    _report(tmp_path, cache=cache)
+    zone = ["UTC", "UTC", 0, 0]
+    saved = json.dumps(activity.kept(cache, zone))
+    assert json.loads(saved)["files"][str(path)]["figures"]["days"] == {"2026-11-05": [
+        ["/work/app", "cli", 1, [0, 0, 0, 0], [2, 1],
+         [["https://github.com/acme/app/pull/7", "2026-11-05T09:02:00.000Z"],
+          ["https://github.com/acme/app/pull/8", "2026-11-05T09:01:00.000Z"]],
+         [["/work/app/a.md", "2026-11-05T09:04:00.000Z", 1], ["/work/app/z.md", "2026-11-05T09:05:00.000Z", 3]]]]}
+    assert activity.parse_kept(saved, zone) == cache
 
 
 def _spoil_cell(kept, conversation, day):
@@ -511,7 +876,7 @@ def _spoil_cell(kept, conversation, day):
     (lambda kept, conversation, day: "", "not JSON: Expecting value: line 1 column 1 (char 0)"),
     (lambda kept, conversation, day: "[" * 100_000,
      "not JSON: maximum recursion depth exceeded while decoding a JSON array from a unicode string"),
-    (_spoil_cell, "files[{conversation!r}].figures.days[{day!r}][0] is ['/work/app', 'cli', 1, [2, 40, 900]]"),
+    (_spoil_cell, "files[{conversation!r}].figures.days[{day!r}][0] is ['/work/app', 'cli', 1, [2, 40, 900], [0, 0], [], []]"),
 ], ids=["format", "parse", "zone", "empty", "deep", "shape"])
 def test_kept_figures_of_another_version_or_zone_or_spoiled_are_not_used_and_the_log_says_why_once(
         tmp_path, monkeypatch, utc, spoil, reason):

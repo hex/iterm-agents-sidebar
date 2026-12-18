@@ -11,8 +11,9 @@
 #   ./release.sh "What changed, in one line" [notes.md]
 #
 # It ends with a GitHub release page carrying that line, the notes file's
-# Markdown when one is given, and a compare link, made with gh. The notes are
-# checked for personal words as the public tree is, before anything is pushed.
+# Markdown when one is given, and a compare link, made with gh. The summary
+# and the page, as gh is given it, are checked for personal words as the
+# public tree is, before anything is pushed.
 #
 # RELEASE_SCRUB, when set, is a space-separated list of words the public tree
 # must not contain (names, hostnames); the release stops on a hit. The file
@@ -22,6 +23,7 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$repo"
+source ./public-commit.sh
 summary="${1:-}"
 [ -n "$summary" ] || { echo "usage: ./release.sh \"one-line summary\" [notes.md]" >&2; exit 1; }
 notes_file="${2:-}"
@@ -31,21 +33,40 @@ if [ -n "$notes_file" ]; then
   details="$(cat "$notes_file")"
 fi
 
-# The release key. Every commit on the mirror is signed with it, and the
-# panel's Update takes only commits signed by a key in release-signers. The
-# default is a public key, so git signs through the ssh-agent holding the
-# private half (Bitwarden's; point SSH_AUTH_SOCK at it); a private key file
-# works too.
-signing_key="${RELEASE_SIGNING_KEY:-$HOME/.ssh/release-signing.pub}"
-[ -f "$signing_key" ] || { echo "error: no release key at $signing_key (set RELEASE_SIGNING_KEY)" >&2; exit 1; }
-
-public_name="hex"
-public_email="88922+hex@users.noreply.github.com"
-remote="github"
+require_signing_key
+require_no_grafts
 
 [ "$(git branch --show-current)" = "main" ] || { echo "error: release from main" >&2; exit 1; }
 [ -z "$(git status --porcelain -- . ':!.cs')" ] || { echo "error: uncommitted changes" >&2; exit 1; }
 git rev-parse -q --verify public >/dev/null || { echo "error: no local branch 'public'" >&2; exit 1; }
+require_one_destination
+
+# The repository's owner and name, from a URL on github.com alone, where gh
+# makes the release page: a tag pushed anywhere else would be released where
+# its page is not. The page's links are made from them, never from the
+# remote's URL, which can carry a user name or password. The @ of ssh's user
+# is spelled [@], so the check for personal words finds no user name here.
+repository="$(printf '%s\n' "$destination" \
+  | sed -n -E 's#^(https://github\.com/|ssh://git[@]github\.com/|git[@]github\.com:)([[:alnum:]][[:alnum:]-]*/[[:alnum:]_.-]+)/?$#\2#p' \
+  | sed -E 's#\.git$##')"
+case "$repository" in
+  ''|*/|*/.|*/..)
+    echo "error: $remote must be a repository on github.com: https://github.com/<owner>/<name>, or git@github.com:<owner>/<name> with or without ssh://" >&2
+    exit 1 ;;
+esac
+page="https://github.com/$repository"
+
+# The public main as $remote has it. The release goes on top of that commit,
+# and only while public is that commit: a commit on public that $remote's
+# main lacks would go out with the push, never checked.
+listed="$(git ls-remote "$destination" refs/heads/main)" \
+  || { echo "error: could not ask $remote for its main" >&2; exit 1; }
+remote_main="$(printf '%s\n' "$listed" | awk '$2 == "refs/heads/main" { print $1 }')"
+[ -n "$remote_main" ] || { echo "error: $remote has no main to release onto" >&2; exit 1; }
+if [ "$(git rev-parse public)" != "$remote_main" ]; then
+  echo "error: public is $(git rev-parse public) but $remote's main is $remote_main; make public $remote's main and re-run" >&2
+  exit 1
+fi
 
 # The number: this month's count of tags on the mirror, plus one. The month
 # has no leading zero; tags before 2026.9.43 had one, so both are counted.
@@ -61,23 +82,34 @@ echo "release $version"
 # took, Ctrl-C) takes everything back: the bump on main, public, the local
 # tag, the check worktree. Otherwise a re-run counts the unpushed tag and skips a number.
 public_before="$(git rev-parse public)"
-bumped=0; published=0; pushing=0; check=""
+bumped=0; published=0; pushing=0; check=""; tag_object=""
 take_back() {
   [ "$published" = 1 ] && return
   unset GIT_INDEX_FILE
   # A push can land and still exit non-zero (a dropped connection). Once it
-  # has started, the remote decides: a tag already there is a public release,
-  # and a remote that cannot be asked may hold one, so neither is taken back.
+  # has started, the remote decides, by object id: this run's tag and commit
+  # there are a public release, and a remote that cannot be asked, or holds
+  # only one of them, may hold one, so none of these is taken back. Another
+  # tag of this version there is another release's, which took the number.
   if [ "$pushing" = 1 ]; then
     found=0
-    git ls-remote --exit-code --tags "$remote" "v$version" >/dev/null || found=$?
-    if [ "$found" = 0 ]; then
+    listed="$(git ls-remote "$destination" "refs/tags/v$version" refs/heads/main)" || found=$?
+    if [ "$found" != 0 ]; then
+      echo "could not check $remote for v$version (git ls-remote exit $found): kept the tag, public and the bump; check $remote before re-running" >&2
+      return
+    fi
+    remote_tag="$(printf '%s\n' "$listed" | awk -v ref="refs/tags/v$version" '$2 == ref { print $1 }')"
+    remote_head="$(printf '%s\n' "$listed" | awk '$2 == "refs/heads/main" { print $1 }')"
+    if [ "$remote_tag" = "$tag_object" ] && [ "$remote_head" = "$commit" ]; then
       echo "v$version is on $remote although the push reported a failure: kept the tag, public and the bump; make the release page by hand" >&2
       return
     fi
-    if [ "$found" != 2 ]; then
-      echo "could not check $remote for v$version (git ls-remote exit $found): kept the tag, public and the bump; check $remote before re-running" >&2
+    if [ "$remote_tag" = "$tag_object" ] || [ "$remote_head" = "$commit" ]; then
+      echo "$remote holds part of v$version although the push was atomic: kept the tag, public and the bump; check $remote before re-running" >&2
       return
+    fi
+    if [ -n "$remote_tag" ]; then
+      echo "v$version on $remote is another release's tag: two releases took this version; took back the tag, public and the bump; make public $remote's main and re-run" >&2
     fi
   fi
   if [ -n "$check" ]; then
@@ -107,62 +139,21 @@ git commit -q -m "Release $version
 $summary"
 bumped=1
 
-# The public tree: main's, minus the session files, with the mirror's own
-# .gitignore (which ignores .cs/ rather than carrying it).
-index="$(mktemp)"
-rm -f "$index"
-export GIT_INDEX_FILE="$index"
-git read-tree main
-git rm -q --cached -r --ignore-unmatch .cs
-git update-index --cacheinfo "100644,$(git rev-parse public:.gitignore),.gitignore"
-tree="$(git write-tree)"
-unset GIT_INDEX_FILE
-rm -f "$index"
-
-# Nothing personal leaves the machine: real addresses (a domain, so that
-# icon_16x16@2x.png passes), and the words the release runner names
-# (fixtures use jane, john and x, so home paths pass). The release page's
-# notes are published too, so they pass the same check.
-in_tree() { git grep -n -I "$@" "$tree" -- .; }
-in_notes() { grep -Hn -I "$@" "$notes_file"; }
-personal() {
-  "$1" -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(com|org|net|io|dev|me|ro|eu|co|ai)\b' \
-    | grep -v -E 'users\.noreply\.github\.com|example\.com' || true
-  for word in ${RELEASE_SCRUB:-} $scrub_words; do "$1" -i -w "$word" || true; done
+make_public_tree main
+# The release page: the summary, the notes, and what changed since the
+# release before. It is checked exactly as gh will publish it.
+previous="$(git describe --tags --abbrev=0 public)"
+notes="$summary
+${details:+
+$details
 }
-scrub_words=""
-[ ! -f .cs/local/release-scrub ] || scrub_words="$(grep -v '^#' .cs/local/release-scrub | tr '\n' ' ')"
-leaks="$(personal in_tree)"
-[ -z "$notes_file" ] || leaks="$leaks"$'\n'"$(personal in_notes)"
-leaks="$(printf '%s\n' "$leaks" | sed '/^$/d')"
-if [ -n "$leaks" ]; then
-  echo "error: the public tree carries something personal; fix on main and re-run:" >&2
-  echo "$leaks" | sed "s|^$tree:|  |" >&2
-  exit 1
-fi
+**Full changelog**: $page/compare/$previous...v$version"
+require_nothing_personal "the summary" "$summary" "the release page" "$notes"
 
 # The squashed commit, signed first: the agent asks for approval now, while
 # whoever started the release is still watching, not after the test runs.
-commit="$(GIT_AUTHOR_NAME="$public_name" GIT_AUTHOR_EMAIL="$public_email" \
-          GIT_COMMITTER_NAME="$public_name" GIT_COMMITTER_EMAIL="$public_email" \
-          git -c gpg.format=ssh -c user.signingkey="$signing_key" \
-          commit-tree -S "$tree" -p public -m "$version: $summary")"
-
-# Judged as the panel will judge it: by the lists in the commit before it.
-# The first signed release has no such commit, so it is checked against its
-# own; every install takes that one through the unsigned update before it.
-lists=public
-git cat-file -e public:release-signers 2>/dev/null || lists="$tree"
-verify="$(mktemp -d)"
-git show "$lists:release-signers" > "$verify/signers"
-git show "$lists:release-revoked" > "$verify/revoked"
-git -c gpg.ssh.allowedSignersFile="$verify/signers" -c gpg.ssh.revocationFile="$verify/revoked" \
-    verify-commit "$commit" 2>/dev/null || {
-  rm -rf "$verify"
-  echo "error: the release commit does not verify against $lists's release-signers" >&2
-  exit 1
-}
-rm -rf "$verify"
+sign_public_commit "$version: $summary" -p "$remote_main"
+require_public_signature
 # Tested on main, then as the mirror will see it.
 python3 -m pytest -q
 check="$(mktemp -d)"
@@ -175,24 +166,21 @@ git branch -q -D "release-check-$version"
 check=""
 
 git branch -f public "$commit"
-git tag -a "v$version" -m "$summary" "$commit"
+GIT_COMMITTER_NAME="$public_name" GIT_COMMITTER_EMAIL="$public_email" git tag -a "v$version" -m "$summary" "$commit"
+tag_object="$(git rev-parse "refs/tags/v$version")"
 pushing=1
-git push -q --atomic "$remote" public:main "v$version"
+# The lease takes main only from the commit read above, so a main that moved
+# meanwhile, or went, stops the push.
+git push -q --atomic --no-follow-tags --force-with-lease="refs/heads/main:$remote_main" \
+  "$destination" "$commit:refs/heads/main" "v$version"
 published=1
 echo "published $version as $(git rev-parse --short "$commit") -> $remote"
 
-# The release page: the summary, the notes, and what changed since the release before.
-# The tag is already public, so a page that fails says how to make it by hand.
-previous="$(git describe --tags --abbrev=0 "$commit^")"
-url="$(git remote get-url "$remote" | sed -e 's|\.git$||' -e 's|^git@github.com:|https://github.com/|')"
-notes="$summary
-${details:+
-$details
-}
-**Full changelog**: $url/compare/$previous...v$version"
-gh release create "v$version" --repo "$url" --verify-tag --title "$version" --notes "$notes" >/dev/null || {
+# The release page, made from the notes checked above. The tag is already
+# public, so a page that fails says how to make it by hand.
+gh release create "v$version" --repo "github.com/$repository" --verify-tag --title "$version" --notes "$notes" >/dev/null || {
   echo "error: v$version is pushed but has no release page; make it with:" >&2
-  echo "  gh release create v$version --repo $url --verify-tag --title $version --notes-file <notes>" >&2
+  echo "  gh release create v$version --repo github.com/$repository --verify-tag --title $version --notes-file <notes>" >&2
   exit 1
 }
-echo "release page: $url/releases/tag/v$version"
+echo "release page: $page/releases/tag/v$version"

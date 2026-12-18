@@ -57,7 +57,7 @@ const document = {createElement: tag => new Node(tag)};
 def under_card(row):
     """What page.html puts under a full-width card for `row` -> {asking, text, buttons}."""
     page = PAGE.read_text(encoding="utf-8")
-    names = re.findall(r"^const (?:pickedAnswers|PICKED_ON_CARD|TICKED_ON_CARD|GATE_YES_KEY) = .*;$", page, re.M)
+    names = re.findall(r"^const (?:pickedAnswers|answering|PICKED_ON_CARD|TICKED_ON_CARD|GATE_YES_KEY) = .*;$", page, re.M)
     script = "\n".join([DOM, *names, *(function(page, name) for name in (
         "statusLine", "remoteRefusalLine", "cardQuestion", "answerParts", "on", "answerRows", "offerAnswers")),
         f"const li = new Node('li'); offerAnswers(li, {json.dumps(row)}, false);",

@@ -1,5 +1,5 @@
 # ABOUTME: Claude Code's settings.json for the panel: puts the statusline bridge in, keeping the user's own
-# ABOUTME: line, hands iTerm2's status hook over, and puts the API fallback's apiKeyHelper in and out.
+# ABOUTME: line, hands iTerm2's status hook over, and takes out an apiKeyHelper the panel once put in.
 """The statusline payload is the only place Claude Code publishes a session's
 context window, model, effort, cost and limits, and the bridge is what copies
 it out for the panel. The user's own statusline goes on running inside it,
@@ -18,6 +18,7 @@ import shlex
 import shutil
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 import accounts
@@ -68,7 +69,7 @@ def install(settings_path, bridge, status_dir):
     current = _command(settings)
     if current == str(bridge):
         return None
-    status_dir.mkdir(parents=True, exist_ok=True)
+    status_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     if settings_path.exists():
         shutil.copyfile(settings_path, str(settings_path) + ".before-agents-sidebar")
@@ -77,7 +78,13 @@ def install(settings_path, bridge, status_dir):
     # stays.
     displaced = "" if current.endswith("/" + BRIDGE_NAME) else current
     if displaced or not current:
-        (status_dir / "original-statusline").write_text(displaced, encoding="utf-8")
+        descriptor, staged = tempfile.mkstemp(dir=status_dir)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as saved:
+                saved.write(displaced)
+            os.replace(staged, status_dir / "original-statusline")
+        finally:
+            Path(staged).unlink(missing_ok=True)
     line = settings.get("statusLine") if isinstance(settings.get("statusLine"), dict) else {}
     line.update({"type": "command", "command": str(bridge)})
     settings["statusLine"] = line
@@ -172,23 +179,36 @@ def _helper_of(settings):
     return command if command is None or isinstance(command, str) else repr(command)
 
 
-def api_key_helper(settings_path, ours):
-    """-> (state, command): "ours" with the command when apiKeyHelper is exactly one
-    of the commands in `ours`; otherwise "absent", "foreign" when anything else is
-    set, or "unreadable" when settings.json is not a JSON object, each with None,
-    so another tool's command is never handed on."""
+def panel_key_helpers(checkout, store_path, record_path):
+    """The apiKeyHelper commands that are the panel's: the checkout's api-key-helper.sh for each stored
+    account, and the command the record in the status folder says was written, which a checkout that has
+    since moved left behind. An unreadable store or record adds none."""
     try:
-        command = _helper_of(_read(settings_path))
-    except ValueError:
-        return "unreadable", None
-    if command is None:
-        return "absent", None
-    return ("ours", command) if command in ours else ("foreign", None)
+        ids = [account["id"] for account in accounts.load_store(store_path)]
+    except accounts.StoreError:
+        ids = []
+    ours = {helper_command(Path(checkout) / "api-key-helper.sh", ident) for ident in ids if accounts.is_account_id(ident)}
+    try:
+        with open(record_path, encoding="utf-8") as fh:
+            written = json.load(fh).get("command")
+    except (OSError, ValueError, AttributeError):
+        written = None
+    if isinstance(written, str):
+        ours.add(written)
+    return ours
 
 
 def api_key_helper_state(settings_path, ours):
-    """api_key_helper's state alone."""
-    return api_key_helper(settings_path, ours)[0]
+    """"ours" when apiKeyHelper is exactly one of the commands in `ours`; otherwise
+    "absent", "foreign" when anything else is set, or "unreadable" when
+    settings.json is not a JSON object."""
+    try:
+        command = _helper_of(_read(settings_path))
+    except ValueError:
+        return "unreadable"
+    if command is None:
+        return "absent"
+    return "ours" if command in ours else "foreign"
 
 
 def _text(path):
@@ -217,7 +237,7 @@ def _edit_helper(settings_path, change):
         if intended is None:
             return
         settings_path.parent.mkdir(parents=True, exist_ok=True)
-        # Its own name per process: helpers in several sessions may drop at once.
+        # Its own name per process, so two writers never stage into one file.
         staged = settings_path.with_name(f"{settings_path.name}.agents-sidebar.{os.getpid()}.tmp")
         with open(staged, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(intended, indent=2, ensure_ascii=False) + "\n")
@@ -244,15 +264,21 @@ def _refuse_foreign(settings_path, settings, ours):
     return command
 
 
-def set_api_key_helper(settings_path, command, ours):
-    """Point apiKeyHelper at `command`. Raises ValueError, writing nothing, when a
-    helper other than `command` or one of `ours` is set, or settings.json is not a
-    JSON object."""
-    def change(settings):
-        if _refuse_foreign(settings_path, settings, {*ours, command}) == command:
-            return None
-        return {**settings, "apiKeyHelper": command}
-    _edit_helper(settings_path, change)
+def take_out_panel_key_helper(settings_path, checkout, store_path, record_path):
+    """Takes the panel's apiKeyHelper out of settings.json, for install.sh and uninstall.sh. -> (status, what
+    to say): 0 taken out; 3 nothing of the panel's was there; 2 left in place, settings.json being unreadable
+    or changed by another writer while this one wrote it."""
+    ours = panel_key_helpers(checkout, store_path, record_path)
+    state = api_key_helper_state(settings_path, ours)
+    if state == "ours":
+        try:
+            drop_api_key_helper(settings_path, ours)
+        except ValueError as refusal:
+            return 2, str(refusal)
+        return 0, "apiKeyHelper taken out of ~/.claude/settings.json"
+    if state == "unreadable":
+        return 2, "settings.json unreadable; apiKeyHelper left alone"
+    return 3, "apiKeyHelper is not the panel's; left alone" if state == "foreign" else "no apiKeyHelper set"
 
 
 def drop_api_key_helper(settings_path, ours):

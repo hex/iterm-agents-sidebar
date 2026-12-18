@@ -1,0 +1,23 @@
+[20:06:10] commit 8ef9297
+[20:06:10] load average: { 2.11 7.53 17.58 }
+[20:06:11] Simulators booted by others: 1
+[20:06:38] swift test exit 0: ✔ Test swiftTermReadsTheSampleScreen() passed after 0.003 seconds.
+✔ Test run with 12 tests in 0 suites passed after 0.003 seconds.
+[20:07:03] Simulator 2BA04472-3D00-4C50-9146-C9C62DD7E620: iPhone 18 Pro, com.apple.CoreSimulator.SimRuntime.iOS-27-2
+[20:07:03] load average: { 51.60 18.41 20.88 }
+[20:12:59] run-bench.sh sim suite exit 0: report: /tmp/termbench-out/suite/termbench-results.json 
+[20:12:59] load average: { 3.83 25.56 27.28 }
+Simulator app binary: 7348144 bytes
+Simulator app bundle, sum of its files: 8354590 bytes
+Simulator app binary __profc_ symbols: 0
+Simulator app binary ___llvm_profile symbols: 0
+libghostty-vt iOS arm64 static library: 12627688 bytes
+libghostty-vt iOS arm64 objects, summed: __TEXT 2111019 bytes, __DATA 97496 bytes
+[20:12:59] load average: { 3.83 25.56 27.28 }
+[20:16:42] run-bench.sh --clean sim memory exit 0: report: /tmp/termbench-out/memory/termbench-memory-swiftterm.json report: /tmp/termbench-out/memory/termbench-memory-swiftterm-metal.json report: /tmp/termbench-out/memory/termbench-memory-ghostty.json cleaned: uninstalled com.hexul.agents-sidebar.termbench, deleted /tmp/termbench-dd 
+[20:16:42] load average: { 2.74 13.77 21.74 }
+[20:16:42] after --clean: DerivedData gone, app uninstalled
+[20:16:44] Simulator deleted
+[20:17:09] mutant exit 0
+[20:17:09] load average: { 4.66 13.14 21.22 }
+[20:17:10] Simulators named termbench left: 0

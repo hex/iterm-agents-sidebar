@@ -14,6 +14,7 @@ LINKS_DIR = Path(os.path.expanduser("~/.claude/agents-sidebar-links"))
 EXPIRE_SECONDS = 30 * 60
 CLEAR_SECONDS = 10
 READY_SECONDS = 60
+READY_MAX = 256
 RESULT_MAX = 16_000
 LABEL_MAX = 60
 PROVIDERS = ("claude", "openai", "omp")
@@ -144,8 +145,9 @@ def write_drop(root, agent, payload, now, kind="ask"):
 
 
 def read_json(root, agent, name):
-    """A JSON object from the agent's folder, or None when it is absent, not yet whole, not a plain file, or over
-    MARKER_MAX: a file an agent wrote is read without following a link and without trusting its size."""
+    """A JSON object from the agent's folder, or None when it is absent, not yet whole, not a plain file, over
+    MARKER_MAX, or nested deeper than json.loads recurses: a file an agent wrote is read without following a link
+    and without trusting its size or its shape."""
     try:
         folder = session_dir(root, agent)
         descriptor = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -157,8 +159,11 @@ def read_json(root, agent, name):
         return None
     with os.fdopen(descriptor, "rb") as f:
         try:
-            value = json.loads(f.read().decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            data = f.read(MARKER_MAX + 1)
+            if len(data) > MARKER_MAX:
+                return None
+            value = json.loads(data.decode("utf-8"))
+        except (OSError, ValueError, RecursionError):
             return None
     return value if isinstance(value, dict) else None
 
@@ -178,14 +183,36 @@ def oversized(root, agent, kind, link_id):
 
 
 def is_ready(root, agent, now):
-    """A Claude mod rewrites `ready` each second while it runs; older Claude Code never writes it."""
+    """A Claude mod rewrites `ready` each second while it runs; older Claude Code never writes it. Read as
+    read_json reads a file: without following a link or waiting on a pipe, and only a plain file of at most
+    READY_MAX bytes."""
     try:
-        path = session_dir(root, agent) / "ready"
-        info = path.lstat()
-        value = path.read_text(encoding="utf-8").strip()
-    except (Refused, OSError, UnicodeDecodeError):
+        descriptor = os.open(session_dir(root, agent) / "ready", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (Refused, OSError):
         return False
-    return stat.S_ISREG(info.st_mode) and now - info.st_mtime <= READY_SECONDS and value == agent
+    info = os.fstat(descriptor)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > READY_MAX:
+        os.close(descriptor)
+        return False
+    with os.fdopen(descriptor, "rb") as f:
+        try:
+            value = f.read(READY_MAX).decode("utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            return False
+    return now - info.st_mtime <= READY_SECONDS and value == agent
+
+
+def draft_state(root, agent, now):
+    """What a Claude session's mod last said of its prompt box in draft.json -> "draft" while it holds unsent text,
+    "empty" when it holds none, or "unknown": no mod runs there (`ready` is not fresh), the mod has written no
+    report, or the report is not exactly {"draft": true} or {"draft": false}."""
+    if not is_ready(root, agent, now):
+        return "unknown"
+    report = read_json(root, agent, "draft.json")
+    # A bool by type: 1 and 0 equal True and False.
+    if report is None or set(report) != {"draft"} or not isinstance(report["draft"], bool):
+        return "unknown"
+    return "draft" if report["draft"] else "empty"
 
 
 def clear(root, agent, link_id):

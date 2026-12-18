@@ -18,7 +18,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from sidebar import Server, Sidebar, heartbeat_frame, sse_frame, write_endpoint
+from http_wire import sse_frame
+from sidebar import Server, Sidebar, heartbeat_frame, write_endpoint
 
 TOKEN = "wait-cli-token-not-a-real-secret"
 CLI = ROOT / "agents-sidebar"
@@ -263,11 +264,16 @@ async def test_a_timeout_holds_while_the_daemon_takes_the_connection_and_never_a
         assert await finish(process, within=4) == (1, "", "agents-sidebar: timed out after 1 s for AAAA-1\n")
 
 
+#: argparse's list of the choices, in the words of the Python the command runs on (this test's own): measured
+#: quoted on 3.11.14, bare on 3.12.16 and 3.14.0.
+UNTIL_CHOICES = ("(choose from working, blocked, idle, done, unknown, exited)" if sys.version_info >= (3, 12)
+                 else "(choose from 'working', 'blocked', 'idle', 'done', 'unknown', 'exited')")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arguments, complaint", [
     (["wait", "AAAA-1", "--until", "finished"],
-     "argument --until: invalid choice: 'finished' "
-     "(choose from 'working', 'blocked', 'idle', 'done', 'unknown', 'exited')"),
+     "argument --until: invalid choice: 'finished' " + UNTIL_CHOICES),
     (["wait", "AAAA-1", "--timeout", "-1"], "argument --timeout: -1 is not a number of seconds above 0"),
     (["wait", "AAAA-1", "--timeout", "nan"], "argument --timeout: nan is not a number of seconds above 0"),
     (["wait"], "the following arguments are required: target"),

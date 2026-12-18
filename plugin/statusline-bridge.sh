@@ -62,7 +62,7 @@ publish() {
     local pid="$PPID"
     case "$pid" in ''|*[!0-9]*) return 0 ;; esac
     case "$input" in "{"*) ;; *) return 0 ;; esac
-    [ -d "$STATUS_DIR" ] || mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
+    [ -d "$STATUS_DIR" ] || mkdir -m 700 -p "$STATUS_DIR" 2>/dev/null || return 0
 
     # Written whole and moved into place: the sidebar reads this file on a
     # timer and must never catch a half-written one.

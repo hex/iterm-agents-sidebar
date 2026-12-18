@@ -8,9 +8,8 @@ above is what iTerm2 parses to pick an interpreter -- it resolves
 `iterm2env-3.10` from it -- so do not drop the version.
 """
 import asyncio
-import base64
 import datetime
-import hashlib
+import errno
 import hmac
 import json
 import math
@@ -20,11 +19,16 @@ import secrets
 import select
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import unicodedata
+from collections import deque
+from dataclasses import asdict, dataclass
+from enum import Enum
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -34,18 +38,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import accounts  # noqa: E402
 import activity  # noqa: E402
-import api_fallback  # noqa: E402
 import alerts  # noqa: E402
 import codex  # noqa: E402
+import command_use  # noqa: E402
 import context_usage  # noqa: E402
+from http_wire import (LIVE_CLOSE, LIVE_PING, LIVE_PONG, REQUEST_HEAD_LIMIT,  # noqa: E402
+                       RequestClosed, RequestRefused, live_accept, live_message, read_live_frame,
+                       read_request, sse_frame, status_line)
+import layout  # noqa: E402
 import links  # noqa: E402
 import omp  # noqa: E402
 import partners  # noqa: E402
 import past  # noqa: E402
+import phone_link  # noqa: E402
+import phone_network  # noqa: E402
+import phone_photo  # noqa: E402
 import ports  # noqa: E402
+import project_commands  # noqa: E402
 import remote  # noqa: E402
 import schedules  # noqa: E402
-from sidebar_rules import (connection_refusal, prompt_refusal, remote_key_refusal,  # noqa: E402
+from sidebar_rules import (VIM_NORMAL, connection_refusal, prompt_refusal, remote_key_refusal,  # noqa: E402
                            remote_question_refusal, typing_refusal)
 import sound  # noqa: E402
 import marks  # noqa: E402
@@ -53,6 +65,7 @@ import statusline  # noqa: E402
 import tabcolour  # noqa: E402
 import tabstatus  # noqa: E402
 import tabunderline  # noqa: E402
+import tailscale_cli  # noqa: E402
 import update  # noqa: E402
 
 #: Where the `cs` tool keeps its managed sessions. A terminal sitting anywhere
@@ -73,6 +86,9 @@ AGENT_TITLE_MARKER = "\u2733"
 #: pid, or with tools or background tasks the hook itself counts as open,
 #: never ages: nothing fires while a session waits on those.
 WORKING_GOES_STALE_AFTER = 300
+
+#: Seconds for Codex's reviewer to rule before an open gate reads as waiting on you.
+CODEX_REVIEW_HOLD = 12
 
 #: How long a resume typed into a pane holds its button down while nothing
 #: reports and the pane is back at the shell it was typed at: long enough for
@@ -115,9 +131,6 @@ VERBS = ("focus", "send", "close",
 
 #: What the page may do with accounts. Nothing here removes one.
 ACCOUNT_OPS = ("add", "switch", "rename", "read")
-API_FALLBACK_OPS = ("not_now", "save_key", "forget_key", "set_cap")
-#: The ops that act on one stored account's key, named by its account_id.
-API_FALLBACK_KEY_OPS = ("save_key", "forget_key", "set_cap")
 
 #: Settings live in a file, not in the page. The daemon takes an ephemeral
 #: port, so the page's origin changes on every restart and anything stored
@@ -182,10 +195,6 @@ DEFAULT_SETTINGS = {
     "notify_done": True,
     # Leave an account that is filling up, without being asked.
     "auto_switch": False,
-    # When every account is full, run the Claude sessions on API credits
-    # through apiKeyHelper, until an account has room. Each account's key and
-    # its spend cap live with the account, in its store.
-    "api_fallback": False,
     "context_threshold": 40,
     # A session tree at or over either reads as heavy: percent of one core,
     # and gigabytes resident.
@@ -220,6 +229,9 @@ DEFAULT_SETTINGS = {
     "limits_folded": False,
     # The History fold's tab last shown, the one the fold opens on.
     "history_tab": "sessions",
+    # History's Activity counts cache reads in its tokens; off, it leaves
+    # them out, as most of every week's tokens are the conversation read again.
+    "activity_cache": False,
     # Settings cards whose bodies stay closed across panel restarts.
     "sheet_folds": ["on_card"],
     # A multiplier on the stylesheet's own sizes, so 1.0 means "as designed".
@@ -243,17 +255,29 @@ DEFAULT_SETTINGS = {
     # Experimental: dragging a card onto another links the two. Off, nothing
     # is linked and a link already made ends.
     "links": False,
-    # Experimental: after the panel switches accounts, Claude sessions that had
-    # Remote Control on get it back once idle.
-    "keep_remote": False,
     # Experimental: each agent card shows its project's commits per day for
-    # twelve weeks. Off, git is never asked.
+    # twelve weeks. Off, no card asks git; History's Activity still does.
     "commit_heatmap": False,
     # Experimental: a new Codex session is handed the project's Claude Code
     # memory index, and OpenAI receives it with the session. Off, the Codex
     # hook reads none.
     "codex_memory_note": False,
+    # Experimental: a Claude Code card offers its project's own slash commands, read from the project's
+    # .claude/commands and .claude/skills: in its menu, as chips on the card, both, or off, when no
+    # project is read.
+    "project_commands": "both",
+    # Experimental: the owner's paired iPhone reaches this panel over the tailnet. Off, nothing listens
+    # beyond 127.0.0.1 and Tailscale is never asked.
+    "phone_access": False,
+    # The local networks the owner turned on for mobile access, each known by its router's hardware and IP
+    # address, with when it was turned on: [{"hardware", "router", "since"}]. Only the Mac's own page changes it.
+    "phone_networks": [],
 }
+
+#: The settings that change what a session card shows, which every frame carries so a phone draws its cards as
+#: the panel does. Named one by one: the rest of the settings never reach a phone this way.
+CARD_SETTINGS = ("context_threshold", "show_branch", "show_model", "show_task", "show_task_activity",
+                 "show_task_age", "show_task_bar", "show_agents", "finished_wash")
 
 #: (low, high) for the values that are numbers.
 SETTING_RANGES = {"volume": (0.0, 1.0), "context_threshold": (0, 100),
@@ -277,7 +301,8 @@ SETTING_CHOICES = {"provider_mark": ("tag", "corner", "groups", "off"),
                    "shell_font": ("system", "mono", "terminal"),
                    "card_style": ("cards", "hairlines", "air", "inset", "outlines", "serenity"),
                    "card_anatomy": ("task", "name"),
-                   "history_tab": ("sessions", "activity")}
+                   "history_tab": ("sessions", "activity"),
+                   "project_commands": ("off", "menu", "card", "both")}
 
 
 def _clean(settings):
@@ -287,6 +312,11 @@ def _clean(settings):
         if key not in settings:
             continue
         value = settings[key]
+        if key == "phone_networks":
+            if isinstance(value, list):
+                kept = [item for item in value if phone_network.turned_on(item) is not None]
+                out[key] = [entry.wire() for entry in phone_network.turned_on_list(kept)]
+            continue
         if isinstance(default, list):
             if isinstance(value, list):
                 names = [name for name in value if isinstance(name, str) and name]
@@ -300,7 +330,7 @@ def _clean(settings):
         else:
             try:
                 value = type(default)(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             low, high = SETTING_RANGES[key]
             out[key] = max(low, min(high, value))
@@ -326,15 +356,60 @@ def load_settings(path=None):
     return _clean(stored)
 
 
+#: Held by each load-merge-replace of the settings file, so no two interleave and one's write never undoes another's.
+#: Reentrant, so a route that reads and changes a value holds it across its own save_settings.
+SETTINGS_LOCK = threading.RLock()
+
+
 def save_settings(changes, path=None):
-    """Merge `changes` over what is stored and write it back. -> the result."""
+    """Merge `changes` over what is stored and write it back. -> the result.
+
+    Written beside and renamed over, so a save that fails part way raises and leaves the stored sheet as it
+    was, and a reader gets the old sheet or the new one, never half of one. A sheet that is a link to a file
+    kept elsewhere stays one: the file it names is the one staged beside and renamed over. Holds SETTINGS_LOCK
+    from the read to the rename.
+    """
+    with SETTINGS_LOCK:
+        return _merge_and_replace(changes, path)
+
+
+def _unreadable_phone_networks(path):
+    """phone_networks as the settings file holds it, in a list of one, when the gateway cannot read it; None when
+    it can or the file holds none."""
+    try:
+        stored = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict) or "phone_networks" not in stored:
+        return None
+    value = stored["phone_networks"]
+    return None if phone_network.turned_on_list(value) is not None else [value]
+
+
+def _merge_and_replace(changes, path):
     path = Path(path or SETTINGS_FILE)
     merged = _clean({**load_settings(path), **(changes or {})})
+    written = merged
+    unreadable = _unreadable_phone_networks(path)
+    if unreadable is not None and "phone_networks" not in (changes or {}):
+        # Written back as stored: the gateway names a list it cannot read on the row until the owner fixes it, and a
+        # save of another setting that wrote it cleaned would drop what it could not read without a word. The caller
+        # gets it cleaned, as load_settings gives it.
+        written = {**merged, "phone_networks": unreadable[0]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = path.resolve()
+    staged = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
+    # O_EXCL after the unlink: a leftover of a run that died mid-save is never written through.
+    staged.unlink(missing_ok=True)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(merged, indent=1), encoding="utf-8")
-    except OSError:
-        pass
+        with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
+            out.write(json.dumps(written, indent=1))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
     return merged
 
 #: Permanent. iterm2.tool exposes no unregister, so a tool identifier used
@@ -365,7 +440,7 @@ def write_private(path, payload):
     new one, never half of one.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staged = path.with_name(f"{path.name}.{os.getpid()}")
     # O_EXCL: a leftover from a run that died mid-write keeps its own mode.
     staged.unlink(missing_ok=True)
@@ -415,7 +490,7 @@ def switch_log_line(event):
 NOTICE_BUTTONS = 4
 
 
-def notify_argv(app, session_id, name, kind, question, remote=False, refusal=None):
+def notify_argv(app, session_id, name, kind, question, remote=False, refusal=None, not_answered=None):
     """agents-notifier's argv for one moment, or None for a moment we skip.
 
     `kind` is a key of NOTIFY_MESSAGES, or "clear" to take a standing notice
@@ -428,7 +503,9 @@ def notify_argv(app, session_id, name, kind, question, remote=False, refusal=Non
     A session on another machine (`remote`) gets no reply field: a reply is a
     typed line, and only single keys are typed into a remote pane. One the
     daemon would type no key into now (`refusal`, the card's own reason) gets
-    no buttons either, as its card offers none.
+    no buttons either, as its card offers none. One posted because a button's
+    keys were not typed (`not_answered`, the reason) says so in the card's
+    words and offers nothing to press.
     """
     exe = str(Path(app) / "Contents" / "MacOS" / "agents-notifier")
     if kind == "clear":
@@ -440,6 +517,8 @@ def notify_argv(app, session_id, name, kind, question, remote=False, refusal=Non
             # The sender titles an empty string with its own name, which is
             # not what this is about.
             "--title", name or "Session"]
+    if not_answered:
+        return argv + ["--body", f"not answered: {not_answered}"]
     if kind == "done":
         return argv + ["--body", body] + ([] if remote else ["--reply", "Next prompt"])
     if question and "options" in question:
@@ -519,20 +598,57 @@ GATE_KEYS = {None: {"yes": "1", "no": "\x1b"}, "claude": {"yes": "1", "no": "\x1
              "openai": {"yes": "y", "no": "\x1b"}}
 
 
+#: The kinds of answer refusal, each a 409's "code", which a client acts on: its "error" words are for people.
+ANSWER_REFUSALS = ("malformed", "not_on_card", "no_question", "no_gate", "no_gate_id", "not_yes_or_no", "replaced",
+                   "answered", "wrong_step", "not_an_option", "remote_pane", "tmux_synchronized", "tmux_unread",
+                   "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered")
+
+
+@dataclass(frozen=True)
+class AnswerRefused:
+    """Why a click on a card's answer button, or any other typing (type_keys), did not type all its keys: its kind,
+    one of ANSWER_REFUSALS, the words its client shows, and how many of the keys are in the pane: none when the daemon
+    refused the click, so the card may offer it again."""
+    code: str
+    reason: str
+    typed: int = 0
+    #: For a click on the wrong step of a set, the step it waits on: the set's length for its Submit step.
+    step: int | None = None
+
+    def __post_init__(self):
+        if self.code not in ANSWER_REFUSALS:
+            raise ValueError(f"answer refusal {self.code!r} ({self.reason!r}) is not one of {ANSWER_REFUSALS}")
+
+
+MALFORMED_ANSWER = AnswerRefused("malformed", "malformed answer")
+NO_QUESTION = AnswerRefused("no_question", "no question is waiting")
+ANSWERED_FROM_CARD = AnswerRefused("answered", "already answered from the card")
+DRAFT_HELD = AnswerRefused(
+    "draft", "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)")
+TMUX_SYNCHRONIZED = AnswerRefused("tmux_synchronized",
+                                  "tmux would copy the keys to every pane of its window: synchronize-panes is on")
+
+
 def gate_keys(request, standing, answered, provider):
-    """A click on a gate card's Yes or No -> the key to type, or None.
+    """A click on a gate card's Yes or No -> the key to type, or AnswerRefused.
 
     Typed only onto the gate the button was drawn for, named by the id the
     hook gave it, and only once while it stands.
     """
     keys = GATE_KEYS.get(provider)
-    if keys is None or request.get("gate") not in keys:
-        return None
+    if keys is None:
+        return AnswerRefused("not_on_card", "the panel knows no keys for this agent's prompts")
+    if not isinstance(request["gate"], str):
+        return MALFORMED_ANSWER
+    if request["gate"] not in keys:
+        return AnswerRefused("not_yes_or_no", "a permission prompt takes yes or no")
     gate = standing.get("id")
-    if not isinstance(gate, str) or request.get("id") != gate:
-        return None
+    if not isinstance(gate, str):
+        return AnswerRefused("no_gate_id", "the permission prompt carries no id")
+    if request.get("id") != gate:
+        return AnswerRefused("replaced", "another permission prompt stands now")
     if _typed(standing, answered):
-        return None
+        return ANSWERED_FROM_CARD
     return keys[request["gate"]]
 
 
@@ -582,7 +698,13 @@ def ticked_keys(pick, options, lone):
 
 
 def answer_keys(text, standing, answered, provider=None):
-    """A click on a card's answer button -> the keys to type, or None.
+    """answer_click's keys, or None where it refuses the click."""
+    keys = answer_click(text, standing, answered, provider)
+    return None if isinstance(keys, AnswerRefused) else keys
+
+
+def answer_click(text, standing, answered, provider=None):
+    """A click on a card's answer button -> the keys to type, or AnswerRefused saying why none are.
 
     The page sends the option's number and the question it drew the button
     for; `standing` is the row's question now and `answered` what this
@@ -603,42 +725,49 @@ def answer_keys(text, standing, answered, provider=None):
     Claude Code's and Codex's prompts.
     """
     if provider == "omp":
-        return None
+        return AnswerRefused("not_on_card", "omp draws its own prompts: answer in its pane")
     try:
         request = json.loads(text)
     except (ValueError, TypeError):
-        return None
-    if not isinstance(request, dict) or not isinstance(standing, dict):
-        return None
+        return MALFORMED_ANSWER
+    if not isinstance(request, dict):
+        return MALFORMED_ANSWER
+    if not isinstance(standing, dict):
+        return NO_QUESTION
     if "gate" in request:
-        key = gate_keys(request, standing, answered, provider) if "tool" in standing else None
-        return [key] if key else None
+        if "tool" not in standing:
+            return AnswerRefused("no_gate", "no permission prompt is waiting")
+        key = gate_keys(request, standing, answered, provider)
+        return key if isinstance(key, AnswerRefused) else [key]
     try:
         pick, meant = request["pick"], request["question"]
     except KeyError:
-        return None
+        return MALFORMED_ANSWER
     if "options" not in standing:
-        return None
+        return NO_QUESTION
     if meant != standing.get("question"):
-        return None
+        return AnswerRefused("replaced", "another question stands now")
     questions = standing.get("set") or [standing]
     typed = _typed(standing, answered)
     if typed > len(questions) or (typed == len(questions) and "set" not in standing):
-        return None
-    if "set" in standing and request.get("step") != (typed if typed < len(questions) else "submit"):
-        return None
+        return ANSWERED_FROM_CARD
+    expected = typed if typed < len(questions) else "submit"
+    if "set" in standing and request.get("step") != expected:
+        return AnswerRefused("wrong_step", f"wrong step: the set waits on step {expected}", step=typed)
     # The arrows, Tab and the ticks were measured on Claude Code only:
     # another agent's card types its one pick and takes no ticks.
     measured = provider in (None, "claude")
     asked = questions[typed] if typed < len(questions) else {"options": ["Submit answers"]}
+    if asked.get("multi") and not measured:
+        return AnswerRefused("not_on_card", "the panel ticks no boxes in this agent's prompts: answer in its pane")
     if asked.get("multi"):
-        keys = ticked_keys(pick, asked["options"], "set" not in standing) if measured else None
+        keys = ticked_keys(pick, asked["options"], "set" not in standing)
     elif type(pick) is not int or not 1 <= pick <= len(asked["options"]):
         keys = None
     else:
         keys = option_keys(asked, pick) if measured else [str(pick)]
     if not keys:
-        return None
+        return AnswerRefused("not_an_option", "not one of the question's options")
     return at_step(questions, typed) + keys if measured else keys
 
 
@@ -654,6 +783,142 @@ def prompt_refusal_in(snapshot, session_id):
     if row is None and find_row(snapshot, session_id) is not None:
         return "no agent runs there"
     return prompt_refusal(row)
+
+
+def photo_refusal_in(snapshot, session_id):
+    """Why a phone's photo may not be typed into that session's row in `snapshot`, which lists it, or None.
+
+    The path names a file on this Mac, so a remote agent would get a path to
+    nothing there. What `@` does in Codex or omp is unmeasured, so a photo
+    reaches Claude Code alone. Past those, a photo is a prompt's start and
+    takes prompt_refusal's rules.
+    """
+    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
+    row = find_row(agents, session_id)
+    if row is None:
+        return "no agent runs there"
+    if row.get("host"):
+        return f"the photo stays on this Mac; {row['host']} cannot read it"
+    if row.get("provider") not in (None, "claude"):
+        return "a photo reaches only a Claude Code session"
+    return prompt_refusal(row)
+
+
+SHOT_LIMIT = 16
+SHOT_TOOLS = ("mcp__agents-sidebar__mark_photo",)
+
+
+def shot_ready(root, conversation, now):
+    """Even a build without shot tools needs a marker from a mod that files camera replies."""
+    if not links.is_ready(root, conversation, now):
+        return False
+    marker = links.read_json(root, conversation, "shot-tools.json")
+    if not marker or "refused" in marker or marker.get("session", conversation) != conversation:
+        return False
+    tools = marker.get("tools")
+    return (isinstance(tools, list) and all(isinstance(name, str) for name in tools)
+            and all(name in tools for name in SHOT_TOOLS))
+
+
+def read_shots(root, conversation, typed, *, include_turn=False):
+    """A conversation's newest shots in file order, limited to paths typed into this pane. Turn ids stay local."""
+    data = links.read_json(root, conversation, "shots.json")
+    if not data or not isinstance(data.get("shots"), list):
+        return []
+    shots = []
+    for entry in data["shots"]:
+        if not isinstance(entry, dict):
+            continue
+        name, state, at = entry.get("photo"), entry.get("state"), entry.get("at")
+        if not isinstance(name, str) or not phone_photo.NAME.fullmatch(name) or name not in typed:
+            continue
+        if state not in ("working", "answered", "stopped", "queued") or not isinstance(entry.get("turn"), str):
+            continue
+        # Comparing directly rejects NaN and infinity without converting a huge integer to a float.
+        if type(at) not in (int, float) or not 0 <= at <= 4_102_444_800:
+            continue
+        if "reason" not in entry:
+            continue
+        reason = entry["reason"]
+        if isinstance(reason, str):
+            reason = "".join(c for c in reason if unicodedata.category(c) not in ("Cc", "Cs"))[:120]
+        elif reason is not None:
+            continue
+        shots.append({"photo": name, "state": state, "at": at, "reason": reason})
+        if include_turn:
+            shots[-1]["turn"] = entry["turn"]
+        if len(shots) == SHOT_LIMIT:
+            break
+    return shots
+
+
+def shot_mark(mark):
+    """Keep only the fields the phone draws. Bound each coordinate before adding even a pair of them."""
+    def unit(n):
+        return type(n) in (int, float) and 0 <= n <= 1
+
+    if not isinstance(mark, dict):
+        return None
+    kind = mark.get("kind")
+    result = {"kind": kind}
+    if kind == "arrow":
+        for key in ("from", "to"):
+            point = mark.get(key)
+            if not isinstance(point, list) or len(point) != 2 or not all(map(unit, point)):
+                return None
+            result[key] = point
+    elif kind in ("box", "ring", "label"):
+        x, y = mark.get("x"), mark.get("y")
+        if not unit(x) or not unit(y):
+            return None
+        result.update(x=x, y=y)
+        if kind != "label":
+            w, h = mark.get("w"), mark.get("h")
+            if not unit(w) or not unit(h) or not w or not h or x + w > 1 or y + h > 1:
+                return None
+            result.update(w=w, h=h)
+    else:
+        return None
+    if kind == "label" or "label" in mark:
+        key = "text" if kind == "label" else "label"
+        label = mark.get(key)
+        if not isinstance(label, str):
+            return None
+        label = "".join(c for c in label if unicodedata.category(c) not in ("Cc", "Cs")
+                        and not "\u202a" <= c <= "\u202e" and not "\u2066" <= c <= "\u2069").strip()
+        if not 1 <= len(label) <= 40:
+            return None
+        result[key] = label
+    return result
+
+
+def read_shot_reply(root, conversation, typed, name):
+    """Recheck the index on disk: a resubmit may have overtaken the frame, leaving an earlier turn's file."""
+    entries = read_shots(root, conversation, typed, include_turn=True)
+    shot = next((entry for entry in entries if entry["photo"] == name), None)
+    if shot is None:
+        return 404, {"error": "no such shot"}
+    pending = 404, {"error": "the shot has no answer yet"}
+    if shot["state"] != "answered":
+        return pending
+    stem = name[:-4]
+    answer = links.read_marker(root, conversation, "shot", stem)
+    if answer is None:
+        if links.oversized(root, conversation, "shot", stem):
+            return 422, {"error": "the answer is too long to read"}
+        return pending
+    text, cut, marks = answer.get("text"), answer.get("cut"), answer.get("marks")
+    if (answer.get("turn") != shot["turn"] or answer.get("photo") != name
+            or not isinstance(text, str) or not isinstance(cut, bool) or not isinstance(marks, list)):
+        return pending
+    text = "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))
+    valid = []
+    for mark in marks:
+        if (checked := shot_mark(mark)) is not None:
+            valid.append(checked)
+            if len(valid) == 16:
+                break
+    return 200, {"text": text[:16000], "cut": cut or len(text) > 16000, "marks": valid}
 
 
 def still_answered(answered, snapshot):
@@ -774,6 +1039,17 @@ def find_row(snapshot, session_id):
     return None
 
 
+def standing_question(row):
+    # A row can keep its question once the wait is over: a Codex prompt
+    # seen answered, an agent that exited while asking.
+    return row.get("question") if row and row.get("state") == "blocked" else None
+
+
+def checks_draft(row, verb):
+    """A new prompt can join unsent text even after a turn ends. Raw keys answer a prompt only while blocked."""
+    return bool(row) and row.get("provider") in (None, "claude") and (verb == "prompt" or row.get("state") == "blocked")
+
+
 def row_label(snapshot, session_id):
     """What the panel calls that session, or "" when it does not list it.
 
@@ -869,7 +1145,7 @@ def notify_wanted(kind, session_id, active, app_active):
 
 
 #: The profile fields that define a hotkey window's hotkey.
-HOTKEY_FIELDS = ["Name", "Has Hotkey", "HotKey Key Code", "HotKey Modifier Flags"]
+HOTKEY_FIELDS = ["Name", "Has Hotkey", "HotKey Key Code", "HotKey Modifier Flags", "HotKey Window AutoHides"]
 
 #: NSEvent modifier flag bits, in the order System Events lists them.
 HOTKEY_MODIFIERS = [(1 << 17, "shift down"), (1 << 18, "control down"),
@@ -877,8 +1153,8 @@ HOTKEY_MODIFIERS = [(1 << 17, "shift down"), (1 << 18, "control down"),
 
 
 def hotkey_summon(profiles):
-    """The osascript argv that presses the hotkey of the first profile that
-    has one, or None when no profile does.
+    """The osascript argv for a profile's hotkey, or None if it has no
+    key to press or the profile says its window stays visible on resign.
 
     A hidden hotkey window answers to nothing the API offers -- activating the
     app, the window or the session leaves it hidden, and AppleScript does not
@@ -888,6 +1164,8 @@ def hotkey_summon(profiles):
     for profile in profiles:
         if not profile.get("Has Hotkey") or not profile.get("HotKey Key Code"):
             continue
+        if "HotKey Window AutoHides" in profile and not profile["HotKey Window AutoHides"]:
+            return None
         flags = profile.get("HotKey Modifier Flags") or 0
         held = ", ".join(word for bit, word in HOTKEY_MODIFIERS if flags & bit)
         return ["osascript", "-e",
@@ -1211,9 +1489,11 @@ def band(rows, unseen, by_provider):
     a session does moves a card: a card that wants the eyes is lifted to
     where they land, and sinks back when they have. "Finished first" off
     keeps the promise whole. A lifted lead wears its tier as `band` and
-    sheds the attention order's bucket and rest, which no longer describe
-    its place. With the provider groups on, the band runs inside each
-    group, so no card crosses a provider heading.
+    sheds the attention order's rest. In that order a finished lead's group
+    becomes "done", which the page heads above Working; a blocked lead
+    sheds its group and sits above every head. With the provider groups
+    on, the band runs inside each group, so no card crosses a provider
+    heading.
     """
     def tier(block):
         # Any card of the block speaks for it: the lead, a docked worktree
@@ -1233,8 +1513,11 @@ def band(rows, unseen, by_provider):
             place = tier(block)
             if place is not None:
                 block[0]["band"] = place
-                block[0].pop("bucket", None)
                 block[0].pop("rested", None)
+                if place == "finished" and "bucket" in block[0]:
+                    block[0]["bucket"] = "done"
+                else:
+                    block[0].pop("bucket", None)
         return lifted
 
     runs = []
@@ -1387,6 +1670,10 @@ def snapshot(sessions, order="terminal", group_by_provider=False, now=None, hand
         # $ITERM_SESSION_ID is whatever the tmux server was started with.
         if session.get("tty"):
             row["tty"] = session["tty"]
+        # What a phone opens a terminal on (spec decision 6): only a pane of this Mac's own tmux server.
+        if session.get("tmux_pane"):
+            row["tmux_pane"] = session["tmux_pane"]
+            row["tmux_socket"] = session["tmux_socket"]
         if kind == "agent":
             # Claude rows are the page's unmarked default; others name themselves.
             if session.get("provider") not in (None, "claude"):
@@ -1411,6 +1698,9 @@ def snapshot(sessions, order="terminal", group_by_provider=False, now=None, hand
                 row["topic"] = session["topic"]
             if session.get("in_front"):
                 row["in_front"] = session["in_front"]
+            # Claude Code's vim mode, from its statusline: in NORMAL mode typed text runs as vim commands.
+            if session.get("vim"):
+                row["vim"] = session["vim"]
             if session.get("remote_refusal"):
                 row["remote_refusal"] = session["remote_refusal"]
             # At rest the agent's last stated intent still stands, and on a
@@ -1464,6 +1754,8 @@ def snapshot(sessions, order="terminal", group_by_provider=False, now=None, hand
             # A nested row works in its parent's project, whose card shows it.
             if session.get("commits") and not child:
                 row["commits"] = session["commits"]
+            if session.get("commands") and not child:
+                row["commands"] = session["commands"]
         if session.get("branch"):
             row["branch"] = session["branch"]
         # Any row can be on another machine: an agent's, or a shell in a tmux server there.
@@ -1506,6 +1798,7 @@ def snapshot(sessions, order="terminal", group_by_provider=False, now=None, hand
         rows["agent"].remove(row)
         row["depth"] = 1
         row.pop("commits", None)
+        row.pop("commands", None)
         at = rows["agent"].index(lead) + 1
         while at < len(rows["agent"]) and rows["agent"][at]["depth"]:
             at += 1
@@ -1743,7 +2036,7 @@ def resume_command(path, provider, conversation):
     if not path or not isinstance(conversation, str) or not CONVERSATION_ID.fullmatch(conversation):
         return None
     if provider == "claude":
-        return CS_RESUME if os.path.isdir(os.path.join(path, ".cs")) else f"claude --resume {conversation}"
+        return CS_RESUME if past.cs_session(path) else f"claude --resume {conversation}"
     if provider == "openai":
         return f"codex resume {conversation}"
     return None
@@ -1788,6 +2081,29 @@ def conversation_saved(provider, conversation, transcript_path, projects=CLAUDE_
     if provider == "openai":
         return bool(transcript_path) and os.path.isfile(transcript_path)
     return any(Path(projects).glob(f"*/{conversation}.jsonl"))
+
+
+def transcript_saved(provider, conversation):
+    """Has the conversation a transcript to resume from? Codex's is found by its id, for a pane layout.json
+    kept, which names no rollout."""
+    rollout = codex.rollout_of(conversation) if provider == "openai" else None
+    return conversation_saved(provider, conversation, rollout)
+
+
+def directory_profile(path):
+    """Open a login shell in `path` even if the default profile runs a command. The directory never crosses a shell."""
+    import iterm2
+    profile = iterm2.LocalWriteOnlyProfile()
+    profile.set_use_custom_command("No")
+    profile.set_initial_directory_mode(iterm2.profile.InitialWorkingDirectory.INITIAL_WORKING_DIRECTORY_CUSTOM)
+    profile.set_custom_directory(path)
+    return profile
+
+
+#: Reads every display's frame through AppKit, in the points and from the origin iTerm2 gives a window's frame.
+SCREENS_PROGRAM = """ObjC.import('AppKit');
+JSON.stringify(ObjC.unwrap($.NSScreen.screens).map(s => [s.frame.origin.x, s.frame.origin.y, s.frame.size.width, s.frame.size.height]))"""
+SCREENS_TIMEOUT = 5
 
 
 def still_resuming(resuming, rows, now):
@@ -2185,6 +2501,15 @@ def read_process_listing():
         return ""
 
 
+def read_tty_listing(tty):
+    """The processes on one terminal, in read_process_listing's shape, or "" when ps cannot be run."""
+    try:
+        return subprocess.run(["/bin/ps", "-ww", "-t", tty, "-o", PROCESS_LISTING[3]], capture_output=True, text=True,
+                              timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def read_system():
     """Everything a rebuild learns from outside iTerm2, off one ps and one tmux."""
     listing = read_process_listing()
@@ -2265,9 +2590,14 @@ def program_in_front(pid, tty, groups, args):
     group, front, on = groups[pid]
     if on != tty or group == front:
         return None
+    return group_name(front, args)
+
+
+def group_name(group, args):
+    """What a process group runs, by its leader's command line in `args`, as a refusal names it."""
     # A group outlives its leader (`cat log | less` once cat exits), and then
     # nothing listed names it. A login shell's args are `-zsh`.
-    name = foreground_command(args.get(front, ""))
+    name = foreground_command(args.get(group, ""))
     return name.lstrip("-") if name else "another program"
 
 
@@ -2288,8 +2618,11 @@ def parse_tmux_panes(out):
 TMUX_TABLE_SECONDS = 1
 #: How long a tmux server that did not answer is left alone before it is asked again.
 TMUX_RETRY_SECONDS = 30
-#: One line per pane of a tmux server, its host first: what a connection is asked for.
-TMUX_TABLE_COMMAND = "list-panes -a -F '#{host_short} #{pane_id} #{pane_tty} #{pane_current_path}'"
+#: How long the answer at a tmux socket here, the pid of the server there or none, holds before it is asked again.
+TMUX_SOCKET_SECONDS = 30
+#: One line per pane of a tmux server, its host and its server's pid first: what a connection is asked for.
+TMUX_TABLE_COMMAND = ("list-panes -a -F "
+                      "'#{host_short} #{pid} #{socket_path} #{pane_id} #{pane_tty} #{pane_current_path}'")
 
 
 def local_host():
@@ -2297,25 +2630,48 @@ def local_host():
     return socket.gethostname().split(".")[0]
 
 
+#: One line of `#{pid} #{socket_path} #{pane_id} #{pane_tty} #{pane_current_path}`: the socket and the folder may
+#: hold spaces, and the pane id and its terminal between them have none.
+SERVER_PANE_LINE = re.compile(r"(?P<pid>[0-9]+) (?P<socket>.*?) (?P<pane>%[0-9]+ /dev/\S+ .*)")
+#: The most bytes a Unix socket's path holds on macOS (sockaddr_un.sun_path, its NUL included).
+SOCKET_PATH_LIMIT = 103
+
+
+def is_socket_path(value):
+    """Whether `value` can name a tmux server's socket for `-S`: an absolute
+    path short enough for a Unix socket's address, with no NUL."""
+    return (isinstance(value, str) and value.startswith("/") and "\x00" not in value
+            and len(value.encode()) <= SOCKET_PATH_LIMIT)
+
+
 def parse_tmux_table(out):
-    """A connection's answer to TMUX_TABLE_COMMAND -> {host, panes}. The host
-    is the first line's; every line of one server carries the same."""
-    host, rest = None, []
+    """A connection's answer to TMUX_TABLE_COMMAND -> {host, server, socket, panes}.
+    The host, the server's pid and its socket are the first line's; every
+    line of one server carries the same. A socket that could not be one here
+    (none, from a tmux too old to expand it) is None."""
+    host, server, socket_path, rest = None, None, None, []
     for line in out.splitlines():
-        name, _, pane = line.partition(" ")
-        if pane.startswith("%"):
-            host = host or plain(name, HOST_LIMIT)
-            rest.append(pane)
-    return {"host": host, "panes": parse_tmux_panes("\n".join(rest))}
+        name, _, fields = line.partition(" ")
+        found = SERVER_PANE_LINE.fullmatch(fields)
+        if found:
+            if host is None:
+                host, server = plain(name, HOST_LIMIT), int(found["pid"])
+                socket_path = found["socket"] if is_socket_path(found["socket"]) else None
+            rest.append(found["pane"])
+    return {"host": host, "server": server, "socket": socket_path, "panes": parse_tmux_panes("\n".join(rest))}
 
 
-def tmux_pane(connection_id, tables, number, here, local_panes):
+def tmux_pane(connection_id, tables, number, here, local_panes, servers_here):
     """What tmux knows of one session's pane, from the server its tab is on.
 
     Pane numbers start at zero on every server, so a number alone names a
-    pane only of the server on this machine. A pane of a server elsewhere
-    gives its folder and its host and is never paired with a local terminal;
-    a connection that could not be read leaves the pane to iTerm2.
+    pane only of one server: the local pane, with its `server`, comes only
+    from this machine's default server, matched by its pid. A second server
+    on this machine, one of `servers_here` (its socket and pid), gives its
+    own pane's terminal and folder. A pane of a server elsewhere, a machine
+    that shares this one's name included, gives its folder and its host and
+    is never paired with a local terminal; a connection that could not be
+    read leaves the pane to iTerm2.
     """
     if number is None:
         return {}
@@ -2324,13 +2680,143 @@ def tmux_pane(connection_id, tables, number, here, local_panes):
     table = tables.get(connection_id)
     if table is None:
         return {}
-    if table["host"] == here:
-        return local_panes.get(number) or {}
+    if table["host"] == here and (table["socket"], table["server"]) in servers_here:
+        local = local_panes.get(number)
+        if local is not None and local["server"] == table["server"]:
+            return local
+        return dict(table["panes"].get(number) or {})
     return {"path": (table["panes"].get(number) or {}).get("path"), "host": table["host"]}
 
 
+def local_tmux():
+    """The tmux this machine runs, or None."""
+    return next((path for path in TMUX_PATHS if os.path.exists(path)), None)
+
+
+def tmux_socket_folder():
+    """This user's own tmux folder, where tmux puts every socket it names
+    with `-L`: ${TMUX_TMPDIR:-/tmp}/tmux-<uid>, its base resolved as tmux
+    resolves it."""
+    return os.path.join(os.path.realpath(os.environ.get("TMUX_TMPDIR") or "/tmp"), f"tmux-{os.getuid()}")
+
+
+def own_tmux_socket(found, folder, uid):
+    """Whether these lstat results are a socket of this user's in a folder
+    of this user's that is closed to everyone else, as tmux keeps its own."""
+    return (stat.S_ISSOCK(found.st_mode) and found.st_uid == uid
+            and stat.S_ISDIR(folder.st_mode) and folder.st_uid == uid and stat.S_IMODE(folder.st_mode) == 0o700)
+
+
+def tmux_server_pid(socket_path):
+    """The pid of the tmux server that answers at `socket_path` on this
+    machine, or None when none does within TMUX_TABLE_SECONDS.
+
+    The socket comes from a tmux connection, which may be a machine elsewhere
+    that shares this one's name and names any path: only a socket in this
+    user's own tmux folder is asked, by a client that never starts a server
+    (`-N`) and is handed none of the daemon's environment, so never
+    iTerm2's cookie. It runs as a blocking call with a timeout, as a rebuild
+    runs in a thread: a socket that accepts and says nothing is given up on
+    at the limit, its client killed and reaped.
+    """
+    tmux, folder = local_tmux(), tmux_socket_folder()
+    if tmux is None or not is_socket_path(socket_path) or os.path.dirname(socket_path) != folder:
+        return None
+    try:
+        if not own_tmux_socket(os.lstat(socket_path), os.lstat(folder), os.getuid()):
+            return None
+        answer = subprocess.run([tmux, "-N", "-S", socket_path, "display-message", "-p", "#{pid}"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=TMUX_TABLE_SECONDS, env={"PATH": "/usr/bin:/bin"}).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return int(answer) if re.fullmatch(r"[0-9]+", answer) else None
+
+
 #: Where tmux lives; the daemon starts from iTerm2 without a login shell's PATH.
-TMUX_PATHS = ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux")
+TMUX_PATHS = ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/opt/local/bin/tmux", "/usr/bin/tmux")
+
+
+@dataclass(frozen=True)
+class IntegrationPane:
+    """A session that is pane %`pane` of iTerm2's tmux integration, on the connection `connection_id` (None when
+    its tab names none): iTerm2 types into it with tmux's send-keys, which copies each key to every pane of its
+    window while synchronize-panes is on."""
+    connection_id: str | None
+    pane: int
+
+
+@dataclass(frozen=True)
+class TmuxClient:
+    """A session whose terminal `tty` (/dev/ttysNNN) has a tmux client in front: what is typed there goes to the
+    pane that client shows, and from there to every pane of its window while synchronize-panes is on."""
+    tty: str
+
+
+class TmuxUnread(Exception):
+    """synchronize-panes could not be read for a session known to be in tmux; the words say why."""
+
+
+def tmux_seat(connection_id, number, job, tty):
+    """Where tmux puts a key typed into a session: the pane `number` iTerm2's tmux integration names for it on the
+    tab's connection, a TmuxClient when its foreground job `job` on terminal `tty` is tmux, or None outside tmux."""
+    if number is not None:
+        return IntegrationPane(connection_id, number)
+    if job and os.path.basename(job) == "tmux" and tty:
+        return TmuxClient(tty)
+    return None
+
+
+#: What tmux is asked of a pane: its id first, since a target it cannot find falls back to no pane, and that reads as
+#: "0" (measured on tmux 3.8). A format, not show-options -w: that misses an option set on the pane itself, and tmux
+#: copies keys by the pane's own value, inherited from its window when unset there.
+SYNC_FORMAT = "#{pane_id} #{synchronize-panes}"
+
+
+def parse_synchronized(answer, pane_id):
+    """tmux's answer to SYNC_FORMAT -> whether synchronize-panes is on for `pane_id`; TmuxUnread when it names
+    another pane or no value."""
+    pane, _, value = answer.strip().partition(" ")
+    if pane != pane_id or value not in ("0", "1"):
+        # The answer can come from a server on another machine: printable and clipped, as its host is.
+        raise TmuxUnread(f"tmux answered {plain(answer.strip(), HOST_LIMIT)!r} for {pane_id}")
+    return value == "1"
+
+
+def client_synchronized(tty):
+    """Whether tmux copies what is typed at the client on `tty` to every pane of the window it shows; TmuxUnread
+    when no tmux server of this user's lists that client.
+
+    Each server with a socket in this user's own tmux folder is asked, the
+    default one and every `-L` one, as tmux_server_pid asks one: a client
+    that never starts a server, handed none of the daemon's environment, given
+    up on at TMUX_TABLE_SECONDS. A server started with `-S` elsewhere is not
+    found, and its client's keys are refused. Blocks: run it off the loop.
+    """
+    tmux, folder = local_tmux(), tmux_socket_folder()
+    if tmux is None:
+        raise TmuxUnread(f"no tmux at any of {', '.join(TMUX_PATHS)}")
+    try:
+        names, folder_found = sorted(os.listdir(folder)), os.lstat(folder)
+    except OSError as error:
+        raise TmuxUnread(f"no tmux server of yours lists a client on {tty}: {folder}: {error.strerror}") from error
+    for name in names:
+        socket_path = os.path.join(folder, name)
+        try:
+            if not (is_socket_path(socket_path)
+                    and own_tmux_socket(os.lstat(socket_path), folder_found, os.getuid())):
+                continue
+            listed = subprocess.run(
+                [tmux, "-N", "-S", socket_path, "list-clients", "-F", "#{client_tty} " + SYNC_FORMAT],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TMUX_TABLE_SECONDS,
+                env={"PATH": "/usr/bin:/bin"}).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for line in listed.splitlines():
+            client, _, rest = line.partition(" ")
+            if client == tty:
+                return parse_synchronized(rest, rest.partition(" ")[0])
+    raise TmuxUnread(f"no tmux server of yours lists a client on {tty}")
 
 
 def read_tmux_panes(listing):
@@ -2343,20 +2829,28 @@ def read_tmux_panes(listing):
     holds knows what runs on its tty. One tmux listing per rebuild, however
     many panes there are.
     """
-    tmux = next((path for path in TMUX_PATHS if os.path.exists(path)), None)
+    tmux = local_tmux()
     if tmux is None:
         return {}
     try:
         panes = subprocess.run([tmux, "list-panes", "-a", "-F",
-                                "#{pane_id} #{pane_tty} #{pane_current_path}"],
+                                "#{pid} #{socket_path} #{pane_id} #{pane_tty} #{pane_current_path}"],
                                capture_output=True, text=True, timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     if not panes:
         return {}
+    server, socket_path, lines = None, None, []
+    for line in panes.splitlines():
+        found = SERVER_PANE_LINE.fullmatch(line)
+        if found:
+            server = int(found["pid"])
+            socket_path = found["socket"] if is_socket_path(found["socket"]) else None
+            lines.append(found["pane"])
     running = parse_foreground(listing)
-    return {number: {"job": running.get(pane["tty"]), "path": pane["path"], "tty": pane["tty"]}
-            for number, pane in parse_tmux_panes(panes).items()}
+    return {number: {"job": running.get(pane["tty"]), "path": pane["path"], "tty": pane["tty"], "server": server,
+                     "socket": socket_path}
+            for number, pane in parse_tmux_panes("\n".join(lines)).items()}
 
 
 def _reported_at(raw):
@@ -2603,8 +3097,12 @@ def remote_question(raw, question_raw):
     return question_shape(asked)
 
 
-def question_shape(asked):
+def question_shape(asked, local=False):
     """A question from another machine -> the one shape a card and a notice read, or None.
+
+    `local` reads this machine's own hook instead: its question is kept whole, with the fields only that hook
+    sends (a gate's `reason`, a question's `multi`, `more` and `set`), once every field a reader takes is
+    of the type it expects; one that is not makes it no question, as it does from another machine.
 
     Only what they read is kept, each part of the type they expect and no
     longer than the hook would have sent it. Anything else is no question:
@@ -2613,6 +3111,8 @@ def question_shape(asked):
     own verdict (side_by_side there), since only labels travel; it is kept
     only when true, as the hook sends it.
     """
+    if local:
+        return asked if _local_question_holds(asked) else None
     text = lambda key, limit: asked[key][:limit] if isinstance(asked.get(key), str) else None
     if "options" in asked:
         options, question = asked["options"], text("question", QUESTION_LIMIT)
@@ -2746,7 +3246,24 @@ def parse_question(raw):
         asked = json.loads(raw).get("question")
     except (ValueError, TypeError, AttributeError):
         return None
-    return asked if isinstance(asked, dict) else None
+    return question_shape(asked, local=True) if isinstance(asked, dict) else None
+
+
+def _local_question_holds(asked, in_set=False):
+    """Whether every field of a local question that a reader takes has the type it expects."""
+    texts = lambda *keys: all(isinstance(asked.get(key, ""), str) for key in keys)
+    if "options" not in asked:
+        return isinstance(asked.get("tool"), str) and texts("summary", "id", "reason")
+    options = asked["options"]
+    more, steps = asked.get("more", 0), asked.get("set")
+    # A question Claude Code asks with no options arrives with an empty list, and its text still stands.
+    return (texts("header", "question") and isinstance(options, list)
+            and all(isinstance(option, str) for option in options)
+            and isinstance(asked.get("multi", False), bool) and isinstance(asked.get("preview", False), bool)
+            and isinstance(more, int) and not isinstance(more, bool) and more >= 0
+            and (steps is None or (not in_set and isinstance(steps, list)
+                                   and all(isinstance(step, dict) and _local_question_holds(step, True)
+                                           for step in steps))))
 
 
 def parse_tasks(raw):
@@ -3006,166 +3523,6 @@ ACTIVITY_FILE = "activity.json"
 CLAUDE_SETTINGS = os.path.expanduser("~/.claude/settings.json")
 #: The bridge in this checkout, which is what install.sh points settings at.
 BRIDGE = str(Path(__file__).resolve().parent / "plugin" / "statusline-bridge.sh")
-#: The API fallback's apiKeyHelper, run from this checkout: the plugin copy is
-#: absent for a moment during an update, and a helper that fails fails the turn.
-API_KEY_HELPER = str(Path(__file__).resolve().parent / "api-key-helper.sh")
-#: In the status folder: the fallback's record, and the marker the helper
-#: leaves when it took itself out while the daemon was down.
-API_FALLBACK_RECORD = "api-fallback.json"
-API_FALLBACK_ORPHANED = "api-fallback-orphaned"
-#: The folder api-key-helper.sh files each key fetch in, one file per Claude Code pid.
-API_KEY_FETCHES = "api-key-fetches"
-#: The one standing notice for the fallback, answered like a session's.
-FALLBACK_NOTICE_ID = "api-fallback"
-#: Sessions whose context counts toward the re-read a flip costs.
-ACTIVE_SESSION_SECONDS = 300
-
-
-def _local_claude(rows):
-    return [row for row in rows if row.get("provider") == "claude" and not row.get("host")]
-
-
-def fallback_costs(rows):
-    """{conversation: total_cost_usd} for this machine's Claude sessions: the
-    ones apiKeyHelper reaches, by the id that outlives their process."""
-    return {row["conversation"]: row["details"]["cost"] for row in _local_claude(rows)
-            if row.get("conversation") and isinstance((row.get("details") or {}).get("cost"), (int, float))}
-
-
-def reread_tokens(rows, now):
-    """The tokens a flip makes the active sessions write to the cache again: the
-    sum of each one's cold-cache figure, for sessions at work or at rest under
-    ACTIVE_SESSION_SECONDS. None when none of them reports one."""
-    active = [row for row in _local_claude(rows)
-              if row.get("agent_state") in ("working", "blocked")
-              or (row.get("idle_since") or 0) >= now - ACTIVE_SESSION_SECONDS]
-    figures = [row["details"]["recache"] for row in active
-               if isinstance((row.get("details") or {}).get("recache"), (int, float))]
-    return sum(figures) if figures else None
-
-
-def stop_failures_since(directory, after):
-    """The StopFailures hooks filed after `after`, each {error, pid, at} with the
-    failing Claude Code's pid or None. -> (failures, the newest one's time)."""
-    errors, newest = [], after
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return errors, newest
-    for name in names:
-        if not _SESSION_FILE.match(name):
-            continue
-        try:
-            with open(os.path.join(directory, name), encoding="utf-8") as fh:
-                doc = json.load(fh)
-            failure = doc.get("stop_failure")
-        except (OSError, ValueError, AttributeError):
-            continue
-        if not isinstance(failure, dict) or not isinstance(failure.get("error"), str):
-            continue
-        at = failure.get("at")
-        if isinstance(at, (int, float)) and at > after:
-            pid = doc.get("pid")
-            errors.append({"error": failure["error"], "pid": pid if isinstance(pid, int) else None, "at": at})
-            newest = max(newest, at)
-    errors.sort(key=lambda failure: failure["at"])
-    return errors, newest
-
-
-def key_fetches(directory):
-    """Which account's key each running Claude Code process took, and when, from
-    the notes api-key-helper.sh files under its pid: {pid: [(at, account id)]},
-    oldest first. A note of a process that has ended is deleted; a line that is
-    not a time and an account id is skipped."""
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return {}
-    fetches = {}
-    for name in names:
-        if not name.isdigit():
-            continue
-        path = os.path.join(directory, name)
-        pid = int(name)
-        try:
-            if pid <= 0:
-                raise ProcessLookupError(pid)
-            os.kill(pid, 0)          # signal 0 tests existence, sends nothing
-        except ProcessLookupError:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-            continue
-        except PermissionError:
-            pass                     # alive, just not ours to signal
-        try:
-            with open(path, encoding="utf-8") as fh:
-                lines = fh.read().splitlines()
-        except OSError:
-            continue
-        taken = []
-        for line in lines:
-            parts = line.split()
-            if len(parts) == 2 and parts[0].isdigit() and accounts.is_account_id(parts[1]):
-                taken.append((float(parts[0]), parts[1]))
-        fetches[int(name)] = sorted(taken)
-    return fetches
-
-
-def _thousands(tokens):
-    return f"{round(tokens / 1000)}k" if tokens >= 1000 else str(tokens)
-
-
-def fallback_notice_argv(app, effect):
-    """agents-notifier's argv for one of the fallback's notices. Entry and exit
-    carry a Not now button, so the choice stands with the panel closed."""
-    exe = str(Path(app) / "Contents" / "MacOS" / "agents-notifier")
-    reread = (f"; they re-read about {_thousands(effect['tokens'])} tokens"
-              if effect.get("tokens") else "")
-    title, body = {
-        "entry": ("Sessions move to API credits", f"Every account is full. In 60 s, unless Not now{reread}."),
-        "exit": ("Sessions go back to the subscription", f"An account has room. In 60 s, unless Not now{reread}."),
-        "refused": ("API credits refused", effect.get("why")),
-        "unavailable": ("API credits unavailable", f"{effect.get('why')}. Trying again while every account stays full."),
-        "moved": (f"Sessions now use {effect.get('name')}'s API key", f"{effect.get('why')} on the last key."),
-    }.get(effect["which"], ("Sessions are back on the subscription", effect.get("why")))
-    argv = [exe, "post", "--id", FALLBACK_NOTICE_ID, "--title", title, "--body", body or ""]
-    return argv + (["--button", "not_now=Not now"] if effect["which"] in ("entry", "exit") else [])
-
-
-def own_helper_command(account_id):
-    """This checkout's apiKeyHelper command for one account's key."""
-    return statusline.helper_command(API_KEY_HELPER, account_id)
-
-
-def own_helper_commands(keys):
-    """This checkout's command for each stored account in `keys`, the panel's to
-    take out whichever key it ran; an id not in the store's format has none."""
-    return [own_helper_command(key["id"]) for key in keys if accounts.is_account_id(key["id"])]
-
-
-def any_api_key(store_path):
-    """Whether any stored account has an API key, which the fallback's switch needs."""
-    try:
-        return any(account.get("apiKeyLast4") for account in accounts.load_store(store_path))
-    except accounts.StoreError:
-        return False
-
-
-def fallback_snapshot(record, settings, reread, bridge, keys):
-    """What the panel and other readers get about the fallback. Never a key: the
-    store holds each account's last four and nothing else of it. `keys` is the
-    meters' fallback view of the stored accounts, in list order."""
-    shown = [{"id": key["id"], "name": key["name"], "last4": key["last4"], "cap_usd": key["cap_usd"],
-              "spent_usd": round(record["spend"].get(key["id"], 0), 2), "hold": record["key_holds"].get(key["id"])}
-             for key in keys]
-    in_use = next((key["name"] for key in keys if key["id"] == record["key_account"]), None)
-    return {"enabled": settings["api_fallback"], "phase": record["phase"], "deadline": record["deadline"],
-            "since": record["since"], "spent_usd": round(api_fallback.spent(record), 2), "hold": record["hold"],
-            "key_account": record["key_account"], "key_name": in_use, "keys": shown,
-            "reread_tokens": reread, "last_flip": record["last_flip"], "retrying": record["retrying"], "bridge": bridge}
-
 #: Where task.py keeps each session's own note about its work, by session id.
 TASKS_DIR = os.path.expanduser("~/.claude/agents-sidebar-tasks")
 
@@ -3187,11 +3544,13 @@ def read_task(session_id):
         return None
     if not isinstance(note, dict) or "task" not in note:
         return None
-    ts = note.get("ts")
-    return {"title": note.get("title"), "activity": note.get("activity"),
-            "percent": note.get("percent") if isinstance(note.get("percent"), int) else None,
+    ts, percent = note.get("ts"), note.get("percent")
+    text = lambda key: note.get(key) if isinstance(note.get(key), str) else None
+    # A JSON true is an int to Python and no number to a reader.
+    return {"title": text("title"), "activity": text("activity"),
+            "percent": percent if isinstance(percent, int) and not isinstance(percent, bool) else None,
             "done": bool(note.get("done")),
-            "reported_at": ts if isinstance(ts, (int, float)) else None}
+            "reported_at": ts if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None}
 
 
 
@@ -3269,7 +3628,7 @@ def parse_status(raw):
     renders nothing rather than a figure we cannot stand behind.
     """
     blank = {"context": None, "model": None, "effort": None, "details": {},
-             "transcript": None, "session": None, "directory": None}
+             "transcript": None, "session": None, "directory": None, "vim": None}
     if not raw:
         return blank
     try:
@@ -3285,22 +3644,29 @@ def parse_status(raw):
 
     used = field("context_window", "used_percentage")
     name = field("model", "display_name")
+    # A row carries its model only as text: the phone refuses a row whose
+    # model is anything else, and model_use reads its family with str methods.
+    # "Opus 5 (1M context)" -> "Opus 5". The window size is what the
+    # percentage beside it is measured against, so printing both spends a
+    # quarter of the row saying the same thing twice.
     if isinstance(name, str):
-        # "Opus 5 (1M context)" -> "Opus 5". The window size is what the
-        # percentage beside it is measured against, so printing both spends
-        # a quarter of the row saying the same thing twice.
         name = name.split(" (", 1)[0].strip() or None
+    else:
+        name = None
     transcript = payload.get("transcript_path")
     session = payload.get("session_id")
     # Where the session was started, which a Bash tool's cd never moves.
     directory = field("workspace", "project_dir")
+    vim = field("vim", "mode")
     return {"context": int(used) if isinstance(used, (int, float)) else None,
             "model": name,
             "effort": field("effort", "level"),
             "details": details(payload, field),
             "transcript": transcript if isinstance(transcript, str) else None,
             "session": session if isinstance(session, str) else None,
-            "directory": directory if isinstance(directory, str) and directory else None}
+            "directory": directory if isinstance(directory, str) and directory else None,
+            # Present only while vim mode is on: "INSERT", "NORMAL", and whatever other mode it names.
+            "vim": vim if isinstance(vim, str) and vim else None}
 
 
 def details(payload, field):
@@ -3426,6 +3792,69 @@ def read_status(pid, started_at):
             return parse_status(fh.read())
     except (OSError, ValueError):
         return parse_status(None)
+
+
+def read_editor_mode(path):
+    """Claude Code's editor mode in its user settings at `path`, as /config saves it ("vim" or "normal"), or None
+    when the file cannot be read or parsed. No file, or no editorMode in it, is Claude Code's default, "normal":
+    Claude Code writes no settings at install."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            settings = json.load(fh)
+    except FileNotFoundError:
+        return "normal"
+    except (OSError, ValueError):
+        return None
+    if not isinstance(settings, dict):
+        return None
+    mode = settings.get("editorMode", "normal")
+    return mode if isinstance(mode, str) else None
+
+
+def stroke_refusal(raw, tty, listing, editor_mode):
+    """A Claude session's claudeState, its terminal's processes and Claude Code's editor mode (read_editor_mode), all
+    read right before a stroke -> why nothing may be typed now, or None. It types only on evidence: the agent's pid
+    read from `raw`, listed in `listing` (ps of `tty`) on that terminal running Claude Code, in its foreground
+    process group, and its prompt out of vim NORMAL mode. A question or a permission prompt up, an exited agent, a
+    fact missing (no state, no terminal, a ps that read nothing, the pid not on that terminal, its start), a pid
+    another program now holds, another program in front, or a prompt in vim NORMAL mode by its statusline's latest
+    payload each refuse. The agent's start comes from `listing`, as read_status takes it, so an agent started since
+    the last rebuild is judged by its own payload. A payload that names no mode (none of the agent's own process, or
+    vim mode off when it rendered) leaves it to `editor_mode`: vim, or settings that could not be read, refuse."""
+    state = parse_state(raw)
+    if state == "blocked":
+        return "it is waiting on you"
+    if state == "exited":
+        return "the agent has exited"
+    pid = parse_pid(raw)
+    if pid is None:
+        return "the agent's state could not be read"
+    if not tty:
+        return "the agent's terminal is not known"
+    groups = parse_process_groups(listing)
+    if not groups:
+        return "the terminal could not be read"
+    if pid not in groups or groups[pid][2] != tty:
+        return "the agent is not on its terminal"
+    args = parse_args(listing)
+    # Claude Code's own binary, its native install's or a cs wrapper's copy: a pid it left that another program
+    # took passes every other check here.
+    if foreground_command(args.get(pid, "")) != "claude":
+        return "the agent's process is not Claude Code"
+    group, front, _ = groups[pid]
+    if group != front:
+        return f"{group_name(front, args)} is in front"
+    began = parse_processes(listing)[1].get(pid)
+    if began is None:
+        return "the agent's start time could not be read"
+    mode = read_status(pid, began)["vim"]
+    if mode == "NORMAL":
+        return VIM_NORMAL
+    if mode is None and editor_mode is None:
+        return "Claude Code's settings could not be read"
+    if mode is None and editor_mode == "vim":
+        return "vim mode is on and its prompt's mode is unknown"
+    return None
 
 
 def parse_context(status):
@@ -3559,6 +3988,8 @@ def git_main_worktree(path):
 COMMIT_DAYS = 84
 #: How long a reading of a project's commits stands before git is asked again.
 COMMITS_READ_SECONDS = 60
+#: How long a reading of a project's own slash commands stands before its folder is read again.
+PROJECT_COMMANDS_READ_SECONDS = 60
 
 
 def commit_days(path, today):
@@ -3572,7 +4003,8 @@ def commit_days(path, today):
     first = today - datetime.timedelta(days=COMMIT_DAYS - 1)
     try:
         out = subprocess.run(
-            ["git", "-C", path, "log", "--exclude=refs/stash", "--all",
+            # --no-show-signature: log.showSignature would add gpg's lines and run the repository's gpg.program.
+            ["git", "-C", path, "log", "--no-show-signature", "--exclude=refs/stash", "--all",
              f"--since={first.isoformat()} 00:00", "--format=%ad", "--date=short-local"],
             capture_output=True, text=True, timeout=10, check=True).stdout
     except subprocess.CalledProcessError as refused:
@@ -3608,43 +4040,6 @@ def session_colour(path):
     return None
 
 
-def parse_request(raw):
-    """Raw request head -> (method, target, content_length).
-
-    (None, None, 0) for anything that is not a request line. WebKit is not the
-    only thing that can reach this port -- a stray TLS handshake or a port
-    scanner must not take the daemon down.
-    """
-    try:
-        head = raw.decode("latin-1")
-        request_line, *header_lines = head.split("\r\n")
-        method, target, version = request_line.split(" ")
-        if not version.startswith("HTTP/"):
-            return (None, None, 0)
-    except ValueError:
-        return (None, None, 0)
-
-    length = 0
-    for line in header_lines:
-        name, _, value = line.partition(":")
-        if name.strip().lower() == "content-length":
-            try:
-                length = int(value.strip())
-            except ValueError:
-                length = 0
-    return (method, target, length)
-
-
-def sse_frame(payload):
-    """One Server-Sent Events message carrying a JSON snapshot.
-
-    json.dumps escapes newlines by default, which matters here: a literal
-    newline inside `data:` would split one frame into two and desynchronise the
-    stream, and a session label is a directory name, which can contain one.
-    """
-    return b"data: " + json.dumps(payload).encode() + b"\n\n"
-
-
 def heartbeat_frame(fresh):
     """A named event the page counts. Two missed in a row and it paints the
     whole list STALE rather than keep showing plausible old data.
@@ -3656,24 +4051,6 @@ def heartbeat_frame(fresh):
     is the exact failure the STALE banner exists to prevent.
     """
     return b'event: heartbeat\ndata: {"fresh": ' + (b"true" if fresh else b"false") + b'}\n\n'
-
-
-#: RFC 6455's opcodes, the ones the live socket sends or answers.
-LIVE_TEXT, LIVE_CLOSE, LIVE_PING, LIVE_PONG = 0x1, 0x8, 0x9, 0xA
-#: The page sends nothing the daemon acts on, so a frame this long ends the
-#: connection rather than be buffered.
-LIVE_FRAME_LIMIT = 65536
-
-
-def live_accept(head):
-    """Raw request head -> the Sec-WebSocket-Accept its key asks for, or None
-    when it carries no key."""
-    for line in head.split(b"\r\n")[1:]:
-        name, _, value = line.partition(b":")
-        if name.strip().lower() == b"sec-websocket-key":
-            digest = hashlib.sha1(value.strip() + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()
-            return base64.b64encode(digest)
-    return None
 
 
 def live_origin_allowed(head):
@@ -3690,38 +4067,6 @@ def live_origin_allowed(head):
         elif name.strip().lower() == b"host":
             host = value.strip()
     return origin is None or (host is not None and origin == b"http://" + host)
-
-
-def live_message(payload, opcode=LIVE_TEXT):
-    """One final WebSocket frame from the daemon. A server never masks; a
-    frame is one bytes object so a pong cannot land inside a snapshot."""
-    length = len(payload)
-    if length < 126:
-        head = bytes([0x80 | opcode, length])
-    elif length < 65536:
-        head = bytes([0x80 | opcode, 126]) + length.to_bytes(2, "big")
-    else:
-        head = bytes([0x80 | opcode, 127]) + length.to_bytes(8, "big")
-    return head + payload
-
-
-async def read_live_frame(reader):
-    """-> (opcode, payload) of the page's next frame, unmasked.
-
-    IncompleteReadError at the end of the connection, ValueError for a frame
-    over LIVE_FRAME_LIMIT.
-    """
-    first, second = await reader.readexactly(2)
-    length = second & 0x7F
-    if length == 126:
-        length = int.from_bytes(await reader.readexactly(2), "big")
-    elif length == 127:
-        length = int.from_bytes(await reader.readexactly(8), "big")
-    if length > LIVE_FRAME_LIMIT:
-        raise ValueError(f"a {length}-byte frame from the page")
-    mask = await reader.readexactly(4) if second & 0x80 else b"\0\0\0\0"
-    payload = await reader.readexactly(length)
-    return first & 0x0F, bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
 
 
 def rebuild_is_fresh(last_ok, now):
@@ -3766,6 +4111,17 @@ class ReturnTrips:
 #: How much of a page error the daemon log keeps: the message and the
 #: first frames of its stack.
 PAGE_ERROR_LIMIT = 500
+
+#: The keys of a page focus report, each always present: what happened, how long since the last press and key in the
+#: page (None before the first), what kind of element holds the page's focus, and document.hasFocus().
+PAGE_FOCUS_FIELDS = {"event", "since_pointer_ms", "since_key_ms", "target", "has_focus"}
+#: The kinds of element page.html's focusTarget names; the page writes no other word into daemon.log.
+PAGE_FOCUS_TARGETS = frozenset({"none", "body", "find-field", "rename-field", "answer-button", "port-chip", "menu",
+                                "history-tab", "settings", "card-row", "card", "other"})
+#: The longest gap a focus report may name, in ms: some 115 days of a page left open.
+PAGE_FOCUS_MS_LIMIT = 10 ** 10
+PAGE_FOCUS_REFUSAL = ("a focus report is exactly event, since_pointer_ms, since_key_ms, target and has_focus, "
+                      "with the page's own values")
 UNINSTALL_SCRIPT = Path(__file__).resolve().with_name("uninstall.sh")
 
 
@@ -3793,6 +4149,124 @@ class Uninstall:
             self.output.close()
 
 
+#: The page's phone routes the gateway answers; the daemon forwards each, from a worker thread, and answers
+#: /phone/tailscale itself.
+GATEWAY_ROUTES = frozenset({("GET", "/phone"), ("POST", "/phone/pair"), ("POST", "/phone/allow"),
+                            ("POST", "/phone/deny"), ("POST", "/phone/forget"), ("POST", "/phone/reset")})
+
+
+class FromMac:
+    """The asker of a request the Mac's own page made, on loopback with the page's token: always admitted."""
+
+    def admits(self):
+        return True
+
+    def dispatch(self, coro):
+        return asyncio.ensure_future(coro)
+
+
+FROM_MAC = FromMac()
+
+
+class Handoff(Enum):
+    """Why the daemon moves the keyboard: one value for each thing that can take it from a pane."""
+    FOCUS = "focus"                     # a card's click, or a phone's focus
+    DRAFT = "draft"                     # a Mac answer held by unsent text
+    BRING = "bring"                     # Bring it forward on a blocked session, or a click on a notice
+    RETURN = "return"                   # Go back once it resumes
+    RESUME = "resume"                   # Resume, on a card or a phone
+    REOPEN = "reopen"                   # a History row reopened in a new tab
+    RESTORE = "restore"                 # Restore, the windows iTerm2 closed
+    OPEN_PORT = "open port"             # a port chip's Open, in the browser
+    GITHUB = "github"                   # the repository or releases page, in the browser
+    TAILSCALE = "tailscale download"    # Tailscale's download page, in the browser
+    CLOSE = "close"                     # a card's Close: iTerm2 hands the keyboard to a pane beside it
+
+
+def handoff_line(move, cause, asker):
+    """daemon.log's line for one keyboard hand-off the daemon makes: `move` is what it does, `cause` the Handoff that
+    asked for it, and a phone's request says so."""
+    if not isinstance(cause, Handoff):
+        raise TypeError(f"a keyboard hand-off needs a Handoff, not {cause!r}")
+    return f"keyboard: {move} for {cause.value}" + ("" if asker is FROM_MAC else " from a phone")
+
+
+#: iTerm2's FocusChangedNotification.Window.WindowStatus -> its word in daemon.log.
+WINDOW_FOCUS = {0: "window-key", 1: "window-current", 2: "window-resigned"}
+
+
+def focus_line(change):
+    """daemon.log's line for one FocusChangedNotification iTerm2 sent: where it says the keyboard went. Total, since
+    it runs inside the iterm2 library's dispatch: a status or an event this version does not know still gets a line."""
+    which = change.WhichOneof("event")
+    if which == "application_active":
+        return f"keyboard: iTerm2 app {'active' if change.application_active else 'inactive'}"
+    if which == "window":
+        status = change.window.window_status
+        return f"keyboard: iTerm2 {WINDOW_FOCUS.get(status, f'window-status-{status}')} {change.window.window_id}"
+    if which == "selected_tab":
+        return f"keyboard: iTerm2 tab {change.selected_tab}"
+    if which == "session":
+        return f"keyboard: iTerm2 session {change.session[:8]}"
+    return f"keyboard: iTerm2 {which or 'event'} unknown"
+
+
+class PhoneAccessChanged(Exception):
+    """The phone that asked lost its admission before an effect of its request ran."""
+
+
+@dataclass(frozen=True)
+class AdmissionCheck:
+    """Called right before a write that sits behind a wait: raises
+    PhoneAccessChanged once the asker is no longer admitted."""
+    asker: object
+
+    def __call__(self):
+        if not self.asker.admits():
+            raise PhoneAccessChanged
+
+
+#: How long POST /action waits for an answer's keys to land before it answers 504. A set's longest answer is some
+#: fifteen keys 50 ms apart, and the phone app waits 12 s for a route the daemon answers on its loop.
+ANSWER_SECONDS = 5
+
+#: How long an answer's key waits for iTerm2's reply to its write. iTerm2 answers a write within milliseconds; a
+#: reply this late means its connection is stuck, and waiting on would hold the session's answers for good. Longer
+#: than ANSWER_SECONDS, so the route has said 504, still being typed, before the typing gives up.
+ANSWER_KEY_SECONDS = 10
+
+
+class Landed:
+    """How many of one typing's strokes are in the pane so far. type_keys counts each as iTerm2 answers it, so the
+    caller reads the count however the typing ends, a cancelled task's included. `refused` is the status iTerm2
+    answered the write that stopped the typing with, when one did. `unanswered` is a write sent whose reply has
+    not come, cut off by a cancel or by ANSWER_KEY_SECONDS: its key may be in the pane."""
+
+    def __init__(self):
+        self.count = 0
+        self.refused = None
+        self.unanswered = False
+
+
+class Replied:
+    """One answer key's way to iTerm2, as iterm2.rpc reaches its connection: sets landed.unanswered as the write
+    starts out and clears it once iTerm2's reply comes, so a cancel anywhere between, the send's own wait included,
+    leaves it set, and so does a send that raises: the write may have left before it failed."""
+
+    def __init__(self, connection, landed):
+        self.connection, self.landed = connection, landed
+
+    async def async_send_message(self, request):
+        self.landed.unanswered = True
+        await self.connection.async_send_message(request)
+
+    async def async_dispatch_until_id(self, request_id):
+        reply = await self.connection.async_dispatch_until_id(request_id)
+        self.landed.unanswered = False
+        return reply
+
+
+
 class Sidebar:
     """Request handling, independent of the socket that carried the request.
 
@@ -3804,8 +4278,9 @@ class Sidebar:
                  settings_path=None, accounts_fn=None, update_fn=None, statusline_fn=None,
                  context_fn=None, link_fn=None, github_fn=None, untie_fn=None, review_fn=None, hand_over_fn=None,
                  past_fn=None, reopen_fn=None, stop_port_fn=None, open_port_fn=None, rebuild_fn=None, activity_fn=None,
-                 api_fallback_fn=None, bridge_fn=lambda: False, keys_fn=lambda: False,
-                 log_fn=lambda line: print(f"sidebar: {line}", flush=True)):
+                 photo_fn=None, restore_fn=None, dismiss_fn=None, shot_reply_fn=None,
+                 log_fn=lambda line: print(f"sidebar: {line}", flush=True),
+                 keyboard_log_fn=lambda line: print(f"sidebar: {line}", flush=True)):
         self.token = token
         self.page_path = Path(page_path)
         self.snapshot_fn = snapshot_fn
@@ -3815,23 +4290,19 @@ class Sidebar:
         #: again, raising ValueError with the reason when it will not.
         self.past_fn = past_fn
         self.reopen_fn = reopen_fn
-        #: (pid, port, started_at) -> SIGTERM to that listener's holder, and ->
-        #: its page opened in the browser. Both raise ports.Refused with the
-        #: reason when they will not.
+        #: asker -> what Restore did, the windows iTerm2 closed rebuilt; () -> drops their offer. Both raise
+        #: layout.Refused when there is no offer.
+        self.restore_fn = restore_fn
+        self.dismiss_fn = dismiss_fn
+        #: (pid, port, started_at, asker) -> SIGTERM to that listener's holder,
+        #: and -> its page opened in the browser. Both raise ports.Refused with
+        #: the reason when they will not.
         self.stop_port_fn = stop_port_fn
         self.open_port_fn = open_port_fn
         #: days -> the activity report of the last that many days.
         self.activity_fn = activity_fn
         self.accounts_fn = accounts_fn
-        #: (op, request) -> what the page may see of the API fallback's key;
-        #: raises ValueError or KeychainError with why a key was not kept.
-        self.api_fallback_fn = api_fallback_fn
-        #: () -> whether the statusline bridge is installed; the API fallback's
-        #: spend cap reads each session's cost from it, so the setting needs it.
-        self.bridge_fn = bridge_fn
-        #: () -> whether any stored account has an API key; the setting needs one too.
-        self.keys_fn = keys_fn
-        #: () -> (ok, text): takes the release the panel was offered.
+        #: check -> (ok, text): takes the release the panel was offered.
         self.update_fn = update_fn
         #: () -> the statusline it displaced; raises ValueError when it may not.
         self.statusline_fn = statusline_fn
@@ -3845,13 +4316,23 @@ class Sidebar:
         self.untie_fn = untie_fn
         #: pane -> None: hands that card's partner a review of its change; raises links.Refused.
         self.review_fn = review_fn
-        #: page name -> None: opens that GitHub page; raises update.Refused when there is none.
+        #: (page name, check) -> None: opens that GitHub page; raises update.Refused when there is none.
         self.github_fn = github_fn
         #: () -> registers the panel again under a fresh URL, so iTerm2 builds
         #: its web view anew in every window.
         self.rebuild_fn = rebuild_fn
+        #: async (session id, photo name, asker, optional folder parts) -> (status, payload): types that photo's path into that session.
+        self.photo_fn = photo_fn
+        self.shot_reply_fn = shot_reply_fn
         #: line -> None: where the page's own failures are written down.
         self.log_fn = log_fn
+        #: line -> None: where a keyboard hand-off the routes see is written down, the page's focus reports included.
+        self.keyboard_log_fn = keyboard_log_fn
+        #: phone_networks as stored, in a list of one, when Turn on or Turn off last refused for it: said once.
+        self._unreadable_networks_said = None
+        self.phone_on = PhoneOnFlag(load_settings(settings_path)["phone_access"])
+        #: The GatewayProxy the page's phone routes are forwarded through; main() sets it once the link exists.
+        self.phone_proxy = None
         self.uninstall_job = None
 
     def authorized(self, target):
@@ -3861,31 +4342,90 @@ class Sidebar:
         return hmac.compare_digest(supplied, self.token)
 
     def handle(self, method, target, body):
-        """-> (status, content_type, body bytes)."""
+        """-> (status, content_type, body bytes), or for an answer a coroutine of them."""
         if not self.authorized(target):
             return (403, "text/plain; charset=utf-8", b"forbidden")
+        return self.route(method, target, body, FROM_MAC)
 
+    def route(self, method, target, body, asker):
+        """An admitted request -> (status, content_type, body bytes), or for an answer a coroutine of them."""
+        try:
+            return self._answer(method, target, body, asker)
+        except PhoneAccessChanged:
+            return self._json(503, {"error": "phone access changed"})
+
+    def _effect(self, asker, fn, *args):
+        """fn(*args), only while the asker is still admitted. Each effect of a
+        POST route runs through here, at the last moment before it happens,
+        since a phone can lose its admission with its request in flight."""
+        self._admission_check(asker)()
+        return fn(*args)
+
+    @staticmethod
+    def _settings_for(asker, settings):
+        """The settings as `asker` sees them: a device is never told which networks the Mac listens on."""
+        if asker is FROM_MAC:
+            return settings
+        return {key: value for key, value in settings.items() if key != "phone_networks"}
+
+    @staticmethod
+    def _admission_check(asker):
+        """-> what a route hands an effect that waits before its write."""
+        return AdmissionCheck(asker)
+
+    def _answer(self, method, target, body, asker):
         path = urlsplit(target).path
+        if (path == "/phone" or path.startswith("/phone/")) and asker is not FROM_MAC:
+            return self._json(403, {"error": "pairing is managed on the Mac"})
+        if method == "POST" and path == "/uninstall" and asker is not FROM_MAC:
+            return self._json(403, {"error": "uninstall stays on the Mac"})
+        if method == "POST" and path == "/page-focus" and asker is not FROM_MAC:
+            return self._json(403, {"error": "the panel's focus is the Mac's to report"})
+        if method == "POST" and path in ("/type-photo", "/shot-reply"):
+            # The gateway's own request on a lease, which Server.answer awaits; never the page's.
+            return self._json(404, {"error": "not found"})
+        if (method, path) in GATEWAY_ROUTES:
+            if self.phone_proxy is None:
+                return self._json(503, {"error": "phone access is not ready"})
+            reply = self.phone_proxy.forward(method, path, body)
+            return reply.status, reply.content_type, reply.body
+        if method == "POST" and path in ("/phone/networks/on", "/phone/networks/off"):
+            return self._phone_network(path, body)
+        if (method, path) == ("POST", "/phone/tailscale"):
+            self.keyboard_log_fn(handoff_line("browser", Handoff.TAILSCALE, asker))
+            opened = tailscale_cli.open_download()
+            if isinstance(opened, tailscale_cli.NotOpened):
+                return self._json(409, {"error": opened.reason})
+            return self._json(200, {"ok": True})
         if path == "/settings":
             if method == "POST":
-                try:
-                    changes = json.loads(body or b"{}")
-                except ValueError:
+                changes = self._body(body)
+                if changes is None:
                     return self._json(400, {"error": "malformed body"})
-                if changes.get("api_fallback") and not (self.bridge_fn() and self.keys_fn()):
-                    changes = {key: value for key, value in changes.items() if key != "api_fallback"}
-                return self._json(200, save_settings(changes, self.settings_path))
-            return self._json(200, load_settings(self.settings_path))
+                if ("phone_access" in changes or "phone_networks" in changes) and asker is not FROM_MAC:
+                    return self._json(403, {"error": "pairing is managed on the Mac"})
+                # Turn on asks the gateway first, so the list never changes through a plain save.
+                if "phone_networks" in changes:
+                    return self._json(400, {"error": "phone_networks changes only through /phone/networks/on and "
+                                                     "/phone/networks/off"})
+                try:
+                    saved = self._effect(asker, save_settings, changes, self.settings_path)
+                except OSError as err:
+                    return self._settings_save_error(err)
+                if "phone_access" in changes:
+                    self.phone_on.value = saved["phone_access"]
+                if "phone_access" in changes and self.phone_proxy is not None:
+                    self.phone_proxy.say("switch")
+                return self._json(200, self._settings_for(asker, saved))
+            return self._json(200, self._settings_for(asker, load_settings(self.settings_path)))
         if method == "POST" and path == "/action":
-            return self._action(body)
+            return self._action(body, asker)
         if method == "POST" and path == "/accounts":
-            return self._accounts(body)
-        if method == "POST" and path == "/api-fallback":
-            return self._api_fallback(body)
+            return self._accounts(body, asker)
         if method == "POST" and path == "/update":
             if self.update_fn is None:
                 return self._json(400, {"error": "this daemon cannot update itself"})
-            ok, text = self.update_fn()
+            ok, text = self._effect(asker, self.update_fn, self._admission_check(asker))
             if ok:
                 return self._json(200, {"ok": True})
             # The text is git's or install.sh's own: the panel shows its last
@@ -3897,7 +4437,7 @@ class Sidebar:
             if self.statusline_fn is None:
                 return self._json(400, {"error": "this daemon cannot install the statusline bridge"})
             try:
-                self.statusline_fn()
+                self._effect(asker, self.statusline_fn)
             except (ValueError, OSError) as refusal:
                 print(f"sidebar: statusline bridge refused: {refusal}", flush=True)
                 return self._json(409, {"error": str(refusal)})
@@ -3907,41 +4447,54 @@ class Sidebar:
             if self.hand_over_fn is None:
                 return self._json(400, {"error": "this daemon cannot hand the tab status over"})
             try:
-                removed = self.hand_over_fn()
+                removed = self._effect(asker, self.hand_over_fn)
             except (ValueError, OSError) as refusal:
                 print(f"sidebar: tab status hand-over refused: {refusal}", flush=True)
                 return self._json(409, {"error": str(refusal)})
             return self._json(200, {"ok": True, "removed": removed})
 
         if method == "POST" and path == "/context":
-            return self._context(body)
+            return self._context(body, asker)
+        if method == "POST" and path in ("/closed-windows/restore", "/closed-windows/dismiss"):
+            restore = path == "/closed-windows/restore"
+            act = self.restore_fn if restore else self.dismiss_fn
+            if act is None:
+                return self._json(400, {"error": "this daemon cannot restore windows"})
+            named = (self._body(body) or {}).get("offer")
+            if not isinstance(named, str) or not layout.IDENTITY.fullmatch(named):
+                return self._json(400, {"error": "a Restore or Dismiss names the offer it acts on"})
+            try:
+                done = self._effect(asker, act, asker, named) if restore else self._effect(asker, act, named)
+            except layout.Refused as refusal:
+                return self._json(409, {"error": str(refusal)})
+            return self._json(200, {"ok": True, **(done or {})})
         if method == "GET" and path == "/past":
             return self._json(200, {"rows": self.past_fn() if self.past_fn else []})
         if method == "POST" and path == "/reopen":
-            return self._reopen(body)
+            return self._reopen(body, asker)
         if method == "POST" and path == "/stop-port":
-            return self._port_act(self.stop_port_fn, body)
+            return self._port_act(self.stop_port_fn, body, asker)
         if method == "POST" and path == "/open-port":
-            return self._port_act(self.open_port_fn, body)
+            return self._port_act(self.open_port_fn, body, asker)
         if method == "GET" and path == "/activity":
             return self._activity(target)
 
         if method == "POST" and path == "/link":
-            return self._link(body)
+            return self._link(body, asker)
 
         if method == "POST" and path == "/untie":
-            return self._untie(body)
+            return self._untie(body, asker)
 
         if method == "POST" and path == "/review":
-            return self._review(body)
+            return self._review(body, asker)
 
         if method == "POST" and path == "/github":
-            return self._github(body)
+            return self._github(body, asker)
 
         if method == "POST" and path == "/rebuild":
             if self.rebuild_fn is None:
                 return self._json(400, {"error": "this daemon cannot rebuild the panel"})
-            self.rebuild_fn()
+            self._effect(asker, self.rebuild_fn)
             return self._json(200, {"ok": True})
 
         if method == "POST" and path == "/uninstall":
@@ -3958,21 +4511,97 @@ class Sidebar:
             return self._json(202, {"log": self.uninstall_job.output.name})
 
         if method == "POST" and path == "/page-error":
-            return self._page_error(body)
+            return self._page_error(body, asker)
+
+        if method == "POST" and path == "/page-focus":
+            return self._page_focus(body)
 
         # Read the page from disk per request, so editing it needs no restart.
         return (200, "text/html; charset=utf-8", self.page_path.read_bytes())
+
+    def _settings_save_error(self, err):
+        reason = f"could not save settings to {self.settings_path or SETTINGS_FILE}: {err.strerror}"
+        self.log_fn(reason)
+        return self._json(500, {"error": reason})
+
+    def _phone_network(self, path, body):
+        """Turn on the local network the row showed, or Turn off one turned on: the Mac's page alone reaches
+        here (_answer refuses /phone/* to anyone else). Turn on asks the gateway first, which refuses with 409
+        unless the pair is still the network it reads; the settings file then keeps it, and the gateway reads it
+        again at its /switch."""
+        pair = phone_network.parse_pair(self._body(body))
+        if pair is None:
+            return self._json(400, {"error": "malformed body"})
+        hardware, router = pair
+        turning_on = path == "/phone/networks/on"
+        if turning_on:
+            # Turn on alone needs the gateway: Turn off only writes the file, so it works with the link down.
+            if self.phone_proxy is None:
+                return self._json(503, {"error": "phone access is not ready"})
+            reply = self.phone_proxy.forward("POST", path, json.dumps({"hardware": hardware, "router": str(router)})
+                                             .encode())
+            if reply.status != 200:
+                return reply.status, reply.content_type, reply.body
+        try:
+            with SETTINGS_LOCK:
+                settings_file = self.settings_path or SETTINGS_FILE
+                unreadable = _unreadable_phone_networks(settings_file)
+                if unreadable is not None:
+                    if unreadable != self._unreadable_networks_said:
+                        self.log_fn(f"phone_networks in {settings_file} cannot be read, so Turn on and Turn off change "
+                                    f"nothing until it is fixed: {unreadable[0]!r:.200}")
+                    self._unreadable_networks_said = unreadable
+                    return self._json(409, {"error": f"phone_networks in {settings_file} cannot be read: "
+                                                     "fix or remove it first"})
+                networks = list(load_settings(self.settings_path)["phone_networks"])
+                named = [entry for entry in networks if (entry["hardware"], entry["router"]) == (hardware, str(router))]
+                if turning_on and not named:
+                    networks.append(phone_network.TurnedOn(hardware, router, int(time.time())).wire())
+                elif not turning_on:
+                    if not named:
+                        return self._json(409, {"error": "no such network"})
+                    networks = [entry for entry in networks if entry not in named]
+                save_settings({"phone_networks": networks}, self.settings_path)
+        except OSError as err:
+            return self._settings_save_error(err)
+        if self.phone_proxy is not None:
+            self.phone_proxy.say("switch")
+        return self._json(200, {"ok": True})
 
     @staticmethod
     def _body(body):
         """A request's JSON object, or None when the body is not one."""
         try:
             request = json.loads(body or b"{}")
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         return request if isinstance(request, dict) else None
 
-    def _action(self, body):
+    async def shot_reply(self, body):
+        """POST /shot-reply on a gateway lease. The page has no route to this answer."""
+        request = self._body(body)
+        if (not request or set(request) != {"session_id", "photo"}
+                or not all(isinstance(value, str) and value for value in request.values())):
+            return self._json(400, {"error": "malformed body"})
+        if self.shot_reply_fn is None:
+            return self._json(404, {"error": "no such session"})
+        return self._json(*await self.shot_reply_fn(request["session_id"], request["photo"]))
+
+    async def type_photo(self, body, asker):
+        """POST /type-photo on a gateway lease: {"session_id", "photo"}, optionally with kind=shot
+        -> (status, content_type, body) once the photo's path is typed, or refused before it is."""
+        request = self._body(body)
+        if (not isinstance(request, dict) or set(request) not in ({"session_id", "photo"}, {"session_id", "photo", "kind"})
+                or ("kind" in request and request["kind"] != "shot")
+                or not all(isinstance(value, str) and value for value in request.values())):
+            return self._json(400, {"error": "malformed body"})
+        if self.photo_fn is None:
+            return self._json(503, {"error": "this daemon cannot type a photo"})
+        options = {"parts": phone_photo.SHOT_PARTS} if "kind" in request else {}
+        status, payload = await self.photo_fn(request["session_id"], request["photo"], asker, **options)
+        return self._json(status, payload)
+
+    def _action(self, body, asker):
         request = self._body(body)
         if request is None:
             return self._json(400, {"error": "malformed body"})
@@ -3983,17 +4612,47 @@ class Sidebar:
             return self._json(400, {"error": "unknown verb"})
         if text is not None and not isinstance(text, str):
             return self._json(400, {"error": "malformed body"})
-        if verb == "prompt":
-            if not text:
-                return self._json(400, {"error": "a prompt needs its text"})
+        if verb == "prompt" and not text:
+            return self._json(400, {"error": "a prompt needs its text"})
+        wait = verb == "answer"
+        if verb in ("prompt", "send"):
+            snapshot = self.snapshot_fn()
             # Here, against the last rebuild, so the page hears why; act
             # checks again, since a notice's Reply reaches it directly.
-            refusal = prompt_refusal_in(self.snapshot_fn(), session_id)
-            if refusal:
-                return self._json(409, {"error": refusal})
+            if verb == "prompt":
+                refusal = prompt_refusal_in(snapshot, session_id)
+                if refusal:
+                    return self._json(409, {"error": refusal})
+            wait = checks_draft(find_row(snapshot, session_id), verb)
 
-        self.action_fn(session_id, verb, text)
+        action = self._effect(asker, self.action_fn, session_id, verb, text, asker)
+        if wait:
+            # Server.answer waits on the typing loop so a draft refusal reaches the caller for prompts too.
+            return self._answered(action, asker, verb)
         return self._json(200, {"ok": True})
+
+    async def _answered(self, answering, asker, verb):
+        """Wait for the dispatched act for an answer, a new Claude prompt or keys sent to a waiting Claude row.
+
+        None gives 200. AnswerRefused gives 409 with the reason and key count so the page can offer a click
+        that typed nothing again, or 503 if the asking phone lost admission. A typing error gives 500.
+        After ANSWER_SECONDS, return 504 and let the typing finish to avoid leaving partial input in the pane.
+        The timeout and failure messages call a raw send an answer."""
+        noun = "prompt" if verb == "prompt" else "answer"
+        try:
+            refusal = await asyncio.wait_for(asyncio.shield(answering), ANSWER_SECONDS)
+        except asyncio.TimeoutError:
+            return self._json(504, {"error": f"the {noun} was still being typed after {ANSWER_SECONDS} s"})
+        except Exception as error:  # noqa: BLE001 -- answered, and logged: the client must not wait on a dead request
+            # A send that raised, which may have typed its key: the click stays spent (Replied).
+            self.log_fn(f"{noun} failed: {error!r}")
+            return self._json(500, {"error": f"typing the {noun} failed: {error}; look at the pane"})
+        if refusal is None:
+            return self._json(200, {"ok": True})
+        if not asker.admits():
+            return self._json(503, {"error": "phone access changed"})
+        return self._json(409, {"error": refusal.reason, "code": refusal.code, "typed": refusal.typed,
+                                **({} if refusal.step is None else {"step": refusal.step})})
 
     def _activity(self, target):
         """The activity report of the days the page names, one to activity.MOST_DAYS,
@@ -4006,17 +4665,42 @@ class Sidebar:
             return self._json(400, {"error": "days must be a whole number"})
         return self._json(200, self.activity_fn(min(max(int(asked), 1), activity.MOST_DAYS)))
 
-    def _page_error(self, body):
+    def _page_error(self, body, asker):
         """The page could not paint a frame. Its console cannot be read, so the
         error is written to the daemon's log: on one line, since the page is
         not allowed to start lines of its own there, and clipped."""
         error = (self._body(body) or {}).get("error")
-        if not isinstance(error, str):
+        if not isinstance(error, str) or not self._encodable(error):
             return self._json(400, {"error": "a page error needs an error string"})
-        self.log_fn(" | ".join(part.strip() for part in error.splitlines() if part.strip())[:PAGE_ERROR_LIMIT])
+        self._effect(asker, self.log_fn, " | ".join(part.strip() for part in error.splitlines() if part.strip())[:PAGE_ERROR_LIMIT])
         return self._json(200, {"ok": True})
 
-    def _context(self, body):
+    def _page_focus(self, body):
+        """The panel's web view took or lost the keyboard: one daemon.log line of the facts the page saw, never words
+        of its own, so a body that is not exactly those facts is refused."""
+        report = self._body(body)
+        if (report is None or set(report) != PAGE_FOCUS_FIELDS or report["event"] not in ("focus", "blur")
+                or not isinstance(report["target"], str) or report["target"] not in PAGE_FOCUS_TARGETS
+                or not isinstance(report["has_focus"], bool)
+                or not all(ms is None or (type(ms) is int and 0 <= ms <= PAGE_FOCUS_MS_LIMIT)
+                           for ms in (report["since_pointer_ms"], report["since_key_ms"]))):
+            return self._json(400, {"error": PAGE_FOCUS_REFUSAL})
+        since = {key: "none" if report[key] is None else report[key] for key in ("since_pointer_ms", "since_key_ms")}
+        self.keyboard_log_fn(f"keyboard: page {report['event']} target={report['target']} "
+                             f"pointer={since['since_pointer_ms']} key={since['since_key_ms']} "
+                             f"hasFocus={'true' if report['has_focus'] else 'false'}")
+        return self._json(200, {"ok": True})
+
+    @staticmethod
+    def _encodable(text):
+        """Whether `text` can be written out: a JSON escape can carry a lone surrogate."""
+        try:
+            text.encode()
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    def _context(self, body, asker):
         request = self._body(body)
         if request is None:
             return self._json(400, {"error": "malformed body"})
@@ -4024,12 +4708,12 @@ class Sidebar:
         if not isinstance(session_id, str) or self.context_fn is None:
             return self._json(400, {"error": "a context read needs a session_id"})
         try:
-            breakdown = self.context_fn(session_id)
+            breakdown = self._effect(asker, self.context_fn, session_id)
         except context_usage.Refused as refusal:
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True, "context": breakdown})
 
-    def _reopen(self, body):
+    def _reopen(self, body, asker):
         """Open a past row again. Its parts are checked for shape here and
         against the daemon's last reading in reopen_fn: a path or an id
         the page sends reaches a shell only as the list gave it."""
@@ -4042,12 +4726,12 @@ class Sidebar:
                 or self.reopen_fn is None):
             return self._json(400, {"error": "unknown row"})
         try:
-            self.reopen_fn(kind, path, conversation)
+            self._effect(asker, self.reopen_fn, kind, path, conversation, asker)
         except ValueError as refusal:
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True})
 
-    def _port_act(self, act, body):
+    def _port_act(self, act, body, asker):
         """A Stop or an Open on one of a card's listeners. Its parts are checked
         for shape here and against the daemon's last reading in `act`: no pid
         the page sends reaches kill, and no port reaches a URL, unless a card
@@ -4059,52 +4743,52 @@ class Sidebar:
                 or act is None):
             return self._json(400, {"error": "unknown listener"})
         try:
-            act(pid, port, started_at)
+            self._effect(asker, act, pid, port, started_at, asker)
         except ports.Refused as refusal:
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True})
 
-    def _github(self, body):
+    def _github(self, body, asker):
         page = (self._body(body) or {}).get("page")
-        if page not in update.GITHUB_PAGES or self.github_fn is None:
+        if not isinstance(page, str) or page not in update.GITHUB_PAGES or self.github_fn is None:
             return self._json(400, {"error": "a GitHub page is repository or releases"})
         try:
-            self.github_fn(page)
+            self._effect(asker, self.github_fn, page, self._admission_check(asker))
         except update.Refused as refusal:
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True})
 
-    def _link(self, body):
+    def _link(self, body, asker):
         request = self._body(body)
         if (request is None or not isinstance(request.get("from"), str)
                 or not isinstance(request.get("to"), str) or self.link_fn is None):
             return self._json(400, {"error": "a link needs from and to"})
         try:
-            return self._json(200, {"ok": True, "link": self.link_fn(request["from"], request["to"])})
+            return self._json(200, {"ok": True, "link": self._effect(asker, self.link_fn, request["from"], request["to"])})
         except links.Refused as refusal:
             return self._json(409, {"error": str(refusal)})
 
-    def _untie(self, body):
+    def _untie(self, body, asker):
         request = self._body(body)
         if request is None or not isinstance(request.get("pane"), str) or self.untie_fn is None:
             return self._json(400, {"error": "an untie needs a pane"})
         try:
-            self.untie_fn(request["pane"])
+            self._effect(asker, self.untie_fn, request["pane"])
         except links.Refused as refusal:
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True})
 
-    def _review(self, body):
+    def _review(self, body, asker):
         request = self._body(body)
         if request is None or not isinstance(request.get("pane"), str) or self.review_fn is None:
             return self._json(400, {"error": "a review needs a pane"})
         try:
-            self.review_fn(request["pane"])
+            self._effect(asker, self.review_fn, request["pane"])
         except links.Refused as refusal:
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True})
 
-    def _accounts(self, body):
+    def _accounts(self, body, asker):
         request = self._body(body)
         if request is None:
             return self._json(400, {"error": "malformed body"})
@@ -4116,31 +4800,12 @@ class Sidebar:
         if op == "rename" and not isinstance(request.get("alias"), str):
             return self._json(400, {"error": "rename needs an alias"})
         try:
-            result = self.accounts_fn(op, request)
+            result = self._effect(asker, self.accounts_fn, op, request, self._admission_check(asker))
         except (ValueError, accounts.KeychainError, accounts.SwitchRefused) as refusal:
             # A refusal the person can act on: nobody logged in, a locked
             # Keychain, a store the panel will not overwrite.
             return self._json(409, {"error": str(refusal)})
         return self._json(200, {"ok": True, "account": result})
-
-    def _api_fallback(self, body):
-        """Not now, or an account's key saved or forgotten, or its cap set. A key
-        travels this way once and never back: a reply carries its last four at most."""
-        request = self._body(body)
-        if request is None or request.get("op") not in API_FALLBACK_OPS or self.api_fallback_fn is None:
-            return self._json(400, {"error": "unknown api fallback op"})
-        op = request["op"]
-        if op in API_FALLBACK_KEY_OPS and not accounts.is_account_id(request.get("account_id")):
-            return self._json(400, {"error": f"{op} needs an account_id"})
-        if op == "save_key" and not isinstance(request.get("key"), str):
-            return self._json(400, {"error": "save_key needs a key"})
-        if op == "set_cap" and not accounts.is_positive_dollars(request.get("cap_usd")):
-            return self._json(400, {"error": "set_cap needs a positive cap_usd"})
-        try:
-            result = self.api_fallback_fn(request["op"], request)
-        except (ValueError, accounts.KeychainError) as refusal:
-            return self._json(409, {"error": str(refusal)})
-        return self._json(200, {"ok": True, **result})
 
     @staticmethod
     def _json(status, payload):
@@ -4180,6 +4845,20 @@ SESSION_VARIABLES = ("path", "autoName", "jobName", "jobPid", "tty", "name", "tm
                      QUESTION_VARIABLE)
 
 
+#: How many frames may wait for one stream's reader. A frame is pushed when a rebuild changed the panel, at most
+#: one each 2 s, and a heartbeat each 4 s, so a reader this far behind has read nothing for a minute or more;
+#: at 40 KiB a frame, the most one stream holds is about 2.6 MiB.
+STREAM_BACKLOG = 64
+
+
+class StreamQueue(asyncio.Queue):
+    """One stream's frames waiting for its reader, and the writer they go to."""
+
+    def __init__(self, writer):
+        super().__init__(maxsize=STREAM_BACKLOG)
+        self.writer = writer
+
+
 class Server:
     """The asyncio listener. A thin adapter over Sidebar.handle plus the one
     thing handle cannot express: a response that never ends (SSE, and the
@@ -4189,6 +4868,8 @@ class Server:
     def __init__(self, sidebar, health_fn=lambda: True, restart_fn=lambda: None):
         self.sidebar = sidebar
         self.subscribers = set()
+        #: Pane id -> recent shot names that may have landed, across conversation changes until the pane leaves AGENTS.
+        self.typed_shots = {}
         #: Runs once a taken update has been answered; the process does not
         #: come back from it.
         self.restart_fn = restart_fn
@@ -4197,11 +4878,27 @@ class Server:
         self.health_fn = health_fn
 
     def broadcast(self, frame):
+        """Queues `frame` for every stream. A stream whose reader is STREAM_BACKLOG frames behind is ended
+        instead, and its connection dropped: a reader that stopped reading, such as a stopped gateway's, would
+        otherwise hold every frame pushed from then on."""
         for queue in list(self.subscribers):
-            queue.put_nowait(frame)
+            try:
+                queue.put_nowait(frame)
+            except asyncio.QueueFull:
+                print(f"sidebar: a stream fell {STREAM_BACKLOG} frames behind its reader and was ended", flush=True)
+                self.subscribers.discard(queue)
+                # Its write is waiting on a reader that reads nothing, so only the connection's end ends it.
+                queue.writer.transport.abort()
+
+    def end_stream(self, queue):
+        """Ends one /live stream at once: it gets nothing more, not even what was queued and not yet written."""
+        self.subscribers.discard(queue)
+        while not queue.empty():
+            queue.get_nowait()
+        queue.put_nowait(None)
 
     async def _events(self, writer):
-        queue = asyncio.Queue()
+        queue = StreamQueue(writer)
         self.subscribers.add(queue)
         try:
             writer.write(b"HTTP/1.1 200 OK\r\n"
@@ -4217,27 +4914,32 @@ class Server:
             writer.write(heartbeat_frame(self.health_fn()))
             await writer.drain()
             print("sidebar: page connected", flush=True)
-            while True:
-                writer.write(await queue.get())
+            while (frame := await queue.get()) is not None:
+                writer.write(frame)
                 await writer.drain()
         except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
             pass
         finally:
             self.subscribers.discard(queue)
 
-    async def _live(self, reader, writer, accept):
+    async def _live(self, reader, writer, accept, extra_headers=b"", listen=None, queue=None):
         """The panel's stream: the frames _events writes, each as one text
         message. WebKit gives a host six HTTP connections, and an SSE stream
         held one for every window's panel; a WebSocket sits outside that pool.
+
+        `listen(reader, writer, queue)` reads the other end and puts None on
+        the queue to end the stream; _listen, the page's frames, unless given.
+        `queue` is the caller's, when it must be able to end the stream itself.
         """
-        queue = asyncio.Queue()
+        if queue is None:
+            queue = StreamQueue(writer)
         self.subscribers.add(queue)
-        listening = asyncio.ensure_future(self._listen(reader, writer, queue))
+        listening = asyncio.ensure_future((listen or self._listen)(reader, writer, queue))
         try:
             writer.write(b"HTTP/1.1 101 Switching Protocols\r\n"
                          b"Upgrade: websocket\r\n"
                          b"Connection: Upgrade\r\n"
-                         b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+                         b"Sec-WebSocket-Accept: " + accept + b"\r\n" + extra_headers + b"\r\n")
             writer.write(live_message(sse_frame(self.sidebar.snapshot_fn())))
             writer.write(live_message(heartbeat_frame(self.health_fn())))
             await writer.drain()
@@ -4267,22 +4969,30 @@ class Server:
         except (asyncio.IncompleteReadError, ConnectionResetError, ValueError):
             pass
         finally:
-            queue.put_nowait(None)
+            self.end_stream(queue)
 
     async def _client(self, reader, writer):
-        try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError,
-                asyncio.TimeoutError, ConnectionResetError):
+        request = await read_request(reader)
+        if isinstance(request, RequestClosed):
             writer.close()
             return
-
-        method, target, length = parse_request(head)
-        if method is None:
+        if isinstance(request, RequestRefused):
+            writer.write(request.response)
+            await writer.drain()
             writer.close()
             return
-
-        body = await reader.readexactly(length) if length else b""
+        method, target, head, body = request.method, request.target, request.head, request.body
+        hosts = []
+        for line in head.decode("latin-1").split("\r\n")[1:]:
+            name, separator, value = line.partition(":")
+            if separator and name.lower() == "host":
+                hosts.append(value.strip(" \t"))
+        if hosts != [f"127.0.0.1:{self.port}"]:
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                         b"Content-Length: 10\r\nConnection: close\r\n\r\nwrong host")
+            await writer.drain()
+            writer.close()
+            return
 
         if urlsplit(target).path == "/events":
             if not self.sidebar.authorized(target):
@@ -4309,27 +5019,51 @@ class Server:
             writer.close()
             return
 
+        await self.answer(method, target, body, writer, self.sidebar.handle, FROM_MAC)
+
+    async def answer(self, method, target, body, writer, route, asker, headers=b"Cache-Control: no-store\r\n"):
+        """Dispatch through the listener's admitted route, write its answer, then restart if requested."""
         path = urlsplit(target).path
-        if path in ("/accounts", "/update", "/context", "/github", "/past", "/stop-port", "/open-port", "/activity",
-                    "/api-fallback"):
+        installing = None
+        if method == "POST" and path == "/update":
+            # Shielded: the install outlives a connection a Forget or a suspension cancels, and the restart
+            # follows the install either way.
+            installing = asyncio.ensure_future(asyncio.to_thread(route, method, target, body))
+            try:
+                status, content_type, payload = await asyncio.shield(installing)
+            except asyncio.CancelledError:
+                installing.add_done_callback(self._restart_if_installed)
+                raise
+        elif path in ("/accounts", "/update", "/context", "/github", "/past", "/stop-port", "/open-port", "/activity",
+                      "/closed-windows/restore",
+                      "/phone/tailscale", "/phone/networks/on",
+                      "/phone/networks/off") or (method, path) in GATEWAY_ROUTES:
             # Account ops wait on the Keychain, Claude Code's locks and the
             # network, for seconds, an update on a pull and install.sh, a
             # context read on a fork of claude, a GitHub page and a port's
-            # page on `open`, a port's Stop on lsof and ps, a cold activity
-            # report on every log of its window, and the API key's save on the
-            # network and the Keychain; off the loop, the heartbeat keeps going.
+            # page and Tailscale's download page on `open`, a port's Stop on lsof
+            # and ps, a cold activity report on every log of its window, the page's
+            # phone routes on the gateway's answer, and a Restore on the loop's
+            # window making and each new pane's shell; off the loop, the
+            # heartbeat keeps going.
             status, content_type, payload = await asyncio.to_thread(
-                self.sidebar.handle, method, target, body)
+                route, method, target, body)
+        elif (method, path) == ("POST", "/shot-reply") and isinstance(asker, FromGateway):
+            status, content_type, payload = await self.sidebar.shot_reply(body)
+        elif (method, path) == ("POST", "/type-photo") and isinstance(asker, FromGateway):
+            # On the loop, under the lease's held tasks: the lease's end cancels the typing.
+            status, content_type, payload = await self.sidebar.type_photo(body, asker)
         else:
-            status, content_type, payload = self.sidebar.handle(method, target, body)
+            reply = route(method, target, body)
+            # An answer's reply waits for its keys, typed on this loop (Sidebar._answered).
+            status, content_type, payload = await reply if asyncio.iscoroutine(reply) else reply
         uninstall_job = self.sidebar.uninstall_job if path == "/uninstall" and status == 202 else None
         answered = False
         try:
             writer.write(f"HTTP/1.1 {status} OK\r\n"
                          f"Content-Type: {content_type}\r\n"
-                         f"Content-Length: {len(payload)}\r\n"
-                         f"Cache-Control: no-store\r\n"
-                         f"Connection: close\r\n\r\n".encode() + payload)
+                         f"Content-Length: {len(payload)}\r\n".encode()
+                         + headers + b"Connection: close\r\n\r\n" + payload)
             await writer.drain()
             answered = True
         finally:
@@ -4337,11 +5071,108 @@ class Server:
             if uninstall_job is not None and not answered:
                 uninstall_job.output.close()
                 self.sidebar.uninstall_job = None
-        # Only once the answer is on the wire: the page says "restarting" from it.
-        if path == "/update" and status == 200:
-            self.restart_fn()
+            # A callback, so the answer is on the wire first: the page says "restarting" from it.
+            if installing is not None:
+                installing.add_done_callback(self._restart_if_installed)
         if uninstall_job is not None:
             await uninstall_job.start()
+
+    async def serve_lease(self, request, reader, writer, asker):
+        """One phone request the gateway forwarded, on its lease: routed as a phone's, answered as
+        Server.answer answers, the lease kept open after the reply until every task held under it ends.
+
+        The lease's end cancels every held task, the answer among them, so a request revoked before its reply
+        gets none; an update that installed still restarts. Watched from the first turn, before the answer's
+        task starts, so an end or a stray byte already read off the lease is seen before any route runs.
+
+        Nothing more is read off the lease once its request is in: its end, or a byte the gateway never sends,
+        is seen by peeking the asker's own descriptor when it turns readable, so a byte stays in the kernel,
+        where every admission check's peek finds it too."""
+        writer.transport.pause_reading()
+        ending = asyncio.ensure_future(self._lease_end(reader, asker))
+        loop = asyncio.get_running_loop()
+        watched = asker.lease.fileno()
+
+        def lease_readable():
+            loop.remove_reader(watched)
+            try:
+                waiting = asker.lease.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                loop.add_reader(watched, lease_readable)
+                return
+            except OSError:
+                waiting = b""
+            Server._lease_over(waiting, asker)
+
+        loop.add_reader(watched, lease_readable)
+        route = lambda method, target, body: self.sidebar.route(method, target, body, asker)
+        answering = asker.held.hold(asyncio.ensure_future(
+            self.answer(request.method, request.target, request.body, LeaseReply(writer), route, asker)))
+        try:
+            await asker.held.drained()
+        except asyncio.CancelledError:
+            # Cancelled from outside, with work still held: it ends before the gateway hears the lease's end,
+            # which it reads as that work having ended.
+            asker.held.cancel_all()
+            await asker.held.drained()
+            raise
+        finally:
+            ending.cancel()
+            loop.remove_reader(watched)
+            # The asker's duplicate keeps the socket open past close(), so the gateway hears the end only
+            # from the half close; write_eof sends it once the reply has left the buffer. A gateway whose
+            # end is already closed has nothing left to hear it: the shutdown raises ENOTCONN.
+            try:
+                if not writer.is_closing():
+                    writer.write_eof()
+            except OSError:
+                pass
+            writer.close()
+        if not answering.cancelled() and answering.exception() is not None:
+            print(f"sidebar: lease answer failed: {answering.exception()!r}", flush=True)
+
+    @staticmethod
+    async def _lease_end(reader, asker):
+        """What the reader already holds of the lease when its request has been read: its end, or a byte that
+        came with the request."""
+        try:
+            stray = await reader.read(1)
+        except ConnectionResetError:
+            stray = b""
+        Server._lease_over(stray, asker)
+
+    @staticmethod
+    def _lease_over(stray, asker):
+        """The gateway's end of the lease came, as `stray` empty, or a byte did: what is held under the lease is
+        cancelled. The gateway sends nothing after its request, so a byte is a protocol error that ends the
+        lease too; the read side is shut, so no later peek can find the lease open."""
+        if stray:
+            # Recorded while the kernel still holds the byte, and only then taken off it: at no moment is the
+            # byte in neither place, where a check on another thread would read the lease as open.
+            asker.reader.strayed = True
+            report_stray_lease_byte(stray)
+            try:
+                asker.lease.recv(65536, socket.MSG_DONTWAIT)
+            except OSError:
+                # Nothing waiting: the byte came with the request, and the reader already holds it.
+                pass
+            try:
+                asker.lease.shutdown(socket.SHUT_RD)
+            except OSError:
+                # ENOTCONN: the gateway's end is closed, which a peek already reads as the end.
+                pass
+        asker.held.cancel_all()
+
+    def _restart_if_installed(self, installing):
+        """Restarts once the update's worker reports the install done, whether or not the connection that
+        asked is still there: the new code is on disk."""
+        if installing.cancelled():
+            return
+        error = installing.exception()
+        if error is not None:
+            self.sidebar.log_fn(f"update failed with no connection to answer: {error!r}")
+        elif installing.result()[0] == 200:
+            self.restart_fn()
 
     async def _heartbeat(self):
         while True:
@@ -4352,9 +5183,721 @@ class Server:
         """-> the OS-assigned port. Ephemeral is safe: re-registering the tool
         identifier with a new URL is proven to follow (spike, 2026-09-07).
         """
-        server = await asyncio.start_server(self._client, "127.0.0.1", 0)
-        asyncio.ensure_future(self._heartbeat())
-        return server.sockets[0].getsockname()[1]
+        self.listener = await asyncio.start_server(self._client, "127.0.0.1", 0, limit=REQUEST_HEAD_LIMIT)
+        self.heartbeat_task = asyncio.ensure_future(self._heartbeat())
+        self.port = self.listener.sockets[0].getsockname()[1]
+        return self.port
+
+
+class LeaseReply:
+    """What Server.answer writes a lease's reply through. Its close() ends the reply, not the lease: the
+    lease stays open until the tasks held under it end, since the gateway reads its close as "effects done"."""
+
+    def __init__(self, writer):
+        self._writer = writer
+
+    def write(self, data):
+        self._writer.write(data)
+
+    async def drain(self):
+        await self._writer.drain()
+
+    def close(self):
+        pass
+
+
+def report_stray_lease_byte(stray):
+    print(f"sidebar: lease protocol error, a byte after the request: {stray!r}", flush=True)
+
+
+class PhoneOnFlag:
+    """The daemon's own "the Mac said On": set by POST /settings before it answers, read by every
+    FromGateway.admits(). The daemon owns this half of admission and the gateway owns who is admitted; the
+    two meet at the read, and neither copies the other, so Off holds against a gateway that stopped.
+
+    Written on the loop. Writing Off runs every function given to `when_off` before the write returns, so
+    whatever must stop with the Mac's Off has stopped by the time the Off is answered."""
+
+    def __init__(self, value):
+        self._value = value
+        self._off_fns = []
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, on):
+        self._value = on
+        if not on:
+            for off_fn in self._off_fns:
+                off_fn()
+
+    def when_off(self, off_fn):
+        self._off_fns.append(off_fn)
+
+
+class HeldTasks:
+    """The tasks dispatched under one lease, its answer among them. The lease's end cancels them all; the
+    lease closes once its reply is written and none is left."""
+
+    def __init__(self):
+        self._tasks = set()
+
+    def hold(self, task):
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    def cancel_all(self):
+        for task in list(self._tasks):
+            task.cancel()
+
+    async def drained(self):
+        while self._tasks:
+            await asyncio.wait(set(self._tasks))
+
+
+class LeaseReader(asyncio.StreamReader):
+    """A daemon.sock connection's reader. `seal` marks the end of a lease's request: the gateway sends nothing
+    after it, and a byte that arrives anyway is recorded here before it can be read, and stays recorded, so
+    admission can refuse it once it is out of the kernel's buffer, where the peek can no longer see it. A byte
+    already buffered at the seal needs no record: the lease's watcher reads it before any route can run."""
+
+    def __init__(self, limit, loop):
+        super().__init__(limit=limit, loop=loop)
+        self._sealed = False
+        self.strayed = False
+
+    def seal(self):
+        """The request has been read."""
+        self._sealed = True
+
+    def feed_data(self, data):
+        if self._sealed:
+            self.strayed = True
+        super().feed_data(data)
+
+
+class StrayLeaseByte(AssertionError):
+    """A byte on a lease after its request, which a gateway never sends."""
+
+    def __init__(self, waiting):
+        super().__init__(f"the lease carried bytes after its request: {waiting!r}")
+        self.waiting = waiting
+
+
+@dataclass(frozen=True)
+class FromGateway:
+    """The asker of a phone request the gateway forwarded on a lease; only LeaseListener builds one, so no
+    loopback caller can.
+
+    `lease` is a socket made from os.dup() of the lease's descriptor. Nothing calls close() on it: every
+    AdmissionCheck a worker thread holds keeps this asker, and so the socket, referenced, so its descriptor's
+    number cannot be reused under a check that can still peek it; CPython closes it on the last reference."""
+    lease: socket.socket
+    held: HeldTasks
+    phone_on: PhoneOnFlag
+    reader: LeaseReader
+
+    def admits(self):
+        """The Mac says On, and the gateway still holds the lease open. One non-blocking peek, from any
+        thread, with no loop turn: nothing waiting means open, end of stream means revoked or the gateway
+        gone. The gateway sends nothing after a request, so a byte is a bug in it: raised while the kernel
+        holds it, and refused once the loop has moved it into the reader, which is read after the peek so
+        that a byte moved between the two is seen."""
+        if not self.phone_on.value:
+            return False
+        try:
+            waiting = self.lease.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return not self.reader.strayed
+        except OSError as error:
+            print(f"sidebar: lease unreadable, not admitted: {errno.errorcode.get(error.errno, error.errno)} {error}",
+                  flush=True)
+            return False
+        if waiting == b"":
+            return False
+        raise StrayLeaseByte(waiting)
+
+    def dispatch(self, coro):
+        return self.held.hold(asyncio.ensure_future(coro))
+
+
+@dataclass(frozen=True)
+class LinkListening:
+    pass
+
+
+@dataclass(frozen=True)
+class LinkHeld:
+    """Another panel holds daemon.lock, and serves phones."""
+
+
+#: The longest presence message, its newline included. A message is a version, three numbers and a label of at
+#: most 80 characters, which even with every character JSON-escaped stays well under it.
+PRESENCE_LINE_LIMIT = 4096
+
+
+@dataclass(frozen=True)
+class PresenceState:
+    """What the gateway says of itself and its row: its version, its protocol, the row's revision and the
+    pending pairing request (its label and number, never the window's code), or None."""
+    version: str
+    protocol: int
+    rev: int
+    pending: dict | None
+
+
+@dataclass(frozen=True)
+class PresenceSkew:
+    """A gateway that speaks another protocol: of its message only the version and the protocol are read."""
+    version: str
+    protocol: int
+
+
+def parse_presence(line):
+    """One presence message -> PresenceState, or PresenceSkew when it is of another protocol; ValueError
+    naming what is wrong with it."""
+    try:
+        message = json.loads(line)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"not JSON: {error}") from None
+    if not isinstance(message, dict):
+        raise ValueError(f"not an object: {message!r}")
+    protocol = message.get("protocol")
+    if not isinstance(protocol, int) or isinstance(protocol, bool):
+        raise ValueError(f"protocol is {protocol!r}")
+    version = message.get("version")
+    if not isinstance(version, str):
+        raise ValueError(f"version is {version!r}")
+    if protocol != phone_link.PROTOCOL:
+        return PresenceSkew(version, protocol)
+    if set(message) != {"version", "protocol", "rev", "pending"}:
+        raise ValueError(f"keys are {sorted(message)}")
+    rev, pending = message["rev"], message["pending"]
+    if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
+        raise ValueError(f"rev is {rev!r}")
+    if pending is not None and not (isinstance(pending, dict) and set(pending) == {"label", "number"}
+                                    and all(isinstance(value, str) for value in pending.values())):
+        raise ValueError("pending is not exactly a label and a number")
+    return PresenceState(version, protocol, rev, pending)
+
+
+class Presence:
+    """The gateway's one long-lived connection to daemon.sock: newline-delimited JSON, one message on connect
+    and one on every change of its row."""
+
+    def __init__(self, changed_fn, log_fn):
+        #: () -> None: on the connect, every message and the end.
+        self.changed = changed_fn
+        self.log = log_fn
+        self._current = None
+        #: The connection whose messages current() holds.
+        self._writer = None
+
+    def current(self):
+        """-> the gateway's last message; None while no gateway is present."""
+        return self._current
+
+    async def serve(self, reader, writer):
+        """Reads the gateway's messages until the connection ends or one breaks the protocol, which ends it.
+        A second connection replaces the first: a restarted gateway can connect before the old one's end is
+        read."""
+        if self._writer is not None:
+            self.log("link: a second presence connection replaces the first")
+            self._writer.close()
+        self._writer = writer
+        self._current = None
+        self.changed()
+        try:
+            while True:
+                try:
+                    line = await reader.readuntil(b"\n")
+                    if len(line) > PRESENCE_LINE_LIMIT:
+                        raise ValueError(f"a message longer than {PRESENCE_LINE_LIMIT} bytes")
+                    state = parse_presence(line)
+                except asyncio.IncompleteReadError as end:
+                    if end.partial:
+                        self.log(f"link: presence protocol error, it ended inside a message: {end.partial[:80]!r}")
+                    return
+                except asyncio.LimitOverrunError:
+                    self.log(f"link: presence protocol error, a message longer than {PRESENCE_LINE_LIMIT} bytes; "
+                             f"the connection ends")
+                    return
+                except ConnectionResetError:
+                    return
+                except ValueError as error:
+                    self.log(f"link: presence protocol error, {error}; the connection ends")
+                    return
+                if self._writer is not writer:
+                    return
+                if isinstance(state, PresenceSkew) and not isinstance(self._current, PresenceSkew):
+                    self.log(f"link: the gateway {state.version} speaks protocol {state.protocol}, "
+                             f"this daemon {phone_link.PROTOCOL}")
+                self._current = state
+                self.changed()
+        finally:
+            writer.close()
+            if self._writer is writer:
+                self._writer = None
+                self._current = None
+                self.changed()
+
+
+@dataclass(frozen=True)
+class GatewayPidUnasked:
+    """launchd has not been asked for the gateway's pid since the listener started."""
+
+
+LINK_RETRY_SECONDS = 1
+
+
+class LeaseListener:
+    """daemon.sock: everything accepted on it is the gateway. GET /presence is its presence connection, GET
+    /live a phone's stream, anything else one forwarded phone request on a lease of its own. The same request
+    caps and deadlines as loopback; no token, Host or Origin, which guard against browsers, and no browser can
+    open a Unix socket. The folder's mode, the peer's user id and the peer's pid, which must be the one launchd
+    names for the gateway's job, stand in for them."""
+
+    def __init__(self, server, presence, phone_on, log_fn, gateway_pid, folder=phone_link.LINK_DIR, uid=os.getuid()):
+        self.server = server
+        self.presence = presence
+        self.phone_on = phone_on
+        self.log = log_fn
+        #: async () -> int | None: the pid launchd names for the gateway's job, None when it names none.
+        self.gateway_pid = gateway_pid
+        #: That answer as the last presence connection read it, which a lease's peer must have: a gateway launchd
+        #: started again connects its presence first, under its new pid.
+        self.gateway_answer = GatewayPidUnasked()
+        self.folder = folder
+        #: The user id every peer must have: this process's own.
+        self.uid = uid
+        self.listener = None
+        self.lock = None
+        self.held = False
+        self._retry = None
+        #: The queue of every /live stream open on a lease, which the Mac's Off ends.
+        self.live_streams = set()
+        phone_on.when_off(self._end_live_streams)
+
+    def _end_live_streams(self):
+        for queue in list(self.live_streams):
+            self.server.end_stream(queue)
+
+    async def start(self, on_listening=None):
+        """-> LinkListening, or LinkHeld while another panel holds daemon.lock. While held, bind and remove
+        nothing and retry once a second. Call on_listening once when serving, immediately or after takeover.
+        Raises phone_link.LinkRefused when the folder is not this user's alone at startup."""
+        folder = phone_link.checked_link_dir(self.folder)
+        lock = phone_link.take_binder_lock(folder / phone_link.DAEMON_LOCK.name)
+        if isinstance(lock, phone_link.BinderLockHeld):
+            self.held = True
+            self.log(f"link: {phone_link.DAEMON_LOCK.name} is held by another panel; phones are served there")
+            self._retry = asyncio.create_task(self._take_over(on_listening))
+            return LinkHeld()
+        await self._bind(folder, lock)
+        if on_listening is not None:
+            on_listening()
+        return LinkListening()
+
+    async def _take_over(self, on_listening):
+        """Only contention is transient. Log the operation that ended this background task on any failure."""
+        operation = "retrying daemon.lock"
+        try:
+            while True:
+                await asyncio.sleep(LINK_RETRY_SECONDS)
+                folder = phone_link.checked_link_dir(self.folder)
+                lock = phone_link.take_binder_lock(folder / phone_link.DAEMON_LOCK.name)
+                if not isinstance(lock, phone_link.BinderLockHeld):
+                    break
+            operation = "taking over daemon.sock"
+            await self._bind(folder, lock)
+            self.held = False
+            self.log("link: daemon.lock taken after another panel let it go; serving phones")
+            if on_listening is not None:
+                operation = "announcing daemon.sock"
+                on_listening()
+        except Exception as error:
+            self.log(f"link: {operation} failed: {error}")
+
+    async def _bind(self, folder, lock):
+        self.lock = lock
+        path = folder / phone_link.DAEMON_SOCK.name
+        try:
+            path.unlink(missing_ok=True)
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                sock.bind(str(path))
+                loop = asyncio.get_running_loop()
+                self.listener = await loop.create_unix_server(
+                    lambda: asyncio.StreamReaderProtocol(LeaseReader(REQUEST_HEAD_LIMIT, loop), self._client, loop=loop),
+                    sock=sock)
+            except BaseException:
+                sock.close()
+                raise
+        except BaseException:
+            self.lock = None
+            lock.release()
+            raise
+
+    async def stop(self):
+        """End any lock retry first. Stop accepting, remove daemon.sock while the lock still says it is this
+        daemon's, then let the lock go. Connections already accepted run on."""
+        if self._retry is not None:
+            self._retry.cancel()
+            try:
+                await self._retry
+            except asyncio.CancelledError:
+                pass
+            self._retry = None
+        if self.listener is not None:
+            self.listener.close()
+            await self.listener.wait_closed()
+            (self.folder / phone_link.DAEMON_SOCK.name).unlink(missing_ok=True)
+            self.listener = None
+        if self.lock is not None:
+            self.lock.release()
+            self.lock = None
+
+    async def _client(self, reader, writer):
+        uid = phone_link.peer_uid(writer.get_extra_info("socket"))
+        if uid != self.uid:
+            self.log(f"link: refused a peer of uid {uid}")
+            writer.close()
+            return
+        try:
+            pid = phone_link.peer_pid(writer.get_extra_info("socket"))
+        except OSError as error:
+            if error.errno != errno.ENOTCONN:
+                raise
+            # The peer closed before it was served: the kernel keeps its user id but no longer answers its pid,
+            # and there is no one left to answer.
+            writer.close()
+            return
+        request = await read_request(reader)
+        if isinstance(request, RequestClosed):
+            writer.close()
+            return
+        opens_presence = not isinstance(request, RequestRefused) and urlsplit(request.target).path == "/presence"
+        if opens_presence or isinstance(self.gateway_answer, GatewayPidUnasked):
+            self.gateway_answer = await self.gateway_pid()
+        if pid != self.gateway_answer:
+            self.log(f"link: refused a peer of pid {pid}: launchd names no pid for the gateway's job"
+                     if self.gateway_answer is None else
+                     f"link: refused a peer of pid {pid}, not the gateway's pid {self.gateway_answer}")
+            writer.close()
+            return
+        if isinstance(request, RequestRefused):
+            await self._end_with(writer, request.response)
+            return
+        if opens_presence:
+            await self.presence.serve(reader, writer)
+            return
+        present = self.presence.current()
+        if not isinstance(present, PresenceState):
+            # Neither end can vouch for what the other means by a request until the protocols agree, and they
+            # agree only once the gateway has said its own: its first presence message comes before any lease.
+            await self._refuse(writer, "the phone gateway speaks another protocol"
+                               if isinstance(present, PresenceSkew) else "no gateway presence has said its protocol")
+            return
+        lease = socket.socket(fileno=os.dup(writer.get_extra_info("socket").fileno()))
+        asker = FromGateway(lease, HeldTasks(), self.phone_on, reader)
+        try:
+            admitted = asker.admits()
+        except StrayLeaseByte as stray:
+            report_stray_lease_byte(stray.waiting)
+            writer.close()
+            return
+        if not admitted:
+            await self._refuse(writer, "phone access changed")
+            return
+        # After that check: a byte read along with the request is the lease watcher's to report, with no 503.
+        reader.seal()
+        if urlsplit(request.target).path == "/live":
+            accept = live_accept(request.head)
+            if accept is None:
+                await self._end_with(writer, b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                return
+            await self._live_lease(reader, writer, accept)
+            writer.close()
+            return
+        await self.server.serve_lease(request, reader, writer, asker)
+
+    async def _live_lease(self, reader, writer, accept):
+        """A phone's /live stream on this lease. Its queue is known here before the stream's first write, and
+        no turn of the loop passes between the admission above and that, so the Mac's Off finds every stream."""
+        queue = StreamQueue(writer)
+        self.live_streams.add(queue)
+        try:
+            await self.server._live(reader, writer, accept, listen=self._live_end, queue=queue)
+        finally:
+            self.live_streams.discard(queue)
+
+    @staticmethod
+    async def _end_with(writer, response):
+        """Writes `response` and ends the connection; a gateway already gone has nothing left to hear it, and
+        the wait collects the error its going left on the connection, which nothing else would."""
+        writer.write(response)
+        try:
+            await writer.drain()
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+
+    async def _refuse(self, writer, error):
+        """Answers a lease 503 with `error`, before any route runs, and ends it."""
+        refusal = json.dumps({"error": error}).encode()
+        await self._end_with(writer, status_line(503) + b"Content-Type: application/json\r\n"
+                             + f"Content-Length: {len(refusal)}\r\nConnection: close\r\n\r\n".encode() + refusal)
+
+    async def _live_end(self, reader, writer, queue):
+        """A phone's /live on a lease ends at the lease's end. The gateway answers the phone's pings and its
+        close itself and relays nothing after the head, so any byte is a protocol error that ends it too."""
+        try:
+            stray = await reader.read(1)
+            if stray:
+                self.log(f"link: live lease protocol error, a byte after its head: {stray!r}")
+        except ConnectionResetError:
+            pass
+        finally:
+            self.server.end_stream(queue)
+
+
+class RowStatus(str, Enum):
+    """The statuses of the Settings row only the daemon can make, since no gateway is there to say them; the
+    value is the wire string."""
+    GATEWAY_UNREACHABLE = "gateway_unreachable"
+    GATEWAY_MISMATCH = "gateway_mismatch"
+    LINK_HELD = "link_held"
+
+
+#: What a route the daemon cannot forward answers, when it is not the row.
+PROXY_REFUSALS = {RowStatus.GATEWAY_UNREACHABLE: "the phone gateway is unreachable",
+                  RowStatus.GATEWAY_MISMATCH: "the phone gateway speaks another protocol",
+                  RowStatus.LINK_HELD: "another panel serves phones"}
+#: How long one exchange with the gateway may take in all: it answers from memory, but for Turn on, which reads the
+#: local network first (milliseconds; at most phone_network.READ_SECONDS, past which the gateway's 409 names the slow
+#: read, and nothing is saved).
+PROXY_SECONDS = 5
+#: The longest reply body the daemon relays: a row is a few KiB with its QR, and this leaves room for many phones.
+PROXY_REPLY_LIMIT = 262144
+
+
+@dataclass(frozen=True)
+class Reply:
+    status: int
+    content_type: str
+    body: bytes
+
+
+@dataclass(frozen=True)
+class GatewayUnanswered:
+    """The gateway gave no usable reply; `reason` is the log's line."""
+    reason: str
+
+
+def parse_gateway_head(head):
+    """A reply's head, without its blank line -> (status, content type, length), or GatewayUnanswered. The
+    gateway's bytes are untrusted and its status and type reach the page's own reply head, so each is held to
+    what that head can carry."""
+    status_text, *field_lines = head.decode("latin-1").split("\r\n")
+    if any("\r" in line or "\n" in line for line in (status_text, *field_lines)):
+        return GatewayUnanswered("a bare CR or LF in the reply's head")
+    parts = status_text.split(" ", 2)
+    if len(parts) < 2 or not parts[0].startswith("HTTP/1.") or not re.fullmatch(r"[0-9]{3}", parts[1]):
+        return GatewayUnanswered(f"not an HTTP reply: {status_text[:80]!r}")
+    status = int(parts[1])
+    if not 200 <= status <= 599:
+        return GatewayUnanswered(f"a status of {status}")
+    fields = {}
+    for line in field_lines:
+        name, _, value = line.partition(":")
+        fields.setdefault(name.strip().lower(), []).append(value.strip())
+    for name in ("content-type", "content-length"):
+        if len(fields.get(name, [])) != 1:
+            return GatewayUnanswered(f"{len(fields.get(name, []))} {name} headers in the reply")
+    length = fields["content-length"][0]
+    # By its digits first: int() refuses more than 4300 of them on Python 3.10.7 and later.
+    if not (length.isascii() and length.isdigit()) or len(length.lstrip("0")) > len(str(PROXY_REPLY_LIMIT)):
+        return GatewayUnanswered(f"a Content-Length of {length[:80]!r}")
+    content_type = fields["content-type"][0]
+    if not all(" " <= character <= "~" for character in content_type):
+        return GatewayUnanswered(f"a Content-Type of {content_type[:80]!r}")
+    return status, content_type, int(length)
+
+
+class GatewayProxy:
+    """What the page's /phone routes and POST /settings call: gateway.sock, from a worker thread, within a
+    deadline. When no gateway can answer, the daemon answers for it."""
+
+    def __init__(self, presence, listener, log_fn, folder=phone_link.LINK_DIR, seconds=PROXY_SECONDS):
+        self.presence = presence
+        self.listener = listener
+        self.log = log_fn
+        self.folder = folder
+        self.seconds = seconds
+
+    def forward(self, method, path, body):
+        """One request of the page -> the gateway's Reply, or the daemon's own."""
+        assert path.startswith("/") and "?" not in path, f"forward takes a path, never a target with its token: {path!r}"
+        standing = self._standing()
+        if standing is not None:
+            return self._own_answer(method, path, standing)
+        answered = self._exchange(method, path, body)
+        if isinstance(answered, Reply):
+            return answered
+        self.log(f"link: no answer from the gateway to {method} {path}: {answered.reason}")
+        return self._own_answer(method, path, RowStatus.GATEWAY_UNREACHABLE)
+
+    def say(self, word):
+        """Says "switch" (the setting changed) or "hello" (this daemon started) to the gateway from a thread of
+        its own, and waits for nothing: the caller is on the loop, and the gateway may take the whole deadline.
+        An unheard word is logged; the gateway reads the setting again at its next start, switch or hello."""
+        said, failure = {"switch": (self.switch, "did not hear that the setting changed"),
+                         "hello": (self.hello, "did not hear this daemon start")}[word]
+
+        def tell():
+            answered = said()
+            if isinstance(answered, GatewayUnanswered):
+                self.log(f"link: the gateway {failure}: {answered.reason}")
+
+        threading.Thread(target=tell, name=f"gateway-{word}", daemon=True).start()
+
+    def hello(self):
+        """Tells the gateway this daemon started; it reads the settings file again. -> its Reply, or
+        GatewayUnanswered."""
+        answered = self._exchange("GET", "/hello", b"")
+        if isinstance(answered, Reply) and answered.status != 200:
+            return GatewayUnanswered(f"/hello answered {answered.status}")
+        return answered
+
+    def switch(self):
+        """Tells the gateway the setting changed; it reads the settings file itself. -> its Reply, or
+        GatewayUnanswered, which the caller logs: a lost switch heals on the gateway's next read of the file."""
+        answered = self._exchange("POST", "/switch", b"")
+        if isinstance(answered, Reply) and answered.status != 200:
+            return GatewayUnanswered(f"/switch answered {answered.status}")
+        return answered
+
+    def _standing(self):
+        """-> the status that says no request can be forwarded now, or None."""
+        if self.listener.held:
+            return RowStatus.LINK_HELD
+        present = self.presence.current()
+        if present is None:
+            return RowStatus.GATEWAY_UNREACHABLE
+        return RowStatus.GATEWAY_MISMATCH if isinstance(present, PresenceSkew) else None
+
+    def _exchange(self, method, path, body):
+        """-> the gateway's Reply, or GatewayUnanswered saying why there is none."""
+        try:
+            return self._ask(method, path, body)
+        except phone_link.LinkRefused as refusal:
+            return GatewayUnanswered(str(refusal))
+        except TimeoutError:
+            return GatewayUnanswered(f"no answer within {self.seconds} s")
+        except OSError as error:
+            return GatewayUnanswered(str(error))
+
+    def _ask(self, method, path, body):
+        deadline = time.monotonic() + self.seconds
+
+        def more():
+            """The next bytes of the reply, within what is left of the deadline."""
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            sock.settimeout(remaining)
+            return sock.recv(65536)
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(self.seconds)
+            sock.connect(str(phone_link.checked_link_dir(self.folder) / phone_link.GATEWAY_SOCK.name))
+            sock.sendall(f"{method} {path} HTTP/1.1\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                         + body)
+            received = b""
+            while b"\r\n\r\n" not in received and len(received) <= REQUEST_HEAD_LIMIT:
+                chunk = more()
+                if not chunk:
+                    return GatewayUnanswered("the connection ended inside the reply's head")
+                received += chunk
+            head, _, rest = received.partition(b"\r\n\r\n")
+            if len(head) > REQUEST_HEAD_LIMIT:
+                return GatewayUnanswered(f"a reply head over {REQUEST_HEAD_LIMIT} bytes")
+            parsed = parse_gateway_head(head)
+            if isinstance(parsed, GatewayUnanswered):
+                return parsed
+            status, content_type, length = parsed
+            if length > PROXY_REPLY_LIMIT:
+                return GatewayUnanswered(f"a reply of {length} bytes, over the limit of {PROXY_REPLY_LIMIT}")
+            while len(rest) < length:
+                chunk = more()
+                if not chunk:
+                    return GatewayUnanswered(f"the connection ended {length - len(rest)} bytes short of the reply")
+                rest += chunk
+            return Reply(status, content_type, rest[:length])
+
+    @staticmethod
+    def _own_answer(method, path, status):
+        """GET /phone -> the row saying `status`, in the shape of PhoneSwitch.row(); anything else -> 503."""
+        if (method, path) == ("GET", "/phone"):
+            row = {"status": status.value, "detail": None, "window": None, "ended": None, "phones": [], "network": None}
+            return Reply(200, "application/json", json.dumps(row).encode())
+        return Reply(503, "application/json", json.dumps({"error": PROXY_REFUSALS[status]}).encode())
+
+
+#: The phone gateway's LaunchAgent label when AGENTS_SIDEBAR_GATEWAY_LABEL names none, as install.sh names it.
+GATEWAY_LABEL = "com.hexul.agents-sidebar.gateway"
+#: The system's launchctl, never a shim on PATH.
+LAUNCHCTL = "/bin/launchctl"
+#: How long launchctl print may take before the daemon kills it and admits no gateway.
+LAUNCHCTL_SECONDS = 5
+
+
+async def launchd_job_pid(target, log_fn, launchctl=LAUNCHCTL, seconds=LAUNCHCTL_SECONDS):
+    """-> the pid launchd names for the job `target` (gui/<uid>/<label>), read from `launchctl print` as install.sh
+    reads it. None, its reason logged, when the print names no pid or more than one, exits non-zero, or takes
+    longer than `seconds`, which kills it."""
+    printing = await asyncio.create_subprocess_exec(launchctl, "print", target, stdin=asyncio.subprocess.DEVNULL,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        printed, err = await asyncio.wait_for(printing.communicate(), seconds)
+    except asyncio.TimeoutError:
+        printing.kill()
+        await printing.wait()
+        log_fn(f"link: {launchctl} print {target} took over {seconds} s")
+        return None
+    if printing.returncode:
+        log_fn(f"link: {launchctl} print {target} exited {printing.returncode}: "
+               f"{' '.join(err.decode(errors='replace').split())[:200]}")
+        return None
+    found = re.findall(r"^\s*pid = (\d+)$", printed.decode(errors="replace"), re.M)
+    if len(found) != 1:
+        log_fn(f"link: {launchctl} print {target} named {len(found)} pids")
+        return None
+    return int(found[0])
+
+
+async def start_phone_link(server, changed_fn, log_fn, gateway_pid, folder=phone_link.LINK_DIR):
+    """The daemon's end of the phone link: daemon.sock listening for the gateway's leases and presence, the
+    page's phone routes forwarded to gateway.sock, and a nonblocking hello to the gateway once listening,
+    whether at startup or after another panel releases daemon.lock.
+    `changed_fn` runs on each presence connect, message and end; `gateway_pid` is LeaseListener's. -> the
+    LeaseListener, which has bound nothing when another panel holds the link or the folder is not this user's alone."""
+    presence = Presence(changed_fn, log_fn)
+    listener = LeaseListener(server, presence, server.sidebar.phone_on, log_fn, gateway_pid, folder=folder)
+    server.sidebar.phone_proxy = GatewayProxy(presence, listener, log_fn, folder=folder)
+    try:
+        await listener.start(on_listening=lambda: server.sidebar.phone_proxy.say("hello"))
+    except phone_link.LinkRefused as refusal:
+        log_fn(f"link: not started, so no phone is served: {refusal}")
+        return listener
+    return listener
 
 
 class Bridge:
@@ -4376,6 +5919,8 @@ class Bridge:
         self.server = server
         self.meters = meters
         self.app = None
+        self.window_focus = {}
+        self.hotkey_lock = asyncio.Lock()
         self.latest = {"groups": []}
         #: The default profile's font, read once at start: a profile edited
         #: later shows after the daemon restarts.
@@ -4386,6 +5931,10 @@ class Bridge:
         #: The last failure to read it that was logged, so each kind is said once.
         self._background_failure = None
         self._last_pushed = None
+        #: The last complete frame, used for phone and focus changes while a rebuild is under way.
+        self._complete = None
+        #: Whether latest holds a list a rebuild has not finished; a rebuild that raised leaves it so.
+        self._frame_under_way = False
         #: When a rebuild last completed. None until the first one lands, so a
         #: daemon that has never reached iTerm2 reports unfresh rather than
         #: publishing its empty starting list as though it were an answer.
@@ -4401,6 +5950,9 @@ class Bridge:
         #: tmux connections that did not answer, by when they were last asked:
         #: each is said once and asked again only after TMUX_RETRY_SECONDS.
         self._tmux_unread = {}
+        #: A tmux socket here a connection under this machine's name names -> (the pid of the server that
+        #: answered there or None, when it was asked).
+        self._tmux_answers = {}
         #: The hook session ids that have a card, which the state sweep spares.
         self.live_sessions = set()
         #: The History Sessions tab's rows as last read; a reopen is checked against them.
@@ -4435,47 +5987,57 @@ class Bridge:
         #: The rows of the last rebuild, which a resume and a context read
         #: re-check against.
         self.rows = []
+        #: layout.json as last written, and the closed windows offered (a layout.Layout) or None. main()
+        #: sets the offer at start; Restore and Dismiss take it.
+        self.layout_keeper = layout.Keeper(Path(STATUS_DIR) / layout.LAYOUT_FILE, write_private)
+        self.offer = None
+        #: The last failure to read the layout that was logged, so each is said once.
+        self._layout_failure = None
+        #: The lines said of tabs saved without their minimized panes, so each is said once.
+        self._minimized_said = set()
+        #: Closed windows the start found but could not file as the offer (a layout.Layout), or None; the line
+        #: that said why last, so each failure is said once.
+        self.unfiled = None
+        self._unfiled_said = None
+        #: Held while the offer file and self.offer change: a Dismiss takes it from a server thread, a Restore and
+        #: the filing of unfiled windows on the loop.
+        self.offer_lock = threading.Lock()
+        #: The layout read under way, if any.
+        self._layout_task = None
         #: Session id -> (state, turn began, last rest) for agents that publish no clocks.
         self.clocks = {}
         #: Folder -> (when read, the day it was read for, its commit_days), for read_commits.
         self.commits = {}
+        #: Folder -> (when read, its commands as the frame carries them), for read_project_commands.
+        self.project_commands = {}
+        #: How often each command was typed in each folder, read from Claude Code's prompt history, by which a card's
+        #: commands are ordered; and the last failure to read it that was logged, so each is said once.
+        self.command_use = command_use.CommandUse()
+        self._command_use_failure = None
         self.context_reads = context_usage.Reads()
         #: The open links between cards: one session handing its result to another.
         self.links = links.Book()
+        #: Pane and conversation pairs that passed both camera checks on the last rebuild.
+        self.shot_ready_rows = set()
         #: The partnerships between Claude cards, and the tasks between them.
         self.partners = partners.Partners()
         for line in self.partners.load(time.time()) + self.partners.restart(time.time()):
             self.log(line)
-        #: Who is owed Remote Control after a panel switch, and whose did not come back.
-        self.keeper = remote.Keeper()
+        #: The state-file faults already logged, so each is said once.
+        self.remote_faults = remote.Faults()
         #: Session id -> (when a resume was typed into it, the job it was typed
         #: at), until its agent reports; see still_resuming.
         self.resuming = {}
         #: session id -> the question last answered from its card.
         self.answered = {}
+        #: session id -> the lock its card's answers take one at a time (answer_from_card).
+        self.answer_locks = {}
         self.notifier_missing_said = False
         #: The mirror release newer than this checkout, or None; set by watch_releases.
         self.update = None
         #: This checkout's GitHub repository page, or None; set by watch_releases.
         self.repository = None
         self.notices = Notices()
-        #: The API fallback's record, as last saved; only step_fallback moves it.
-        self.fallback, problem = api_fallback.load(os.path.join(STATUS_DIR, API_FALLBACK_RECORD))
-        if problem:
-            self.log(problem)
-        #: Inputs for the next step from routes and notices: record changes a
-        #: key save or forget makes, and a Not now. Routes run on worker threads,
-        #: so these two change only under this lock.
-        self.fallback_inputs = threading.Lock()
-        self.fallback_changes = []
-        self.fallback_answer = None
-        self.fallback_lock = asyncio.Lock()
-        #: The stored accounts as the last step read them, for the snapshot:
-        #: each one's name, its key's last four and its cap.
-        self.fallback_keys = []
-        #: StopFailures filed after this are news to the next step.
-        self.failures_after = self.fallback["since"] if self.fallback["phase"] in api_fallback.HELPER_IN \
-            else time.time()
         #: Decides each alert from successive rebuilds.
         self.watch = alerts.Watch()
         #: The sessions whose turn ended while you were looking elsewhere.
@@ -4489,6 +6051,43 @@ class Bridge:
         #: Plays the panel's sounds; main() makes it before the server takes
         #: its first request, since making it writes the tone files.
         self.player = None
+        #: Bumped whenever the gateway's presence connects, speaks or ends. The frame carries it, and the page
+        #: fetches the Settings row again when it moves: frames also reach phones, and the row must not.
+        self.phone_rev = 0
+        self._stop_task = None
+        self._stop_parts = {}
+        self._status_stop = None
+        self._exit_requested = False
+
+    def focused_session_id(self):
+        """The pane with keyboard focus, only while iTerm2 is known to be frontmost."""
+        return self.active_session_id() if getattr(self.app, "app_active", None) is True else None
+
+    def frame(self):
+        """Read focus at send time. Between rebuilds latest includes changes since the last one.
+        During a rebuild use the last complete list, since latest then holds a half-built one."""
+        snapshot = (self._complete or {"groups": []}) if self._frame_under_way else self.latest
+        return {**snapshot, "focused_session_id": self.focused_session_id()}
+
+    def _push_frame(self, *, frontmost_changed=False):
+        """Queue a changed snapshot for both /events and /live. An app switch matters even with no current pane."""
+        frame = sse_frame(self.frame())
+        if frontmost_changed or frame != self._last_pushed:
+            self._last_pushed = frame
+            self.server.broadcast(frame)
+
+    def _phone_changed(self):
+        """The gateway's presence connected, spoke or ended, so the Settings row's phone access may have
+        changed: the frame says so at once, with a number only. Between rebuilds that frame is latest, which
+        holds what was set on it since the last one; during a rebuild it is the last complete frame, since
+        latest then holds a half-built list. Not before the first rebuild lands, whose empty list would pass
+        for an answer."""
+        self.phone_rev += 1
+        self.latest["phone_rev"] = self.phone_rev
+        if self._complete is None:
+            return
+        self._complete = dict(self.latest) if not self._frame_under_way else {**self._complete, "phone_rev": self.phone_rev}
+        self._push_frame()
 
     async def invoke_function(self, name, args):
         """One iTerm2 function call -> its answer. The call's text is built by
@@ -4500,15 +6099,48 @@ class Bridge:
     async def stop(self):
         """SIGTERM: take every tab status back, then end the process. Bounded,
         so a call iTerm2 never answers cannot keep a stopping daemon alive."""
-        try:
-            await asyncio.wait_for(self.status.clear_all(self.log), STOP_SECONDS)
-        except asyncio.TimeoutError:
-            self.log(f"stopping: tab statuses not taken back within {STOP_SECONDS:g} s")
-        except Exception as error:  # noqa: BLE001 -- said, then the stop goes on: SIGTERM must end the daemon
-            self.log(f"stopping: tab statuses not taken back: {error!r}")
+        self._begin_stop(exit_requested=True)
+        await asyncio.shield(self._stop_task)
+
+    async def stop_and_restart(self):
+        self._begin_stop(exit_requested=False)
+        await asyncio.shield(self._stop_task)
+
+    def _begin_stop(self, exit_requested):
+        self._exit_requested = self._exit_requested or exit_requested
+        if exit_requested and self._status_stop is None:
+            self._status_stop = asyncio.create_task(self.status.clear_all(self.log))
+            self._stop_parts[self._status_stop] = "tab statuses not taken back"
+        if self._stop_task is None:
+            self._stop_task = asyncio.create_task(self._finish_stop())
+
+    async def _finish_stop(self):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + STOP_SECONDS
+        while self._stop_parts:
+            done, _ = await asyncio.wait(tuple(self._stop_parts), timeout=max(0, deadline - loop.time()))
+            for task in done:
+                failure = self._stop_parts.pop(task)
+                try:
+                    task.result()
+                except Exception as error:  # noqa: BLE001 -- report failures and still end the daemon
+                    self.log(f"stopping: {failure}: {error!r}")
+            if loop.time() >= deadline:
+                break
+        for task, failure in self._stop_parts.items():
+            if not task.done():
+                self.log(f"stopping: {failure} within {STOP_SECONDS:g} s")
+                task.cancel()
         # Raised from a plain callback rather than this task, so SystemExit
         # leaves iterm2.run_forever with no unretrieved task behind it.
-        asyncio.get_running_loop().call_soon(sys.exit, 0)
+        if self._exit_requested:
+            loop.call_soon(sys.exit, 0)
+        else:
+            try:
+                restart()
+            except OSError as error:
+                self.log(f"restart failed: {error}")
+                loop.call_soon(sys.exit, 1)
 
     def active_session_id(self):
         """The session in front of the key iTerm2 window, or None."""
@@ -4527,6 +6159,7 @@ class Bridge:
         connections = {tab.tmux_connection_id for window in self.app.terminal_windows
                        for tab in window.tabs} - {None}
         tables = await self.read_tmux_tables(connections) if connections else {}
+        servers_here = await self.tmux_servers_here(tables, here, tmux_panes)
         rows, pids, live_sessions = [], [], set()
         for window_index, window in enumerate(self.app.terminal_windows, start=1):
             for tab_index, tab in enumerate(window.tabs, start=1):
@@ -4540,7 +6173,7 @@ class Bridge:
                     values = {name: None if isinstance(value, BaseException) else value
                               for name, value in zip(SESSION_VARIABLES, read)}
                     pane = tmux_pane(tab.tmux_connection_id, tables, values["tmuxWindowPane"],
-                                     here, tmux_panes)
+                                     here, tmux_panes, servers_here)
                     # tmux's directory for its own pane over iTerm2's guess.
                     values["path"] = pane.get("path") or values["path"]
                     # tmux's terminal for its own pane over iTerm2's, which
@@ -4598,6 +6231,9 @@ class Bridge:
                     # this machine's is looked up by them.
                     host = remote_host(raw, here) or pane.get("host")
                     transport = job in TRANSPORTS
+                    # iTerm2's directory for the pane, this machine's even for a session on another, which
+                    # layout.json keeps: the row's path below is that machine's.
+                    local_path = values["path"]
                     if host:
                         pid = None
                         values["path"] = parse_cwd(raw) or (pane.get("path") if pane.get("host") else None)
@@ -4652,12 +6288,17 @@ class Bridge:
                         # gone from the foreground nothing says the session
                         # can still be reached.
                         agent_state = "unknown"
-                    if not host and provider == "openai" and agent_state == "blocked" and approved_codex_command(
-                            parse_question(raw), parse_blocked_since(raw), args, started, resources,
-                            commands):
-                        # Answered: the command it asked for is running.
-                        agent_state = "working"
+                    blocked_since = parse_blocked_since(raw)
                     question = remote_question(raw, values[QUESTION_VARIABLE]) if host else parse_question(raw)
+                    if provider == "openai" and agent_state == "blocked":
+                        if (blocked_since is not None and json.loads(raw).get("under_review") is True
+                                and 0 <= time.time() - blocked_since < CODEX_REVIEW_HOLD):
+                            agent_state = "working"
+                            question = blocked_since = None
+                        elif not host and approved_codex_command(question, blocked_since, args, started,
+                                                               resources, commands):
+                            # Answered: the command it asked for is running.
+                            agent_state = "working"
                     rows.append({
                         "session_id": session.session_id,
                         "window_id": window.window_id,
@@ -4668,6 +6309,7 @@ class Bridge:
                         "tab_index": tab_index,
                         "pane_index": pane_index,
                         "path": values["path"],
+                        "local_path": local_path,
                         "auto_name": values["autoName"],
                         "session_name": values["name"],
                         "job_name": job,
@@ -4679,6 +6321,14 @@ class Bridge:
                         # agent: text typed into the pane would go there.
                         "agent_pid": pid,
                         "tty": tty or None,
+                        # The pane's id on this Mac's default tmux server, which a phone's terminal attaches to;
+                        # None for a pane of another server, whose number names another pane there.
+                        "tmux_pane": f"%{values['tmuxWindowPane']}" if pane.get("socket") else None,
+                        # That server's socket, which the gateway attaches to: its own default server can be another.
+                        "tmux_socket": pane.get("socket"),
+                        # Where tmux puts a key typed into the session, whose synchronize-panes type_keys reads.
+                        "tmux_seat": tmux_seat(tab.tmux_connection_id, values["tmuxWindowPane"], values["jobName"],
+                                               values["tty"]),
                         # The machine the agent runs on when it is not this one, and why
                         # not even one key may be typed into its pane now.
                         "host": host,
@@ -4702,7 +6352,7 @@ class Bridge:
                             parse_subagents(raw), codex_job_rows(
                                 codex_jobs, parse_session(raw), parse_turn_started(raw), resources)
                             if provider == "claude" and not host else []),
-                        "blocked_since": parse_blocked_since(raw),
+                        "blocked_since": blocked_since,
                         # The agent's last event, by the other machine's clock:
                         # the one sign of life a remote row has.
                         "reported_at": _reported_at(raw) if host else None,
@@ -4718,6 +6368,7 @@ class Bridge:
                         "tools_running": parse_tools_running(raw),
                         "teammates": parse_teammates(raw),
                         "context": status["context"],
+                        "vim": status["vim"],
                         "model": status["model"],
                         "effort": status["effort"],
                         "details": status["details"],
@@ -4770,6 +6421,10 @@ class Bridge:
             await self.read_commits(rows)
         else:
             self.commits = {}
+        if settings["project_commands"] != "off":
+            await self.read_project_commands(rows)
+        else:
+            self.project_commands = {}
         return rows
 
     async def read_commits(self, rows):
@@ -4802,6 +6457,48 @@ class Bridge:
             known = readings.get(row["path"]) if row["provider"] and not row["host"] else None
             row["commits"] = known[2] if known else None
 
+    async def read_project_commands(self, rows):
+        """Each local Claude Code agent's project's own slash commands, read once a minute, most used in its folder
+        first; commands used as often keep their order by name.
+
+        A remote agent's folder is that machine's, and Codex and omp invoke a
+        project's commands in ways not verified, so nothing is read for them.
+        """
+        now = time.monotonic()
+        wanted = {row["path"] for row in rows if row["provider"] == "claude" and not row["host"] and row["path"]}
+        readings = {path: known for path in wanted
+                    if (known := self.project_commands.get(path)) and now - known[0] < PROJECT_COMMANDS_READ_SECONDS}
+        stale = sorted(wanted - readings.keys())
+        results = await asyncio.gather(*(asyncio.to_thread(project_commands.scan, path) for path in stale),
+                                       return_exceptions=True)
+        for path, commands in zip(stale, results):
+            if isinstance(commands, OSError):
+                self.log(f"commands of {path} not read: {commands}")
+                commands = []
+            elif isinstance(commands, BaseException):
+                raise commands
+            readings[path] = (now, [asdict(command) for command in commands])
+        self.project_commands = readings
+        try:
+            unread = await asyncio.to_thread(self.command_use.read)
+        except OSError as error:
+            # The cards keep the order the counts had; a failure that repeats every rebuild is said once.
+            line = f"command use not read from {self.command_use.path}: {error}"
+            if line != self._command_use_failure:
+                self.log(line)
+            self._command_use_failure = line
+        else:
+            self._command_use_failure = None
+            if unread:
+                self.log(f"{unread} lines of {self.command_use.path} not read")
+        for row in rows:
+            known = readings.get(row["path"]) if row["provider"] == "claude" and not row["host"] else None
+            if known:
+                uses = self.command_use.uses(row["path"])
+                row["commands"] = sorted(known[1], key=lambda command: -uses.get(command["name"], 0))
+            else:
+                row["commands"] = None
+
     def healthy(self):
         return rebuild_is_fresh(self.last_ok, time.monotonic())
 
@@ -4828,12 +6525,21 @@ class Bridge:
     async def _rebuild_once(self):
         await self.app.async_refresh()
         settings = load_settings()
-        self.latest = snapshot(await self.read_sessions(), settings["order"],
+        sessions = await self.read_sessions()
+        # What was set on the frame since the last rebuild stays in the frame a phone change pushes during this one.
+        if self._complete is not None and not self._frame_under_way:
+            self._complete = dict(self.latest)
+        self._frame_under_way = True
+        self.latest = snapshot(sessions, settings["order"],
                                settings["provider_mark"] == "groups",
                                hand_order=settings["hand_order"], pairs=self.partners.pairs(),
                                here=local_host())
         self.latest["version"] = version()
+        self.latest["card_settings"] = {key: settings[key] for key in CARD_SETTINGS}
+        self.latest["phone_rev"] = self.phone_rev
         self.latest["terminal_font"] = self.terminal_font
+        label = os.environ.get("AGENTS_SIDEBAR_GATEWAY_LABEL", GATEWAY_LABEL)
+        self.latest["gateway_installed"] = (Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").is_file()
         if settings["follow_terminal"]:
             await self.read_terminal_background()
         else:
@@ -4849,12 +6555,6 @@ class Bridge:
             self.latest["repository"] = self.repository
         if self.meters is not None:
             self.latest["accounts"] = self.meters.snapshot()
-        # An install that never stored a key nor turned the fallback on sends what it always did.
-        if settings["api_fallback"] or self.fallback != api_fallback.blank() or any(
-                key["last4"] for key in self.fallback_keys):
-            self.latest["api_fallback"] = fallback_snapshot(self.fallback, settings,
-                                                            reread_tokens(self.rows, time.time()),
-                                                            bridge_state == "installed", self.fallback_keys)
         # A few file reads; kept off the loop like every other disk or Keychain read.
         self.latest["codex"] = await asyncio.to_thread(codex.read_limits, codex.SESSIONS_DIR, time.time())
         if self.latest["codex"] is not None:
@@ -4865,10 +6565,10 @@ class Bridge:
         self.alert(self.watch.step(self.latest, settings, conversations), settings)
         self.step_partners(settings["links"])
         self.step_links(settings["links"])
-        await self.step_remote(settings["keep_remote"])
+        await self.step_remote()
         # Read in this rebuild, the one that saw the turn end: read later, you
         # could have moved to it in between.
-        looking_at = self.active_session_id() if self.app.app_active is True else None
+        looking_at = self.focused_session_id()
         self.unseen.step(self.watch.ended, self.watch.began, looking_at, self.watch.states)
         for group in self.latest["groups"]:
             for row in group["rows"]:
@@ -4877,17 +6577,20 @@ class Bridge:
             if settings["finished_first"] and group["name"] == "AGENTS":
                 group["rows"] = band(group["rows"], self.unseen.sids, settings["provider_mark"] == "groups")
         agent_rows = [row for group in self.latest["groups"] if group["name"] == "AGENTS" for row in group["rows"]]
+        await self.step_shots(agent_rows, conversations)
         await self.marks.step(self.app, agent_rows, self.unseen.sids, settings, self.log)
         hooks = statusline.cc_status(CLAUDE_SETTINGS)
         await self.status.step(self.app, agent_rows, self.unseen.sids, settings, hooks, self.log)
         await self.tab_colours.step(self.app, agent_rows, settings, self.log)
+        if self.offer is not None:
+            # The offer's identity names it in a Restore or Dismiss, so a click acts on the offer it saw.
+            self.latest["closed_windows"] = {**layout.counts(self.offer), "offer": layout.identity(self.offer)}
         note = tabstatus.notice(settings, hooks, self.status.available)
         if note:
             self.latest["tab_status"] = note
-        frame = sse_frame(self.latest)
-        if frame != self._last_pushed:
-            self._last_pushed = frame
-            self.server.broadcast(frame)
+        self._complete = dict(self.latest)
+        self._frame_under_way = False
+        self._push_frame()
         # Stamped only on the way out: a rebuild that raised at any step has
         # not produced anything worth calling current.
         self.last_ok = time.monotonic()
@@ -4909,22 +6612,201 @@ class Bridge:
             elif verb == "notify":
                 asyncio.ensure_future(self.notify(session_id, kind))
             else:
-                asyncio.ensure_future(self.act(session_id, verb, None))
+                asyncio.ensure_future(self.act(session_id, verb, None, FROM_MAC))
 
-    async def type_keys(self, session, session_id, strokes, pause=0):
-        """Type into a pane. The only place the daemon does: a remote pane's
-        rule (typing_refusal) is asked here, against the last frame."""
+    async def tmux_refusal(self, session_id):
+        """Why no key may be typed into the session now that tmux would copy it to other panes, or None.
+
+        Which pane the keys reach comes from the last rebuild; synchronize-panes
+        is read here, right before the first stroke, since it can be turned on
+        at any moment. A session known to be in tmux whose option cannot be read
+        is refused too: its keys could reach every pane of a window.
+        """
+        row = next((row for row in self.rows if row["session_id"] == session_id), None)
+        seat = row.get("tmux_seat") if row else None
+        if seat is None:
+            return None
+        try:
+            if isinstance(seat, IntegrationPane):
+                synchronized = await self.integration_synchronized(seat)
+            else:
+                synchronized = await asyncio.to_thread(client_synchronized, seat.tty)
+        except TmuxUnread as why:
+            return AnswerRefused("tmux_unread", f"tmux's synchronize-panes could not be read: {why}")
+        return TMUX_SYNCHRONIZED if synchronized else None
+
+    async def integration_synchronized(self, seat):
+        """Whether tmux copies a key typed into the IntegrationPane `seat` to every pane of its window, asked of its
+        server over the connection iTerm2 types through, so a server on another machine answers too; TmuxUnread
+        when iTerm2 holds no such connection or it does not answer within TMUX_TABLE_SECONDS."""
+        import iterm2
+
+        if not isinstance(seat.pane, int):
+            raise TmuxUnread(f"iTerm2 named the pane {seat.pane!r}")
+        try:
+            connections = await asyncio.wait_for(iterm2.async_get_tmux_connections(self.connection),
+                                                 TMUX_TABLE_SECONDS)
+        except Exception as error:                   # noqa: BLE001 -- unread, so refused: the keys stay untyped
+            raise TmuxUnread(f"iTerm2's tmux connections were not read: {error!r}") from error
+        connection = next((one for one in connections if one.connection_id == seat.connection_id), None)
+        if connection is None:
+            raise TmuxUnread(f"iTerm2 has no tmux connection {seat.connection_id!r}")
+        try:
+            answer = await asyncio.wait_for(
+                connection.async_send_command(f"display-message -p -t %{seat.pane} '{SYNC_FORMAT}'"),
+                TMUX_TABLE_SECONDS)
+        except Exception as error:                   # noqa: BLE001 -- unread, so refused: the keys stay untyped
+            raise TmuxUnread(f"tmux connection {seat.connection_id!r} did not answer: {error!r}") from error
+        return parse_synchronized(answer, f"%{seat.pane}")
+
+    async def type_keys(self, session, session_id, strokes, asker, pause=0, landed=None):
+        """Type into a pane -> how many of the strokes landed: all of them, or fewer once a phone caller loses
+        admission between two; or AnswerRefused, with none typed, when a remote pane's rule (typing_refusal) or
+        tmux (tmux_refusal) refuses them. `landed`, when given, counts them as they go out, for a caller whose task
+        may be cancelled before this returns, and reads iTerm2's reply to each write: the first one iTerm2 did not take
+        stops the typing, its status in landed.refused, and so does one it has not answered within
+        ANSWER_KEY_SECONDS, left in landed.unanswered. The only place the daemon types, so the one place both
+        refusals are asked: a remote pane's rule against the last frame, tmux's option at the stroke."""
         refusal = typing_refusal(find_row(self.latest, session_id), strokes)
+        refusal = AnswerRefused("remote_pane", refusal) if refusal else await self.tmux_refusal(session_id)
         if refusal:
-            self.log("typing refused", session_id[:8], refusal)
-            return False
-        for stroke in strokes:
-            await session.async_send_text(stroke)
+            self.log("typing refused", session_id[:8], refusal.reason)
+            return refusal
+        for index, stroke in enumerate(strokes):
+            if not asker.admits():
+                self.log(f"phone typing stopped {session_id[:8]} after {index} of {len(strokes)} keys")
+                return index
+            if landed is None:
+                # Only this pane, whatever broadcast input iTerm2 has on for its group.
+                await session.async_send_text(stroke, suppress_broadcast=True)
+            else:
+                import iterm2.api_pb2
+                import iterm2.rpc
+                # Session.async_send_text drops iTerm2's reply, whose status says whether the write was typed.
+                # Broadcast input suppressed: the answer is this pane's alone.
+                try:
+                    reply = await asyncio.wait_for(
+                        iterm2.rpc.async_send_text(Replied(session.connection, landed), session.session_id, stroke,
+                                                   suppress_broadcast=True),
+                        ANSWER_KEY_SECONDS)
+                except asyncio.TimeoutError:
+                    self.log(f"typing stopped {session_id[:8]} after {index} of {len(strokes)} keys:"
+                             f" iTerm2 did not answer within {ANSWER_KEY_SECONDS} s")
+                    return index
+                status = reply.send_text_response.status
+                if status != iterm2.api_pb2.SendTextResponse.Status.OK:
+                    landed.refused = iterm2.api_pb2.SendTextResponse.Status.Name(status)
+                    return index
+                landed.count += 1
             if pause:
                 await asyncio.sleep(pause)
-        return True
+        return len(strokes)
 
-    async def act(self, session_id, verb, text):
+    async def pane_refusal(self, session, session_id, *, terminal_changed="its terminal changed"):
+        """A refusal (status, reason) for a phone's photo stroke or lone Enter, or None if the pane still takes it."""
+        import iterm2.rpc
+
+        gone = (404, "the session has gone")
+        row = find_row(self.latest, session_id)
+        if session is None or row is None:
+            return gone
+        # The terminal's processes and Claude Code's settings first, off the loop, since ps may take seconds; then the
+        # state right before the stroke, so a dialog that opened meanwhile is seen. The row is read again: a rebuild
+        # meanwhile may have dropped it.
+        tty = row.get("tty")
+        listing = await asyncio.to_thread(read_tty_listing, tty) if tty else ""
+        editor_mode = await asyncio.to_thread(read_editor_mode, CLAUDE_SETTINGS)
+        try:
+            raw = await session.async_get_variable("user.claudeState")
+        except iterm2.rpc.RPCException as why:
+            # A pane closed while ps ran is one iTerm2 no longer has.
+            if str(why) == "SESSION_NOT_FOUND":
+                return gone
+            return 409, "the agent's state could not be read"
+        row = find_row(self.latest, session_id)
+        if row is None:
+            return gone
+        if row.get("tty") != tty:
+            return 409, terminal_changed
+        reason = stroke_refusal(raw, tty, listing, editor_mode)
+        return (409, reason) if reason else None
+
+    async def type_photo(self, session_id, name, asker, parts=phone_photo.FOLDER_PARTS):
+        """Types a phone's photo's path into a Claude Code session in one stroke -> (status, payload): an @ mention
+        (phone_photo.stroke) for a photo of at most phone_photo.MENTION_BYTES, else a bracketed paste
+        (phone_photo.paste).
+        200 {"typed": true} once the one stroke landed; a refusal, every one of them before the stroke or of a stroke
+        iTerm2 answered it did not type, so the pane holds no path; or 504 when iTerm2 did not answer the stroke
+        within ANSWER_KEY_SECONDS, which may be in the pane.
+        The session's terminal, its state and its vim mode are read again right before it, since a dialog, an exit,
+        another program or NORMAL mode may have come since the last rebuild, and the path would then go to a dialog,
+        a shell or a program, or run as vim commands; it is typed only when they prove the agent holds its terminal
+        (stroke_refusal)."""
+        try:
+            with phone_photo.PhotoFolder(make=False, parts=parts) as folder:
+                present = phone_photo.is_photo(folder, name)
+                size = os.stat(name, dir_fd=folder.fd, follow_symlinks=False).st_size if present else None
+        except (phone_photo.FolderUnsafe, OSError):
+            present = False
+        if not present:
+            return 409, {"error": "no such photo"}
+        session = self.app.get_session_by_id(session_id)
+        if find_row(self.latest, session_id) is None or session is None:
+            return 404, {"error": "the session has gone"}
+        refusal = photo_refusal_in(self.latest, session_id)
+        if refusal:
+            return 409, {"error": refusal}
+        try:
+            stroke = phone_photo.stroke if size <= phone_photo.MENTION_BYTES else phone_photo.paste
+            text = stroke(name, parts)
+        except phone_photo.Untypable as why:
+            self.log("photo not typed", session_id[:8], str(why))
+            return 500, {"error": "the photo folder's path cannot be typed"}
+        refusal = await self.pane_refusal(session, session_id,
+                                          terminal_changed="its terminal changed; send the photo again")
+        if refusal:
+            status, reason = refusal
+            return status, {"error": reason}
+        import iterm2.rpc
+        landed = Landed()
+        # Keep the pane's queue itself. A rebuild can retire it while typing awaits the terminal.
+        names = None
+        if parts == phone_photo.SHOT_PARTS:
+            names = self.server.typed_shots.setdefault(session_id, deque(maxlen=SHOT_LIMIT))
+        try:
+            typed = await self.type_keys(session, session_id, [text], asker, landed=landed)
+        except asyncio.CancelledError:
+            if names is not None:
+                names.append(name)
+            raise
+        except iterm2.rpc.RPCException as error:
+            # iTerm2 turned the write away as a malformed request: nothing is in the pane.
+            self.log("photo refused", session_id[:8], str(error))
+            return 409, {"error": f"iTerm2 refused the stroke: {error}"}
+        if isinstance(typed, AnswerRefused):
+            return 409, {"error": typed.reason}
+        if names is not None and (landed.unanswered or typed == 1):
+            names.append(name)
+        if landed.unanswered:
+            return 504, {"error": f"iTerm2 did not answer the stroke within {ANSWER_KEY_SECONDS} s; look at the pane"}
+        if typed == 1:
+            return 200, {"typed": True}
+        if landed.refused == "SESSION_NOT_FOUND":
+            return 404, {"error": "the session has gone"}
+        if landed.refused:
+            return 409, {"error": f"iTerm2 refused the stroke: {landed.refused}"}
+        assert not asker.admits(), \
+            f"type_keys typed nothing into {session_id[:8]} with no refusal and the asker admitted"
+        return 503, {"error": "phone access changed"}
+
+    async def act(self, session_id, verb, text, asker):
+        """Does what the page or a phone asked of a session -> for an answer, AnswerRefused when its keys were not
+        all typed, or None once they were, which its route reports; for keys sent to a Claude prompt that holds
+        unsent text, DRAFT_HELD with none typed, which the route and a banner report; nothing reads what
+        another verb returns."""
+        if not asker.admits():
+            self.log(f"phone action dropped {session_id[:8]} {verb}")
+            return AnswerRefused("access_changed", "phone access changed")
         # Before the pane is looked up, so a notice's Reply to a closed pane
         # is logged as refused too.
         if verb == "prompt":
@@ -4933,72 +6815,139 @@ class Bridge:
                 self.log("prompt refused", session_id[:8], refusal)
                 return
         session = self.app.get_session_by_id(session_id)
+        if verb in ("prompt", "send"):
+            strokes = keystrokes(text or "")
+        if (verb == "prompt" and isinstance(asker, FromGateway) and strokes == ["\r"]
+                and find_row(self.latest, session_id).get("provider") in (None, "claude")):
+            refusal = await self.pane_refusal(session, session_id)
+            if refusal:
+                _, reason = refusal
+                self.log("prompt refused", session_id[:8], reason)
+                return
         if session is None:
             # A row can outlive the session it names: the page holds a
             # snapshot. Say so in the Script Console rather than pretending
             # the action worked.
             print(f"sidebar: {verb} on {session_id}: gone", flush=True)
-            return
+            return AnswerRefused("session_gone", "the session has gone")
         if verb == "resume":
-            await self.resume(session, session_id)
+            await self.resume(session, session_id, asker)
             return
         if verb == "answer":
-            await self.answer_from_card(session, session_id, text)
-            return
+            return await self.answer_from_card(session, session_id, text, asker)
         if verb == "bring":
             self.trips.leave(session_id, self.active_session_id())
         if verb in ("focus", "bring"):
-            # Off with the click, not at the next poll two seconds on.
-            self.unseen.seen(session_id)
-            if verb == "bring":
-                await self.reveal_hotkey_window(session)
-            await session.async_activate(select_tab=True, order_window_front=True)
-            await self.rebuild()
+            cause = Handoff.FOCUS if verb == "focus" else Handoff.BRING
+            refusal = await self.focus_session(session, cause, asker)
+            if refusal:
+                return refusal
         elif verb == "return":
             origin = self.app.get_session_by_id(
                 self.trips.back(session_id, self.active_session_id()) or "")
             if origin is None:
                 print(f"sidebar: return from {session_id}: stayed", flush=True)
                 return
-            await origin.async_activate(select_tab=True, order_window_front=True)
+            await self.activate(origin, Handoff.RETURN, asker)
         elif verb in ("send", "prompt"):
-            await self.type_keys(session, session_id, keystrokes(text or ""), pause=0.05)
+            # Keys sent to a prompt are an answer by another road: a card's Cmd+Enter, a banner's button.
+            held = self.draft_refusal(find_row(self.latest, session_id), session, asker, verb)
+            if held:
+                return held
+            await self.type_keys(session, session_id, strokes, asker, pause=0.05)
         elif verb == "close":
             # Forced: the page has already asked for a second click, and
             # iTerm2's own "a job is running" prompt would then ask a third
             # time, behind the panel, for every agent pane.
+            self.log(handoff_line(f"close pane {session_id[:8]}", Handoff.CLOSE, asker))
             await session.async_close(force=True)
         print(f"sidebar: {verb} on {session_id}: ok", flush=True)
 
-    async def reveal_hotkey_window(self, session):
-        """Press the hotkey when the session sits in a hotkey window and
-        iTerm2 is not in front: that is a hotkey window hidden, and a click
-        on a banner means come back to it.
+    async def focus_session(self, session, cause, asker):
+        # Off with the click, not at the next poll two seconds on.
+        self.unseen.seen(session.session_id)
+        await self.reveal_hotkey_window(session, cause, asker)
+        if not asker.admits():
+            self.log(f"phone action dropped {session.session_id[:8]} {cause.value}")
+            return AnswerRefused("access_changed", "phone access changed")
+        await self.activate(session, cause, asker)
+        await self.rebuild()
 
-        A click from the panel itself never gets here: the panel is inside
-        iTerm2, so the app is already in front.
-        """
+    async def focus_draft(self, session):
+        """A slow handoff or a pane closing must not delay or replace the refusal or the banner."""
+        try:
+            await self.focus_session(session, Handoff.DRAFT, FROM_MAC)
+        except Exception as error:  # noqa: BLE001 -- the answer stays held even when focus fails
+            self.log(f"draft focus failed {session.session_id[:8]}: {error!r}")
+
+    async def focus_changed(self, _connection, change):
+        """iTerm2 says the keyboard moved: one daemon.log line, so a move with no cause line beside it was not the
+        daemon's."""
+        event = change.WhichOneof("event")
+        if event == "window":
+            window = change.window
+            status = WINDOW_FOCUS.get(window.window_status)
+            if status in ("window-key", "window-current"):
+                self.window_focus[window.window_id] = "key"
+            elif status == "window-resigned":
+                self.window_focus[window.window_id] = "resigned"
+        self.log(focus_line(change))
+        # App handles this notification first. Publish its new focus without waiting for a layout change or poll.
+        self._push_frame(frontmost_changed=event == "application_active")
+
+    async def activate(self, session, cause, asker):
+        """Give `session` the keyboard, its tab and window brought forward, after a daemon.log line naming the
+        Handoff that asked: the one place the daemon activates a session."""
+        self.log(handoff_line(f"activate {session.session_id[:8]}", cause, asker))
+        await session.async_activate(select_tab=True, order_window_front=True)
+
+    async def reveal_hotkey_window(self, session, cause, asker):
+        """The key toggles the window. Only a resign on an auto-hiding window says it is hidden."""
         import iterm2
-        if self.app.app_active is not False:
-            return
         window = session.tab.window if session.tab else None
-        if window is None or not await window.async_get_variable("isHotkeyWindow"):
+        if window is None:
+            self.log("hotkey skipped", session.session_id[:8], "no window")
             return
-        profiles = await iterm2.PartialProfile.async_query(self.connection, properties=HOTKEY_FIELDS)
-        argv = hotkey_summon([profile.all_properties for profile in profiles])
-        if argv is None:
-            self.log("hotkey window hidden and no profile hotkey to press")
-            return
-        presser = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.DEVNULL,
-                                                       stderr=asyncio.subprocess.PIPE)
-        _, err = await presser.communicate()
-        if presser.returncode:
-            self.log("hotkey press refused", err.decode(errors="replace").strip()[:200])
-            return
-        # The window rolls in before the session can take the focus.
-        await asyncio.sleep(0.3)
+        wid = window.window_id
+        async with self.hotkey_lock:
+            if not await window.async_get_variable("isHotkeyWindow"):
+                self.log("hotkey skipped", wid, "not a hotkey window")
+                return
+            focus = self.window_focus.get(wid, "unknown")
+            if focus != "resigned":
+                self.log("hotkey skipped", wid, focus)
+                return
+            profiles = await iterm2.PartialProfile.async_query(self.connection, properties=HOTKEY_FIELDS)
+            hotkeys = [p.all_properties for p in profiles if p.all_properties.get("Has Hotkey")]
+            if len(hotkeys) > 1:
+                # The window flag alone cannot tell which profile's key would toggle it.
+                self.log("hotkey skipped", wid, "multiple hotkey profiles")
+                return
+            if hotkeys and hotkeys[0].get("HotKey Window AutoHides") != 1:
+                self.log("hotkey skipped", wid, "profile does not auto-hide")
+                return
+            argv = hotkey_summon(hotkeys)
+            if argv is None:
+                self.log("hotkey window hidden and no profile hotkey to press")
+                return
+            # A window can become key while the profile query is in flight.
+            if self.window_focus[wid] != "resigned":
+                self.log("hotkey skipped", wid, self.window_focus[wid])
+                return
+            if not asker.admits():
+                return
+            self.log(handoff_line("hotkey press", cause, asker))
+            presser = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.DEVNULL,
+                                                           stderr=asyncio.subprocess.PIPE)
+            _, err = await presser.communicate()
+            if presser.returncode:
+                self.log("hotkey press refused", err.decode(errors="replace").strip()[:200])
+                return
+            self.window_focus[wid] = "key"
+            # The window rolls in before the session can take the focus.
+            await asyncio.sleep(0.3)
 
-    async def resume(self, session, session_id):
+    async def resume(self, session, session_id, asker):
         """Type the resume command at the prompt of the pane the agent died in.
 
         Re-checked against the last rebuild, not the page's copy: the page
@@ -5010,11 +6959,20 @@ class Bridge:
             return
         command = resume_command(row["path"], row["provider"], row["conversation"])
         self.resuming[session_id] = (time.monotonic(), row["job_name"])
-        if not await self.type_keys(session, session_id, [command + "\n"]):
-            del self.resuming[session_id]
+        typed = 0
+        try:
+            typed = await self.type_keys(session, session_id, [command + "\n"], asker)
+            # type_keys said why in the log.
+            typed = 0 if isinstance(typed, AnswerRefused) else typed
+        finally:
+            # A rebuild may already have dropped it.
+            if not typed:
+                self.resuming.pop(session_id, None)
+        if not typed:
             return
         # In front, since the conversation the click asked for reopens in this pane.
-        await session.async_activate(select_tab=True, order_window_front=True)
+        if asker.admits():
+            await self.activate(session, Handoff.RESUME, asker)
         self.log("resume", session_id[:8], command)
         await self.rebuild()
 
@@ -5030,7 +6988,8 @@ class Bridge:
         """The activity report of the last `days` days. Read on request, off the loop, one at
         a time: a cold week reads every transcript and rollout written in it, and an open
         that waits behind another then reads only what changed since. What it read is kept
-        in ACTIVITY_FILE, so the first open after a restart reads only what changed too."""
+        in ACTIVITY_FILE, so the first open after a restart reads only what changed too. Git
+        is asked for commits on every read, and a git that failed is logged each time."""
         path = os.path.join(STATUS_DIR, ACTIVITY_FILE)
         with self.activity_lock:
             if self.activity_cache is None:
@@ -5038,6 +6997,8 @@ class Bridge:
             read_at = {log: key for log, (key, _) in self.activity_cache.items()}
             out = activity.report(activity.PROJECTS_DIR, activity.SESSIONS_DIR, days, time.time(),
                                   self.activity_cache)
+            for problem in out["commit_problems"]:
+                self.log(f"activity: commits in {problem['path']} not counted, {problem['error']}")
             if {log: key for log, (key, _) in self.activity_cache.items()} != read_at:
                 try:
                     write_private(path, activity.kept(self.activity_cache, activity.local_zone()))
@@ -5063,7 +7024,7 @@ class Bridge:
         self.log(f"activity: {path} not used, {reason}; reading every log again")
         return {}
 
-    def reopen(self, kind, path, conversation):
+    def reopen(self, kind, path, conversation, asker):
         """Open a past row again in a new tab: a cs session through cs, a
         conversation through claude. Refused with the reason, as ValueError,
         unless the row is in the last reading as the page got it."""
@@ -5076,7 +7037,7 @@ class Bridge:
         command = CS_RESUME if kind == "cs" else resume_command(path, "claude", conversation)
         if command is None:
             raise ValueError("nothing to resume")
-        asyncio.ensure_future(self.open_tab_and_type(path, command))
+        asker.dispatch(self.open_tab_and_type(path, command, asker))
 
     async def place_ports(self, rows, table, started, args, codex_jobs):
         """Put on each row the TCP ports its card shows: the listeners its
@@ -5179,14 +7140,15 @@ class Bridge:
         """Session id -> the name its card shows, as of the last frame."""
         return {row["session_id"]: row["label"] for group in self.latest.get("groups", []) for row in group["rows"]}
 
-    def stop_port(self, pid, port, started_at):
+    def stop_port(self, pid, port, started_at, asker):
         """SIGTERM to the process holding `port`, once it is checked to be the
         one a card showed: a listener of the last reading not already sent a
         Stop, no card's agent since, still listening there, and started when
         it was. A pid is reused, so the start is what tells the same process
         from another. Raises ports.Refused with the reason for anything else;
         nothing escalates. The ports are read again STOP_READ_SECONDS later,
-        and the frame that reading changes is pushed.
+        and the frame that reading changes is pushed. The checks take seconds,
+        so the asker's admission is read again at the kill.
         """
         key = (pid, port, started_at)
         listener = self.ports.get(key)
@@ -5215,6 +7177,7 @@ class Bridge:
         # and this is the line that would send it.
         if pid <= 1:
             raise ports.Refused(f"pid {pid} is no single process")
+        AdmissionCheck(asker)()
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError as error:
@@ -5230,13 +7193,14 @@ class Bridge:
         self.listening_at = None
         asyncio.ensure_future(self.rebuild_or_report())
 
-    def open_port(self, pid, port, started_at):
+    def open_port(self, pid, port, started_at, asker):
         """Open http://localhost:<port> in the default browser, for a listener a
         card showed in the last reading. The daemon builds the URL from the
         port it checked, so the URL is never the page's to choose."""
         if (pid, port, started_at) not in self.ports:
             raise ports.Refused("not in the last reading")
         url = f"http://localhost:{port}"
+        self.log(handoff_line("browser", Handoff.OPEN_PORT, asker))
         try:
             subprocess.run(["open", url], check=True, timeout=update.OPEN_TIMEOUT, capture_output=True, text=True)
         except subprocess.CalledProcessError as failed:
@@ -5244,7 +7208,7 @@ class Bridge:
         except (subprocess.TimeoutExpired, OSError) as failed:
             raise ports.Refused(f"could not open {url}: {failed}") from failed
 
-    async def open_tab_and_type(self, path, command):
+    async def open_tab_and_type(self, path, command, asker):
         """A new tab in `path`, and the command typed once its shell is up.
 
         The profile sets the directory, so the path never crosses a shell.
@@ -5252,33 +7216,279 @@ class Bridge:
         for the pane's job to be a shell, bounded: a shell that takes longer
         than SHELL_WAIT to appear gets nothing typed, and the log says so.
         """
+        if not asker.admits():
+            self.log(f"phone reopen dropped {path}")
+            return
         import iterm2
-        profile = iterm2.LocalWriteOnlyProfile()
-        profile.set_initial_directory_mode(iterm2.profile.InitialWorkingDirectory.INITIAL_WORKING_DIRECTORY_CUSTOM)
-        profile.set_custom_directory(path)
+        profile = directory_profile(path)
         window = self.app.current_terminal_window
         if window is None:
+            self.log(handoff_line("new window", Handoff.REOPEN, asker))
             window = await iterm2.Window.async_create(self.connection, profile_customizations=profile)
             tab = window.current_tab if window else None
         else:
+            self.log(handoff_line("new tab", Handoff.REOPEN, asker))
             tab = await window.async_create_tab(profile_customizations=profile)
         session = tab.current_session if tab else None
         if session is None:
             self.log("reopen failed: no tab", path)
             return
+        typed = await self.type_at_shell(session, command, asker)
+        if typed is None:
+            self.log("reopen: no shell prompt after", f"{SHELL_WAIT:.0f}s in", path)
+        elif isinstance(typed, AnswerRefused):
+            self.log("reopen refused", path, typed.reason)
+        elif typed:
+            if asker.admits():
+                await self.activate(session, Handoff.REOPEN, asker)
+            self.log("reopen", path, command)
+
+    async def type_at_shell(self, session, command, asker):
+        """Type `command` and Enter into a new pane once its job is a shell -> how many strokes landed, AnswerRefused
+        when type_keys refused them, or None when no shell showed within SHELL_WAIT. iTerm2 has no setting for text
+        to type at start."""
         waited = 0.0
         while waited < SHELL_WAIT:
             job = await session.async_get_variable("jobName")
             if isinstance(job, str) and os.path.basename(job).lstrip("-") in SHELLS:
-                # Through the one place the daemon types; a fresh tab has no
+                # Through the one place the daemon types; a fresh pane has no
                 # row yet, so no rule refuses it.
-                if await self.type_keys(session, session.session_id, [command + "\n"]):
-                    await session.async_activate(select_tab=True, order_window_front=True)
-                    self.log("reopen", path, command)
-                return
+                return await self.type_keys(session, session.session_id, [command + "\n"], asker)
             await asyncio.sleep(SHELL_POLL)
             waited += SHELL_POLL
-        self.log("reopen: no shell prompt after", f"{SHELL_WAIT:.0f}s in", path)
+        return None
+
+    def start_offer(self, open_now):
+        """At start, before the first write of layout.json: offer the windows it saved none of whose panes is in
+        `open_now`, and take the file as the Keeper's baseline. Windows the offer file could not take stay in
+        layout.json, and file_unfiled() tries again at each rebuild."""
+        self.offer, self.unfiled, lines = layout.offer_at_start(Path(STATUS_DIR), open_now, write_private)
+        # offer_at_start's last line says why when windows were not filed.
+        self._unfiled_said = lines[-1] if self.unfiled is not None else None
+        for line in lines + self.layout_keeper.load(self.offer, self.unfiled):
+            self.log(line)
+
+    def file_unfiled(self):
+        """File the closed windows the start could not offer, if any; a failure is said once per distinct error."""
+        if self.unfiled is None:
+            return
+        with self.offer_lock:
+            try:
+                self.offer = layout.file_offer(Path(STATUS_DIR), self.offer, self.unfiled, write_private)
+            except OSError as failure:
+                line = layout.unfiled_line(Path(STATUS_DIR), self.unfiled, failure)
+                if line != self._unfiled_said:
+                    self.log(line)
+                self._unfiled_said = line
+                return
+            self.layout_keeper.filed(self.unfiled)
+            self.log(f"layout: {len(self.unfiled.windows)} closed windows filed as the offer")
+            self.unfiled, self._unfiled_said = None, None
+
+    async def keep_layout(self):
+        """File the closed windows not yet offered, then read the windows as iTerm2 shows them and write
+        layout.json when they changed. A read or a write that fails is said once and tried again at the next
+        rebuild; the panel goes on either way."""
+        self.file_unfiled()
+        try:
+            windows = await self.read_layout()
+        # Any failure here, a window closing mid-read included, costs one rebuild's layout, never the panel.
+        except Exception as error:               # noqa: BLE001
+            line = f"layout: not read: {error!r}"
+            if line != self._layout_failure:
+                self.log(line)
+            self._layout_failure = line
+            return
+        self._layout_failure = None
+        line = self.layout_keeper.keep(windows, time.time(), time.monotonic())
+        if line:
+            self.log(line)
+
+    async def read_layout(self):
+        """The windows as layout.json keeps them: each tab's split tree from tab.root, each pane's size in cells
+        and what the rebuild's row says of it, each window's frame. tab.root leaves out the panes a maximized pane
+        hides; layout.tab_kept decides that tab's tree from the file."""
+        rows = {row["session_id"]: row for row in self.rows}
+        on_file = self.layout_keeper.on_file()
+
+        def kept_tab(tab):
+            kept, line = layout.tab_kept(node(tab.root), {session.session_id for session in tab.minimized_sessions},
+                                         on_file)
+            if line and line not in self._minimized_said:
+                self._minimized_said.add(line)
+                self.log(line)
+            return tab.tmux_connection_id is not None, kept
+
+        def node(item):
+            import iterm2
+            if isinstance(item, iterm2.session.Splitter):
+                return layout.joined(item.vertical, [node(child) for child in item.children])
+            return layout.pane_of(item.session_id, item.grid_size.width, item.grid_size.height,
+                                  rows.get(item.session_id))
+
+        windows = []
+        for window in self.app.terminal_windows:
+            frame, hotkey = await asyncio.gather(window.async_get_frame(),
+                                                 window.async_get_variable("isHotkeyWindow"))
+            kept = layout.window_of((frame.origin.x, frame.origin.y, frame.size.width, frame.size.height),
+                                    bool(hotkey), [kept_tab(tab) for tab in window.tabs])
+            if kept is not None:
+                windows.append(kept)
+        return tuple(windows)
+
+    def take_offer(self, named):
+        """The offer whose layout.identity() is `named`, taken for a Restore or a Dismiss, and its windows out of
+        layout.json, under the offer lock; see _take."""
+        with self.offer_lock:
+            return self._take(named)
+
+    def _take(self, named):
+        """The offer whose layout.identity() is `named`, taken for a Restore or a Dismiss, and its windows out of
+        layout.json.
+        Raises layout.Refused when there is none, or when layout.json cannot be written (the offer stands, filed
+        again), and layout.Changed when another stands, which the next frame offers instead."""
+        try:
+            offer = layout.take_offer(Path(STATUS_DIR), named)
+        except layout.Changed as changed:
+            self.offer = changed.current
+            raise
+        except layout.Refused:
+            self.offer = None
+            raise
+        # Before any window opens or a Dismiss is answered: a restart from here on offers none of them again.
+        try:
+            self.layout_keeper.forget(offer)
+        except OSError as failure:
+            refusal = f"layout: {self.layout_keeper.path} not written, the offer stands: {failure}"
+            try:
+                layout.put_back(Path(STATUS_DIR), offer, write_private)
+            except OSError as lost:
+                # The offer is in no file now: its windows wait as unfiled ones do, kept in layout.json and filed
+                # again at each rebuild.
+                self.offer = None
+                self.unfiled = offer if self.unfiled is None else layout.Layout(
+                    offer.saved, offer.windows + self.unfiled.windows)
+                self.layout_keeper.hold(offer)
+                raise layout.Refused(f"{refusal}; it was not filed again, and each rebuild tries: {lost}") from None
+            self.offer = offer
+            raise layout.Refused(refusal) from None
+        self.offer = None
+        return offer
+
+    def dismiss_windows(self, named):
+        """Drop the offer of the windows iTerm2 closed, the one `named` names. Raises layout.Refused when there is
+        none, or another."""
+        offer = self.take_offer(named)
+        self.log(f"restore: dismissed {layout.counts(offer)['windows']} closed windows")
+
+    async def restore_windows(self, asker, named):
+        """Rebuild the windows iTerm2 closed, as the offer saved them, and resume each agent pane's conversation
+        -> what it did, for the page; the log gets the same. Raises layout.Refused when there is no offer: a
+        second Restore, or one after Dismiss, opens nothing."""
+        offer = self.take_offer(named)
+        live = {row["conversation"] for row in self.rows
+                if row.get("conversation") and row["agent_state"] not in ("exited", None)}
+        planned = await asyncio.to_thread(layout.plan, offer.windows, live, str(Path.home()),
+                                          resume_command, transcript_saved)
+        screens = await self.read_screens()
+        made, opened, stopped = [], [], None
+        for window in offer.windows:
+            if not asker.admits():
+                stopped = "phone access changed"
+                break
+            try:
+                self.log(handoff_line("new window", Handoff.RESTORE, asker))
+                await self.make_window(window, planned, screens, made, opened)
+            # iTerm2 refusing a window, a split, a layout or a frame: what opened stays, is reported and typed
+            # into, and the answer says where it stopped.
+            except Exception as error:           # noqa: BLE001
+                stopped = repr(error)
+                break
+        # One pane's failed RPC leaves that pane a shell, never the others unreported.
+        typed = await asyncio.gather(*(self.type_at_shell(session, plan.command, asker)
+                                       for session, _, plan in made if plan.command), return_exceptions=True)
+        outcomes = iter(typed)
+        resumed, shells = 0, []
+        for _, pane, plan in made:
+            because = plan.shell_because
+            if plan.command:
+                landed = next(outcomes)
+                because = (f"typing failed: {landed!r}" if isinstance(landed, BaseException)
+                           else f"no shell prompt after {SHELL_WAIT:.0f} s" if landed is None
+                           else "typing refused" if isinstance(landed, AnswerRefused) or not landed else None)
+                resumed += because is None
+            if because:
+                shells.append({"path": pane.path, "reason": because})
+        done = {"windows": len(opened), "window_ids": opened, "panes": len(made), "resumed": resumed, "shells": shells,
+                "stopped": stopped}
+        self.log(f"restore: {done['windows']} windows, {done['panes']} panes, {resumed} agents resumed")
+        for shell in shells:
+            self.log(f"restore: {shell['path'] or 'a pane with no directory'} left a shell: {shell['reason']}")
+        if stopped:
+            self.log(f"restore stopped: {stopped}")
+        return done
+
+    async def make_window(self, window, planned, screens, made, opened):
+        """One closed window again: its tabs in order, each split as saved, each pane in the directory its plan
+        names and sized as saved, then its frame where a display still shows it. Adds the window's id to `opened`
+        and (session, saved pane, its PanePlan) to `made` for each pane as soon as iTerm2 makes them, so a later
+        failure loses none of them."""
+        import iterm2
+        created = None
+        for tab_node in window.tabs:
+            first = layout.panes(tab_node)[0]
+            profile = directory_profile(planned[first.session].directory)
+            if created is None:
+                created = await iterm2.Window.async_create(self.connection, profile_customizations=profile)
+                if created is None:
+                    raise RuntimeError("iTerm2 opened no window")
+                opened.append(created.window_id)
+                tab = created.current_tab
+            else:
+                tab = await created.async_create_tab(profile_customizations=profile)
+            sessions, steps = [tab.current_session], layout.splits(tab_node)
+            made.append((tab.current_session, first, planned[first.session]))
+            for step in steps:
+                sessions.append(await sessions[step.source].async_split_pane(
+                    vertical=step.vertical, profile_customizations=directory_profile(planned[step.pane.session].directory)))
+                made.append((sessions[-1], step.pane, planned[step.pane.session]))
+            saved = [first, *(step.pane for step in steps)]
+            await self.size_panes(tab.tab_id, {session.session_id: pane for session, pane in zip(sessions, saved)})
+        if layout.on_display(window.frame, screens):
+            x, y, width, height = window.frame
+            await created.async_set_frame(iterm2.util.Frame(iterm2.util.Point(x, y), iterm2.util.Size(width, height)))
+
+    async def size_panes(self, tab_id, saved):
+        """Give each pane of the tab its saved columns and rows. `saved` maps a session id to its saved pane.
+        Set on the tab as iTerm2 lists it after the splits, whose tree is what the layout update sends."""
+        import iterm2
+        await self.app.async_refresh()
+        tab = self.app.get_tab_by_id(tab_id)
+        for session in tab.root.sessions:
+            pane = saved[session.session_id]
+            session.preferred_size = iterm2.util.Size(pane.columns, pane.rows)
+        await tab.async_update_layout()
+
+    async def read_screens(self):
+        """The displays now, as (x, y, width, height) from the bottom left of the main screen; [] when they could
+        not be read, which the log says, and every window is then left to iTerm2 to place."""
+        try:
+            reader = await asyncio.create_subprocess_exec(
+                "/usr/bin/osascript", "-l", "JavaScript", "-e", SCREENS_PROGRAM,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            out, err = await asyncio.wait_for(reader.communicate(), SCREENS_TIMEOUT)
+        except (OSError, asyncio.TimeoutError) as failure:
+            self.log(f"restore: displays not read: {failure!r}")
+            return []
+        try:
+            screens = json.loads(out)
+            if reader.returncode or not isinstance(screens, list) or not all(isinstance(s, list) and len(s) == 4 and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) for v in s) for s in screens):
+                raise ValueError(err.decode(errors="replace").strip()[:200] or out.decode(errors="replace")[:200])
+        except ValueError as failure:
+            self.log(f"restore: displays not read, osascript exited {reader.returncode}: {failure}")
+            return []
+        return [tuple(screen) for screen in screens]
 
     def read_context(self, session_id):
         """What fills the session's context, by /context on a fork. Blocks for
@@ -5287,40 +7497,114 @@ class Bridge:
         self.log("context", session_id[:8], conversation[:8])
         return self.context_reads.run(session_id, path, conversation)
 
-    async def answer_from_card(self, session, session_id, text):
-        """Type the keys that pick the option clicked on a card, if its question still stands.
+    def draft_refusal(self, row, session, asker, verb):
+        """Return DRAFT_HELD and log it if an answer or new prompt would join unsent text, else None.
+
+        Claude Code holds a question while its prompt box has unsent text, and the keys would go into that text.
+        Only the session's own mod can say what the box holds; without its report the keys are typed, and the
+        log notes a missing report for answers. A Codex or omp row is never asked.
+        """
+        if not checks_draft(row, verb):
+            return None
+        session_id = session.session_id
+        conversation = next((r.get("conversation") for r in self.rows if r["session_id"] == session_id), None)
+        prompt_box = links.draft_state(self.links.root, conversation, time.time())
+        if prompt_box == "draft":
+            self.log("answer refused", session_id[:8], "draft")
+            if asker is FROM_MAC:
+                asyncio.ensure_future(self.focus_draft(session))
+            return DRAFT_HELD
+        if prompt_box == "unknown" and verb != "prompt":
+            self.log(f"answer {session_id[:8]}: no draft report")
+        return None
+
+    async def answer_from_card(self, session, session_id, text, asker):
+        """Type the keys that pick the option clicked on a card, if its question still stands -> why its keys
+        were not all typed, or None once they were.
+
+        One answer at a time per session: the page offers a set's next step as soon as a step is clicked, and that
+        click's arrows would land among the keys still being typed. It waits for the typing to end, past a reply
+        the route gave up waiting for too, and is then checked against the question and step as they stand.
+        """
+        async with self.answer_locks.setdefault(session_id, asyncio.Lock()):
+            return await self._answer_now(session, session_id, text, asker)
+
+    async def _answer_now(self, session, session_id, text, asker):
+        """answer_from_card once no other answer types into the session.
 
         Checked against the last rebuild, not the page's copy, and remembered,
         so a second click types nothing until a different question stands.
         """
         row = find_row(self.latest, session_id)
-        # A row can keep its question once the wait is over: a Codex prompt
-        # seen answered, an agent that exited while asking.
-        standing = (row or {}).get("question") if (row or {}).get("state") == "blocked" else None
-        keys = answer_keys(text, standing, self.answered.get(session_id), (row or {}).get("provider"))
+        standing = standing_question(row)
+        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"))
         # Asked before the click is remembered: a key a remote pane may not
         # take now leaves the question open to the next click.
-        if keys is None:
+        if isinstance(keys, AnswerRefused):
             self.log("answer refused", session_id[:8], repr(text))
-            return
+            return keys
         refusal = typing_refusal(row, keys)
         if refusal:
             self.log("answer refused", session_id[:8], refusal)
-            return
+            return AnswerRefused("remote_pane", refusal)
+        held = self.draft_refusal(row, session, asker, "answer")
+        if held:
+            return held
         # Remembered before the typing, as `resume` holds its click: each click
         # is its own task, and a second one lands in the pauses between strokes.
         before = self.answered.get(session_id)
         self.answered[session_id] = next_answered(standing, before)
-        typed = False
+        landed = Landed()
+        import iterm2.rpc
+        refused = typed = None
         try:
-            typed = await self.type_keys(session, session_id, keys, pause=0.05)
+            typed = await self.type_keys(session, session_id, keys, asker, pause=0.05, landed=landed)
+        except iterm2.rpc.RPCException as error:
+            # iTerm2 turned a key away as a malformed request: the keys before it stay in the pane.
+            refused = f"iTerm2 refused one: {error}"
         finally:
-            if not typed and before is None:
+            # Only a click that typed nothing is forgotten: keys already in the pane belong to this answer,
+            # and a next click would type over them. Counted as they land, since a phone's Forget cancels
+            # this task in a pause between two keys; a key sent and not yet answered may be in the pane too.
+            if landed.count == 0 and not landed.unanswered and before is None:
                 self.answered.pop(session_id, None)      # a rebuild may have dropped it meanwhile
-            elif not typed:
+            elif landed.count == 0 and not landed.unanswered:
                 self.answered[session_id] = before
-        if typed:
+        if isinstance(typed, AnswerRefused):
+            return typed
+        if landed.unanswered:
+            unanswered = f"iTerm2 did not answer key {landed.count + 1} of {len(keys)} within {ANSWER_KEY_SECONDS} s"
+            return AnswerRefused("unanswered", f"{unanswered}: it may be in the pane", landed.count + 1)
+        if landed.count == len(keys):
             self.log("answer", session_id[:8], repr("".join(keys)))
+            return None
+        refused = refused or (landed.refused and f"iTerm2 answered {landed.refused}")
+        if refused:
+            self.log("answer cut", session_id[:8], f"after {landed.count} of {len(keys)} keys:", refused)
+        typed = "no key was typed" if landed.count == 0 else f"only {landed.count} of {len(keys)} keys were typed"
+        # Short of an iTerm2 refusal, type_keys stops early only once a phone's access changes.
+        return AnswerRefused("iterm2_refused" if refused else "access_changed",
+                             typed + (f": {refused}" if refused else ""), landed.count)
+
+    async def tmux_servers_here(self, tables, here, local_panes):
+        """The (socket, pid) of each tmux server on this machine: the default
+        server, whose panes are `local_panes` (a pair whose socket is None,
+        from a tmux too old to name it, as well), and each other one these
+        connections name under this machine's name whose socket here answers
+        with that pid. A socket's answer, a pid or none, holds for
+        TMUX_SOCKET_SECONDS whatever pid a connection names, so a connection
+        costs this machine one tmux client per socket per hold."""
+        default = {(pane["socket"], pane["server"]) for pane in local_panes.values()}
+        named = {table["socket"] for table in tables.values()
+                 if table["host"] == here and table["socket"] is not None
+                 and (table["socket"], table["server"]) not in default}
+        now = time.monotonic()
+        self._tmux_answers = {socket_path: (pid, asked) for socket_path, (pid, asked) in self._tmux_answers.items()
+                              if now - asked < TMUX_SOCKET_SECONDS}
+        for socket_path in named - self._tmux_answers.keys():
+            self._tmux_answers[socket_path] = (await asyncio.to_thread(tmux_server_pid, socket_path), now)
+        return default | {(socket_path, pid) for socket_path, (pid, _) in self._tmux_answers.items()
+                          if pid is not None}
 
     async def read_tmux_tables(self, ids):
         """Each of these tmux connections' own pane table, asked through iTerm2.
@@ -5471,6 +7755,42 @@ class Bridge:
         self.log(self.partners.review(ends, pane, head, time.time()))
         self.latest["partners"] = self.partners.frames()
 
+    async def shot_reply(self, pane, name):
+        """Resolve the current AGENTS row on the loop, then read its own conversation off the loop."""
+        row = next((r for g in self.latest["groups"] if g["name"] == "AGENTS"
+                    for r in g["rows"] if r["session_id"] == pane), None)
+        if row is None:
+            return 404, {"error": "no such session"}
+        conversation = next((r.get("conversation") for r in self.rows if r["session_id"] == pane), None)
+        typed = tuple(self.server.typed_shots.get(pane, ()))
+        if not conversation or row.get("provider") not in (None, "claude") or name not in typed:
+            return 404, {"error": "no such shot"}
+        return await asyncio.to_thread(read_shot_reply, self.links.root, conversation, typed, name)
+
+    async def step_shots(self, agents, conversations):
+        """Only this pane's own conversation can report its shots, even with Link cards off."""
+        history = self.server.typed_shots
+        for pane in history.keys() - {row["session_id"] for row in agents}:
+            del history[pane]
+        ready = set()
+        now = time.time()
+        for row in agents:
+            if row.get("provider") not in (None, "claude"):
+                continue
+            pane = row["session_id"]
+            conversation = conversations.get(pane)
+            key = pane, conversation
+            if conversation and await asyncio.to_thread(shot_ready, self.links.root, conversation, now):
+                ready.add(key)
+            # Either plain write may be incomplete. Never carry a held verdict into a second miss.
+            row["shot_replies"] = key in ready or key in self.shot_ready_rows
+            if not history.get(pane) or not conversation:
+                continue
+            shots = await asyncio.to_thread(read_shots, self.links.root, conversation, tuple(history[pane]))
+            if shots:
+                row["shots"] = shots
+        self.shot_ready_rows = ready
+
     def step_links(self, on):
         """Moves each open link on from what its ends filed, and says on every card
         why it cannot link whatever the other card is. With linking off, every open
@@ -5498,23 +7818,18 @@ class Bridge:
                 else:
                     frame_row["link_refusal"] = "only Claude, Codex and omp sessions can link"
 
-    async def step_remote(self, keep):
-        """Reads each Claude session's Remote Control off the loop, moves the keeper on, and puts `remote` on every
-        row: what the card's mark and line show."""
-        labels = {row["session_id"]: card_label(row) for group in self.latest["groups"] for row in group["rows"]}
-        ends = {row["session_id"]: {"agent": row["conversation"], "agent_pid": row["agent_pid"],
-                                    "label": labels.get(row["session_id"], row["session_id"])}
-                for row in self.rows
-                if row.get("provider") == "claude" and row.get("agent_pid") and row.get("conversation")}
-        now = time.time()
-        readings = await asyncio.to_thread(remote.read_all, remote.SESSIONS_DIR,
-                                           {pane: end["agent_pid"] for pane, end in ends.items()}, now)
-        switch = self.meters.last_switch if self.meters is not None else None
-        for line in self.keeper.step(ends, readings, switch["at"] if switch else None, keep, now):
+    async def step_remote(self):
+        """Reads each Claude session's Remote Control off the loop and puts `remote` on every row: "on" while its
+        bridge is connected, else None. What the card's mark shows."""
+        pids = {row["session_id"]: row["agent_pid"] for row in self.rows
+                if row.get("provider") == "claude" and row.get("agent_pid")}
+        readings = await asyncio.to_thread(remote.read_all, remote.SESSIONS_DIR, pids, time.time())
+        for line in self.remote_faults.new(readings, pids):
             self.log(line)
         for group in self.latest["groups"]:
             for row in group["rows"]:
-                row["remote"] = self.keeper.remote(row["session_id"]) if row["session_id"] in ends else None
+                reading = readings.get(row["session_id"])
+                row["remote"] = "on" if reading is not None and reading.state == "on" else None
 
     def log(self, *words):
         """Say it in the Script Console and in a file beside the status files.
@@ -5547,8 +7862,9 @@ class Bridge:
         except OSError as error:
             self.log(f"sweeping notices: {error!r}")
 
-    async def notify(self, session_id, kind):
-        """Post one session's notice, or take a standing one down.
+    async def notify(self, session_id, kind, not_answered=None):
+        """Post one session's notice, or take a standing one down. `not_answered`, the reason a button of its
+        last notice typed nothing, makes it a plain notice that says so.
 
         The sender stays alive until the notice is acted on and then prints
         what happened; that answer is turned into an action on the session.
@@ -5570,7 +7886,7 @@ class Bridge:
             return
         question = row.get("question")
         argv = notify_argv(NOTIFIER_APP, session_id, row.get("label", ""), kind, question,
-                           remote=bool(row.get("host")), refusal=row.get("remote_refusal"))
+                           remote=bool(row.get("host")), refusal=row.get("remote_refusal"), not_answered=not_answered)
         if argv is None:
             return
         if not os.access(argv[0], os.X_OK):
@@ -5589,7 +7905,8 @@ class Bridge:
             self.log(f"notify {kind} on {session_id}: {error!r}")
             return
         self.notices.replace(session_id, poster, kind, question)
-        self.log("notice up", session_id[:8], kind, "question" if question else "plain")
+        self.log("notice up", session_id[:8], kind,
+                 "not answered" if not_answered else "question" if question else "plain")
         asyncio.ensure_future(self.answer(session_id, poster))
 
     async def notify_switch(self, name, why):
@@ -5620,24 +7937,24 @@ class Bridge:
         which, and that notice's own sender is then taken down. The question
         is checked again against the row as it is NOW, not as it was when
         the notice went up: a button for a prompt the user has since
-        answered in the terminal must send nothing.
+        answered in the terminal must send nothing. Nor does one pressed
+        while a Claude prompt holds unsent text, which act refuses: a notice
+        that says why takes its place.
         """
         while True:
             line = (await poster.stdout.readline()).decode("utf-8", "replace").strip()
             if not line:
                 break
             target = response_target(line, session_id)
-            if target == FALLBACK_NOTICE_ID:
-                self.fallback_response(line)
-                continue
             asked = self.notices.asked_of(target, poster) if target == session_id else self.notices.asked(target)
             if asked is None:
                 self.log("notice answered", target[:8], line, "but nothing stands for it")
                 continue
             kind, question = asked
             if target != session_id:
-                self.notices.clear(target)
-            standing = (find_row(self.latest, target) or {}).get("question")
+                # Waited for: a notice posted for the target before its own sender has gone is taken down with it.
+                await self.notices.retire(target)
+            standing = standing_question(find_row(self.latest, target))
             if kind == "blocked" and standing != question:
                 self.log("notice answered", target[:8], "but its question has gone")
                 question = None
@@ -5646,197 +7963,13 @@ class Bridge:
             if verb is None:
                 continue
             try:
-                await self.act(target, verb, text)
+                refused = await self.act(target, verb, text, FROM_MAC)
+                if refused is DRAFT_HELD:
+                    await self.notify(target, kind, not_answered=refused.reason)
             except Exception as error:               # noqa: BLE001
                 self.log(f"acting on a notice for {target}: {error!r}")
         await poster.wait()
         self.notices.forget(session_id, poster)
-
-    def queue_fallback_change(self, change):
-        with self.fallback_inputs:
-            self.fallback_changes.append(change)
-
-    def queue_fallback_answer(self, answer):
-        with self.fallback_inputs:
-            self.fallback_answer = answer
-
-    def fallback_response(self, line):
-        """A line from any sender that answers the fallback's notice: Not now
-        is taken by the next step, which runs at once."""
-        try:
-            action = json.loads(line).get("action")
-        except (ValueError, TypeError, AttributeError):
-            return
-        self.log("api fallback notice answered", action)
-        if action == "not_now":
-            self.queue_fallback_answer("not_now")
-            asyncio.ensure_future(self.step_fallback_or_log())
-
-    def fallback_op(self, op, request):
-        """The panel's route: not_now, or for one stored account save_key
-        (checked against the API, then stored), forget_key or set_cap. Runs on
-        the server's worker thread, so it only queues the record's change and
-        asks the loop for a step, which reads the store again. Raises ValueError
-        or KeychainError with the reason a key or cap was not kept."""
-        result = {}
-        store_path = self.meters.store_path
-        account_id = request.get("account_id")
-        if op == "save_key":
-            accounts.stored_account(store_path, account_id)
-            problem = api_fallback.validate_key(request.get("key"))
-            if problem:
-                raise ValueError(problem.why)
-            last4 = api_fallback.store_key(store_path, account_id, request["key"])
-            self.queue_fallback_change(lambda record: api_fallback.key_saved(record, account_id))
-            self.log(f"api fallback: a key was saved for {account_id}")
-            result = {"last4": last4}
-        elif op == "forget_key":
-            api_fallback.forget_key(store_path, account_id)
-            self.log(f"api fallback: {account_id}'s key was forgotten")
-        elif op == "set_cap":
-            api_fallback.set_cap(store_path, account_id, request["cap_usd"])
-            self.log(f"api fallback: {account_id}'s cap set to ${request['cap_usd']:g}")
-        else:
-            self.queue_fallback_answer("not_now")
-        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.step_fallback_or_log()))
-        return result
-
-    async def fallback_idle(self):
-        """Wait out a step under way."""
-        async with self.fallback_lock:
-            return
-
-    async def step_fallback_or_log(self):
-        try:
-            await self.step_fallback()
-        except Exception as error:               # noqa: BLE001
-            self.log(f"api fallback step failed: {error!r}")
-
-    def save_fallback(self, record):
-        """Save first, then keep: a record that could not be saved is not the one acted on.
-        An unchanged record writes nothing, so a quiet tick leaves the file alone."""
-        if record == self.fallback:
-            return
-        api_fallback.save(os.path.join(STATUS_DIR, API_FALLBACK_RECORD), record)
-        self.fallback = record
-
-    async def step_fallback(self):
-        """One step of the API fallback: build the reading, move the record,
-        save it, then carry out the effects, settings.json last of all.
-
-        Runs after each meter tick and at once on a route or notice answer,
-        one at a time. A marker the helper left when it took itself out ends
-        a fallback whose helper is gone with no hold, before the step would
-        read that absence as another tool's doing.
-        """
-        async with self.fallback_lock:
-            now = time.time()
-            settings = load_settings()
-            record = self.fallback
-            with self.fallback_inputs:
-                changes, self.fallback_changes = self.fallback_changes, []
-                answer, self.fallback_answer = self.fallback_answer, None
-            for change in changes:
-                record = change(record)
-            view = (await asyncio.to_thread(self.meters.fallback_view, now, settings["auto_switch"])
-                    if self.meters is not None else {"blocked": None, "room": False, "active": None, "keys": []})
-            self.fallback_keys = view["keys"]
-            own = own_helper_commands(view["keys"])
-            helper, helper_command = await asyncio.to_thread(statusline.api_key_helper, CLAUDE_SETTINGS,
-                                                             api_fallback.owned_commands(record, own))
-            marker = os.path.join(STATUS_DIR, API_FALLBACK_ORPHANED)
-            if os.path.exists(marker):
-                if record["phase"] in api_fallback.HELPER_IN and helper == "absent":
-                    record = api_fallback.orphaned(record, now)
-                    self.log("api fallback off: the helper took itself out")
-                self.save_fallback(record)
-                os.remove(marker)
-            failures, self.failures_after = await asyncio.to_thread(stop_failures_since, HOOK_STATE_DIR,
-                                                                    self.failures_after)
-            fetches = await asyncio.to_thread(key_fetches, os.path.join(STATUS_DIR, API_KEY_FETCHES))
-            failures = (api_fallback.failures_on_key(failures, fetches, record["key_account"])
-                        if record["key_account"] else [])
-            reading = {"enabled": settings["api_fallback"], "blocked": view["blocked"], "room": view["room"],
-                       "active": view["active"],
-                       "accounts": [{"id": key["id"], "name": key["name"], "key": key["last4"] is not None,
-                                     "cap_usd": key["cap_usd"], "command": own_helper_command(key["id"])}
-                                    for key in view["keys"] if accounts.is_account_id(key["id"])],
-                       "helper": helper, "helper_command": helper_command, "costs": fallback_costs(self.rows),
-                       "stop_failures": failures, "answer": answer, "reread_tokens": reread_tokens(self.rows, now),
-                       "bridge": await asyncio.to_thread(statusline.state, CLAUDE_SETTINGS, BRIDGE) == "installed"}
-            record, effects = api_fallback.step(record, reading, now)
-            self.save_fallback(record)
-            await self.carry_out_all(effects, reading, now)
-
-    async def carry_out_all(self, effects, reading, now):
-        """The effects of a step in order. A write's outcome may ask for another
-        key's write, at most once per stored account, so these are a queue."""
-        queue, writes = list(effects), 0
-        while queue:
-            effect = queue.pop(0)
-            if effect["do"] == "helper_in":
-                writes += 1
-                if writes > len(reading["accounts"]) + 1:
-                    raise ValueError(f"api fallback asked for more writes than there are keys: {effect!r}")
-                problem = await asyncio.to_thread(self.put_helper_in, self.fallback, reading)
-                record, later = api_fallback.checked(self.fallback, reading, effect, problem, now)
-                self.save_fallback(record)
-                queue = later + queue
-            else:
-                await self.carry_out(effect, reading)
-
-    async def carry_out(self, effect, reading):
-        """One effect of a step other than a write, which carry_out_all checks first."""
-        if effect["do"] == "log":
-            self.log(effect["line"])
-        elif effect["do"] == "notice":
-            await self.notify_fallback(effect)
-        elif effect["do"] == "notice_down":
-            await self.notices.retire(FALLBACK_NOTICE_ID)
-        elif effect["do"] == "helper_out":
-            try:
-                await asyncio.to_thread(statusline.drop_api_key_helper, CLAUDE_SETTINGS,
-                                        api_fallback.owned_commands(self.fallback, own_helper_commands(reading["accounts"])))
-            except (ValueError, OSError) as refusal:
-                self.log(f"api fallback: apiKeyHelper not taken out: {refusal}")
-        else:
-            raise ValueError(f"unknown api fallback effect {effect!r}")
-
-    def put_helper_in(self, record, reading):
-        """Check the key in use against the API, then write its command into
-        apiKeyHelper. -> None, or a KeyProblem."""
-        account_id = record["key_account"]
-        try:
-            key = api_fallback.read_key(account_id)
-        except accounts.KeychainError as error:
-            return api_fallback.KeyProblem("local", f"the Keychain could not be read ({error})")
-        if key is None:
-            return api_fallback.KeyProblem("refused", f"no API key is stored for {account_id}")
-        problem = api_fallback.validate_key(key)
-        if problem:
-            return problem
-        try:
-            statusline.set_api_key_helper(CLAUDE_SETTINGS, record["command"],
-                                          api_fallback.owned_commands(record, own_helper_commands(reading["accounts"])))
-        except (ValueError, OSError) as refusal:
-            return api_fallback.KeyProblem("local", str(refusal))
-        return None
-
-    async def notify_fallback(self, effect):
-        """Post the fallback's notice in place of the one standing, while notices are on."""
-        argv = fallback_notice_argv(NOTIFIER_APP, effect)
-        if not load_settings()["notify"] or not os.access(argv[0], os.X_OK):
-            return
-        await self.notices.retire(FALLBACK_NOTICE_ID)
-        try:
-            poster = await asyncio.create_subprocess_exec(
-                *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL)
-        except OSError as error:
-            self.log(f"notify api fallback: {error!r}")
-            return
-        self.notices.replace(FALLBACK_NOTICE_ID, poster, "api-fallback", None)
-        asyncio.ensure_future(self.answer(FALLBACK_NOTICE_ID, poster))
 
     async def watch_layout(self):
         import iterm2
@@ -5870,14 +8003,14 @@ class Bridge:
             print(f"sidebar: {variable} monitor stopped, falling back to polling "
                   f"every {POLL_SECONDS}s: {error!r}", flush=True)
 
-    async def watch_filed_state(self, directory=None):
+    async def watch_filed_state(self, directory=None, *, filed=None):
         """Rebuild the moment a hook files a state: one that no terminal
         carries writes no variable, so no monitor sees it change."""
         directory = directory or HOOK_STATE_DIR
         try:
             # The hook makes the directory at its first filing, which may be
             # after the daemon starts.
-            os.makedirs(directory, exist_ok=True)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
             handle = os.open(directory, os.O_RDONLY)
         except OSError as error:
             print(f"sidebar: cannot watch {directory}, falling back to polling "
@@ -5895,9 +8028,11 @@ class Bridge:
                                          flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                          fflags=select.KQ_NOTE_WRITE)], 0, 0)
             loop.add_reader(queue.fileno(), woke)
-            filed = await asyncio.to_thread(filed_stamps, directory)
+            # Compare against the stamps from before the first rebuild. A rename
+            # during startup can already be in the first scan after registration.
+            if filed is None:
+                filed = {}
             while True:
-                await changed.wait()
                 changed.clear()
                 # The hook keeps each session's working state and lock here
                 # too, rewritten on every event; only a filing is news.
@@ -5905,6 +8040,7 @@ class Bridge:
                 if now != filed:
                     filed = now
                     await self.rebuild_or_report()
+                await changed.wait()
         except Exception as error:                   # noqa: BLE001
             print(f"sidebar: {directory} watch stopped, falling back to polling "
                   f"every {POLL_SECONDS}s: {error!r}", flush=True)
@@ -5913,7 +8049,7 @@ class Bridge:
             queue.close()
             os.close(handle)
 
-    def account_op(self, op, request):
+    def account_op(self, op, request, check):
         """Add the live login, switch to or rename a stored one, then read accounts now.
 
         Runs in the server's worker thread, not on the loop, so the reading
@@ -5923,13 +8059,18 @@ class Bridge:
             # The reload button: a person asking for fresh figures wants a
             # fresh answer about releases too, not tomorrow's.
             self.check_release()
-            return self.meters.read_now(time.time())
+            return self.meters.read_now(time.time(), check)
         if op == "add":
             result = self.meters.add(time.time())
         elif op == "rename":
             result = self.meters.rename(request["account_id"], request["alias"])
         else:
-            result = self.meters.switch(request["account_id"], time.time())
+            result = self.meters.switch(request["account_id"], time.time(), check)
+        try:
+            check()
+        except PhoneAccessChanged:
+            # The change above stands and is answered; only the reading after it is dropped.
+            return result
         self.meters.tick(time.time(), False, *self.models_for_switching())
         return result
 
@@ -5961,7 +8102,6 @@ class Bridge:
                         await self.notify_switch(event["name"], event["why"])
             except Exception as error:               # noqa: BLE001
                 print(f"sidebar: account meters failed: {error!r}", flush=True)
-            await self.step_fallback_or_log()
             await asyncio.sleep(ACCOUNT_TICK_SECONDS)
 
     async def sweep_status(self):
@@ -5984,6 +8124,11 @@ class Bridge:
             # Reaches iTerm2's log via the webview "logger" handler is not
             # available here, so print -- the Script Console shows it.
             print(f"sidebar: rebuild failed: {error!r}", flush=True)
+            return
+        # After the rows it reads, and not awaited: a window read never holds up the next rebuild. One at a
+        # time, since a burst of state changes asks after each rebuild.
+        if self._layout_task is None or self._layout_task.done():
+            self._layout_task = asyncio.ensure_future(self.keep_layout())
 
     async def poll(self):
         while True:
@@ -6051,43 +8196,66 @@ async def main(connection):
     claude_dir, claude_json = accounts.claude_paths(os.environ, str(Path.home()), os.path.exists)
     meters = accounts.AccountMeters(accounts.STORE_PATH, accounts.PANEL_SERVICE,
                                     accounts.live_item(), claude_json, claude_dir=claude_dir)
+
+    def open_github(page, check):
+        # The browser that opens takes the keyboard.
+        bridge.log(handoff_line("browser", Handoff.GITHUB, check.asker))
+        return update.open_github(update.origin(here), page, check)
+
     sidebar = Sidebar(
         token=token,
         page_path=here / "page.html",
-        snapshot_fn=lambda: bridge.latest,
-        action_fn=lambda session_id, verb, text: asyncio.ensure_future(
-            bridge.act(session_id, verb, text)),
-        accounts_fn=lambda op, request: bridge.account_op(op, request),
-        api_fallback_fn=lambda op, request: bridge.fallback_op(op, request),
-        bridge_fn=lambda: statusline.state(CLAUDE_SETTINGS, BRIDGE) == "installed",
-        keys_fn=lambda: any_api_key(accounts.STORE_PATH),
-        update_fn=lambda: update.take(here, bridge.update),
+        snapshot_fn=lambda: bridge.frame(),
+        action_fn=lambda session_id, verb, text, asker: asker.dispatch(
+            bridge.act(session_id, verb, text, asker)),
+        accounts_fn=lambda op, request, check: bridge.account_op(op, request, check),
+        update_fn=lambda check: update.take(here, bridge.update, check),
         statusline_fn=lambda: statusline.install(CLAUDE_SETTINGS, BRIDGE, STATUS_DIR),
         hand_over_fn=lambda: statusline.drop_cc_status(CLAUDE_SETTINGS),
         context_fn=lambda session_id: bridge.read_context(session_id),
         past_fn=lambda: bridge.read_past(),
         activity_fn=lambda days: bridge.read_activity(days),
-        reopen_fn=lambda kind, path, conversation: bridge.reopen(kind, path, conversation),
-        stop_port_fn=lambda pid, port, started_at: bridge.stop_port(pid, port, started_at),
-        open_port_fn=lambda pid, port, started_at: bridge.open_port(pid, port, started_at),
+        reopen_fn=lambda kind, path, conversation, asker: bridge.reopen(kind, path, conversation, asker),
+        stop_port_fn=lambda pid, port, started_at, asker: bridge.stop_port(pid, port, started_at, asker),
+        open_port_fn=lambda pid, port, started_at, asker: bridge.open_port(pid, port, started_at, asker),
         link_fn=lambda source, target: bridge.link(source, target),
         untie_fn=lambda pane: bridge.untie(pane),
         review_fn=lambda pane: bridge.review(pane),
-        github_fn=lambda page: update.open_github(update.origin(here), page),
+        github_fn=open_github,
+        photo_fn=lambda session_id, name, asker, **options: bridge.type_photo(session_id, name, asker, **options),
+        shot_reply_fn=lambda session_id, name: bridge.shot_reply(session_id, name),
         log_fn=lambda line: bridge.log("page error", line),
+        keyboard_log_fn=lambda line: bridge.log(line),
+        # Waits on the loop from the server's worker thread: the windows are made there.
+        restore_fn=lambda asker, named: asyncio.run_coroutine_threadsafe(
+            bridge.restore_windows(asker, named), bridge.loop).result(),
+        dismiss_fn=lambda named: bridge.dismiss_windows(named),
     )
-    server = Server(sidebar, health_fn=lambda: bridge.healthy(), restart_fn=restart)
+    server = Server(sidebar, health_fn=lambda: bridge.healthy(),
+                    restart_fn=lambda: asyncio.ensure_future(bridge.stop_and_restart()))
     bridge = Bridge(connection, server, meters)
     bridge.loop = asyncio.get_running_loop()
     bridge.player = sound.Player.for_dir(os.path.join(STATUS_DIR, "tones"), bridge.log)
     bridge.app = await iterm2.async_get_app(connection)
+    # Subscribe after App: the library awaits handlers in order, so app_active and the current pane are up to date.
+    # Before the panel registers, so the keyboard moves its first reveal makes are in the log.
+    await iterm2.notifications.async_subscribe_to_focus_change_notification(connection, bridge.focus_changed)
+    # Before the first rebuild writes layout.json: the windows it saved that are not open now are what
+    # iTerm2 closed, offered until Restore or Dismiss.
+    open_now = {session.session_id for window in bridge.app.terminal_windows for tab in window.tabs
+                for session in tab.all_sessions} | {session.session_id for session in bridge.app.buried_sessions}
+    bridge.start_offer(open_now)
     await bridge.read_terminal_font()
     await tabunderline.put_back(os.path.join(STATUS_DIR, "tab-underline.json"), bridge.log)
     # The tab statuses come off before the daemon goes: a tab still saying
     # working after the panel has stopped is old news passed off as current.
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(bridge.stop()))
 
+    # A filing after this snapshot may miss the first reading in start_serving.
+    filed = await asyncio.to_thread(filed_stamps, HOOK_STATE_DIR)
     port = await start_serving(server, bridge, token, ENDPOINT_FILE)
+    gateway_job = f"gui/{os.getuid()}/{os.environ.get('AGENTS_SIDEBAR_GATEWAY_LABEL', GATEWAY_LABEL)}"
+    await start_phone_link(server, bridge._phone_changed, bridge.log, lambda: launchd_job_pid(gateway_job, bridge.log))
     await bridge.sweep_notices()
 
     builds = 0
@@ -6097,9 +8265,11 @@ async def main(connection):
         # window, which is what a rebuild is for; the first one carries no mark.
         nonlocal builds
         mark = f"&build={builds}" if builds else ""
+        reveal = True
+        bridge.log(f"keyboard: panel registered, build {builds}, reveal {'on' if reveal else 'off'}")
         builds += 1
         await iterm2.tool.async_register_web_view_tool(
-            connection, TOOL_DISPLAY_NAME, TOOL_IDENTIFIER, True,
+            connection, TOOL_DISPLAY_NAME, TOOL_IDENTIFIER, reveal,
             f"http://127.0.0.1:{port}/?token={token}{mark}")
 
     sidebar.rebuild_fn = lambda: asyncio.ensure_future(register_panel())
@@ -6111,7 +8281,7 @@ async def main(connection):
     # own; watched too, so one that arrives after its state waits for no poll.
     for variable in (*STATE_VARIABLES, QUESTION_VARIABLE):
         asyncio.ensure_future(bridge.watch_state(variable))
-    asyncio.ensure_future(bridge.watch_filed_state())
+    asyncio.ensure_future(bridge.watch_filed_state(filed=filed))
     asyncio.ensure_future(bridge.poll())
     asyncio.ensure_future(bridge.watch_accounts())
     asyncio.ensure_future(bridge.sweep_status())
@@ -6121,8 +8291,10 @@ async def main(connection):
 def restart():
     """Replace this process with a fresh start of the same script, so the
     checkout just pulled is what runs. iTerm2 started this one through its
-    AutoLaunch stub and relaunches nothing on its own; the stub is argv[0], so
-    the same command brings the new code up under the same wrapper.
+    AutoLaunch stub and relaunches nothing on its own. The stub's runpy put
+    this checkout's sidebar.py in argv[0], so the new process runs that file
+    directly, under the same wrapper; install.sh and uninstall.sh find the
+    daemon by either form.
     """
     print("sidebar: restarting on the new release", flush=True)
     os.execv(sys.executable, [sys.executable, *sys.argv])

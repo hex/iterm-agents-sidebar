@@ -1,0 +1,5 @@
+// ABOUTME: Signs the helper with the owner's team from phone-app/Local.xcconfig, under a bundle id of its own.
+// ABOUTME: build.sh refuses to build without that file, so the build is never signed ad hoc, which would change the grant's identity.
+CODE_SIGN_STYLE = Automatic
+#include? "../../Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = com.hexul.agents-sidebar.capture-measure

@@ -36,6 +36,21 @@ def settings_file(tmp_path, content):
     return path
 
 
+def test_private_status_folder_and_displaced_command(tmp_path):
+    settings = tmp_path / "settings.json"
+    status = tmp_path / "status"
+    original = status / "original-statusline"
+    for command in ("first", "second"):
+        settings.write_text(json.dumps({"statusLine": {"command": command}}))
+        settings.chmod(0o644)
+        statusline.install(settings, BRIDGE, status)
+        assert status.stat().st_mode & 0o777 == 0o700
+        assert original.stat().st_mode & 0o777 == 0o600
+        assert original.read_text() == command
+        assert settings.stat().st_mode & 0o777 == 0o644
+        original.chmod(0o644)
+
+
 def test_the_bridge_reads_installed_only_when_it_is_the_command(tmp_path):
     ours = settings_file(tmp_path, {"statusLine": {"type": "command", "command": BRIDGE}})
     assert statusline.state(ours, BRIDGE) == "installed"

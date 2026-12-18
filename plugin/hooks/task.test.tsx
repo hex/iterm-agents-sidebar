@@ -45,6 +45,14 @@ test('a hundred locks the task, and every refusal is a result the model reads, n
   expect((await report($, '', 10)).result).toBe('Not recorded: activity is empty')
 })
 
+test('a call before session.start, as in a reload of the module, is served and lands in the note', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  expect((await begin($, 'Fix')).result).toBe('Task line: Fix')
+  expect((await report($, 'Reading code', 35)).result).toBe('Task line: Fix · Reading code · 35%')
+  expect(note(w)).toMatchObject({ title: 'Fix', activity: 'Reading code', percent: 35, done: false })
+})
+
 test('a subagent is turned away and nothing is written', async ($, on) => {
   const w = world(on)
   mock.clock(on, { now: 1_000_000 })

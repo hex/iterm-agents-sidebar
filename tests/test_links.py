@@ -3,6 +3,8 @@
 import json
 import os
 import stat
+import threading
+import time
 
 import pytest
 
@@ -93,6 +95,15 @@ def test_a_marker_is_read_once_written_and_skipped_while_half_written(tmp_path):
     assert links.read_marker(root, "a-id", "result", "L1") == {"link": "L1", "text": "done"}
 
 
+def test_a_marker_nested_deeper_than_the_parser_goes_reads_as_absent(tmp_path):
+    root = tmp_path / "links"
+    folder = root / "a-id"
+    folder.mkdir(parents=True, mode=0o700)
+    (folder / "result-L1.json").write_text("[" * 68000)
+    assert (folder / "result-L1.json").stat().st_size <= links.MARKER_MAX
+    assert links.read_marker(root, "a-id", "result", "L1") is None
+
+
 @pytest.mark.parametrize("shape", ["folder", "symlink"])
 def test_a_marker_that_is_not_a_plain_file_reads_as_absent(tmp_path, shape):
     root = tmp_path / "links"
@@ -117,6 +128,51 @@ def test_ready_needs_the_session_named_and_a_fresh_file(tmp_path):
     (folder / "ready").write_text("other")
     os.utime(folder / "ready", (1000.0, 1000.0))
     assert not links.is_ready(root, "a-id", now=1001.0)
+
+
+def test_ready_over_256_bytes_is_not_ready_even_when_it_names_the_session(tmp_path):
+    root = tmp_path / "links"
+    folder = root / "a-id"
+    folder.mkdir(parents=True, mode=0o700)
+    (folder / "ready").write_text("a-id" + " " * 253)
+    os.utime(folder / "ready", (1000.0, 1000.0))
+    assert not links.is_ready(root, "a-id", now=1001.0)
+    (folder / "ready").write_text("a-id" + " " * 252)
+    os.utime(folder / "ready", (1000.0, 1000.0))
+    assert links.is_ready(root, "a-id", now=1001.0)
+
+
+@pytest.mark.parametrize("shape", ["folder", "symlink"])
+def test_ready_that_is_a_folder_or_a_symlink_is_not_ready(tmp_path, shape):
+    root = tmp_path / "links"
+    folder = root / "a-id"
+    folder.mkdir(parents=True, mode=0o700)
+    if shape == "folder":
+        (folder / "ready").mkdir()
+        os.utime(folder / "ready", (1000.0, 1000.0))
+    else:
+        (tmp_path / "real").write_text("a-id")
+        os.utime(tmp_path / "real", (1000.0, 1000.0))
+        (folder / "ready").symlink_to(tmp_path / "real")
+    assert not links.is_ready(root, "a-id", now=1001.0)
+
+
+def test_a_named_pipe_at_ready_is_not_ready_and_does_not_wait_for_a_writer(tmp_path):
+    root = tmp_path / "links"
+    folder = root / "a-id"
+    folder.mkdir(parents=True, mode=0o700)
+    os.mkfifo(folder / "ready")
+    answers = []
+    reader = threading.Thread(target=lambda: answers.append(links.is_ready(root, "a-id", now=time.time())),
+                              daemon=True)
+    reader.start()
+    reader.join(timeout=5)
+    if reader.is_alive():
+        # Opening the write end releases the reader blocked in open(), so the thread ends with the test.
+        os.close(os.open(folder / "ready", os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(timeout=5)
+        pytest.fail("is_ready waited on a named pipe at ready")
+    assert answers == [False]
 
 
 def ends(source_provider="claude", target_provider="claude"):

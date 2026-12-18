@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ports  # noqa: E402
 from sidebar import Server, Sidebar  # noqa: E402
 from test_page_serenity import probe_path  # noqa: E402,F401
+from test_panel_webkit import scroll_by, skip_if_hidden, skip_if_screen_locked  # noqa: E402
 
 TOKEN = "port-chip-token-not-a-real-secret"
 
@@ -95,7 +96,7 @@ def drive(probe_path, folder, body, now, anatomy="name", style="cards", payload=
     payload, acted = payload or frame(now), []
 
     def act(verb, refuse):
-        def run(pid, port, started_at):
+        def run(pid, port, started_at, _asker):
             acted.append([verb, pid, port, started_at])
             if port == refuse[0]:
                 raise ports.Refused(refuse[1])
@@ -120,6 +121,7 @@ def drive(probe_path, folder, body, now, anatomy="name", style="cards", payload=
 
     code, lines, err = asyncio.run(run())
     assert code == 0, (lines, err[-2000:])
+    skip_if_hidden(lines)
     readings = [line for line in lines if line.startswith(("{", "["))]
     assert len(readings) == 1, lines
     return json.loads(readings[0]), acted
@@ -470,6 +472,7 @@ def test_a_pill_scrolled_under_the_lists_edge_closes_its_popover_and_keeps_the_f
     """The popover floats in the top layer, past the list's clip and fade, and WebKit keeps such a box
     on screen once its anchor is clipped away, so a scroll that takes the pill out of view closes it;
     the list clips the pill itself. Neither then paints over the foot."""
+    skip_if_screen_locked()
     now = int(time.time())
     payload = frame(now)
     rows = payload["groups"][0]["rows"]
@@ -493,7 +496,7 @@ def test_a_pill_scrolled_under_the_lists_edge_closes_its_popover_and_keeps_the_f
                         document.activeElement === chip(), list.contains(document.elementFromPoint(
                           chip().getBoundingClientRect().left + 4, chip().getBoundingClientRect().top + 4))];
     const seen = [at("in view")];
-    list.scrollTop -= 100;
+    """ + scroll_by(-100) + """
     await pause(300);
     seen.push(at("under the edge"));
     post(JSON.stringify(seen));

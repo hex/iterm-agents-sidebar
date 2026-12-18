@@ -70,9 +70,12 @@ def daemon(monkeypatch, tmp_path):
 
 def read_of_nothing(sidebar):
     """The snapshot a whole rebuild makes over no windows, on a machine whose
-    Claude settings lack the statusline bridge."""
+    Claude settings lack the statusline bridge and no gateway is installed."""
     return {"groups": [], "hand_order": [], "version": sidebar.version(), "terminal_font": None, "terminal_background": None,
-            "statusline": "missing", "codex": {}, "links": [], "partners": []}
+            "statusline": "missing", "codex": {}, "links": [], "partners": [], "phone_rev": 0, "gateway_installed": False,
+            "card_settings": {"context_threshold": 40, "show_branch": True, "show_model": True, "show_task": True,
+                              "show_task_activity": True, "show_task_age": True, "show_task_bar": True,
+                              "show_agents": True, "finished_wash": True}}
 
 
 async def test_the_daemon_says_where_it_listens_once_it_has_read_iterm2(monkeypatch, tmp_path, daemon):

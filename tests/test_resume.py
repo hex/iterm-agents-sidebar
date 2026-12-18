@@ -18,6 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import past  # noqa: E402
+import pytest  # noqa: E402
 from sidebar import RESUME_HOLD, conversation_saved, resume_command, resumable, still_resuming  # noqa: E402
 
 CONVERSATION = "524ba3e7-6207-4c5a-af51-85392a3f541f"
@@ -31,14 +33,43 @@ def test_codex_resumes_with_its_own_verb(tmp_path):
     assert resume_command(str(tmp_path), "openai", CONVERSATION) == f"codex resume {CONVERSATION}"
 
 
-def test_a_cs_session_goes_back_through_cs(tmp_path):
-    (tmp_path / ".cs").mkdir()
-    assert resume_command(str(tmp_path), "claude", CONVERSATION) == "cs . --resume"
+@pytest.fixture
+def sessions(tmp_path, monkeypatch):
+    """The cs sessions root of the test, which `cs .` reads to tell a session."""
+    root = tmp_path / "sessions"
+    root.mkdir()
+    monkeypatch.setattr(past, "SESSIONS_ROOT", str(root))
+    return root
 
 
-def test_a_codex_pane_in_a_cs_directory_is_still_codex(tmp_path):
-    (tmp_path / ".cs").mkdir()
-    assert resume_command(str(tmp_path), "openai", CONVERSATION) == f"codex resume {CONVERSATION}"
+def test_a_cs_session_goes_back_through_cs(sessions):
+    (sessions / "demo" / ".cs").mkdir(parents=True)
+    assert resume_command(str(sessions / "demo"), "claude", CONVERSATION) == "cs . --resume"
+
+
+def test_an_adopted_cs_session_linked_into_the_root_goes_back_through_cs(tmp_path, sessions):
+    project = tmp_path / "work" / "repo"
+    (project / ".cs").mkdir(parents=True)
+    (sessions / "repo-name").symlink_to(project)
+    assert resume_command(str(project), "claude", CONVERSATION) == "cs . --resume"
+
+
+def test_a_cs_folder_outside_the_sessions_root_resumes_by_id(tmp_path, sessions):
+    """A home directory can hold a .cs folder of its own; `cs .` refuses it."""
+    home = tmp_path / "home"
+    (home / ".cs").mkdir(parents=True)
+    assert resume_command(str(home), "claude", CONVERSATION) == f"claude --resume {CONVERSATION}"
+
+
+def test_a_folder_inside_a_cs_session_resumes_by_id(sessions):
+    (sessions / "demo" / ".cs").mkdir(parents=True)
+    (sessions / "demo" / "sub" / ".cs").mkdir(parents=True)
+    assert resume_command(str(sessions / "demo" / "sub"), "claude", CONVERSATION) == f"claude --resume {CONVERSATION}"
+
+
+def test_a_codex_pane_in_a_cs_directory_is_still_codex(sessions):
+    (sessions / "demo" / ".cs").mkdir(parents=True)
+    assert resume_command(str(sessions / "demo"), "openai", CONVERSATION) == f"codex resume {CONVERSATION}"
 
 
 def test_an_id_that_is_not_a_uuid_never_reaches_the_shell(tmp_path):

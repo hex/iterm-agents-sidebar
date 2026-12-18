@@ -63,7 +63,7 @@ def open_stream(patience=CONNECT_SECONDS):
         raise Failure(f"the sidebar is not running: nothing answers on port {port} ({error})")
     try:
         connection.settimeout(left())
-        connection.sendall(f"GET /events?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        connection.sendall(f"GET /events?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
         stream = connection.makefile("rb")
         connection.settimeout(left())
         status = stream.readline().split()

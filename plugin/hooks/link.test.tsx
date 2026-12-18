@@ -18,19 +18,16 @@ type World = {
   redraws: number
   id: string
   refuse: string | null
-  commands: string[]
-  commandFails: string | null
-  hold: boolean
-  release: () => void
-  holdList: boolean
-  listed: (() => void)[]
-  listFails: boolean
+  // The prompt box's text.
+  box: string
+  // How the rename that puts a draft report in place goes: it lands, mv exits 1, or the call itself throws, which
+  // the engine does when a hook under it throws and nothing else answers.
+  draftMv: 'lands' | 'fails' | 'throws'
 }
 
 // Everything beneath the mod: its folder as a map of paths, mkdir/chmod/mv/rm, the session id, the prompt box.
 function world(on: On): World {
-  const w: World = { files: new Map(), moves: [], submitted: [], filled: [], toasts: [], redraws: 0, id: 'sess-1', refuse: null,
-    commands: [], commandFails: null, hold: false, release: () => {}, holdList: false, listed: [], listFails: false }
+  const w: World = { files: new Map(), moves: [], submitted: [], filled: [], toasts: [], redraws: 0, id: 'sess-1', refuse: null, box: '', draftMv: 'lands' }
   const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/'))
   mock.env(on, { HOME })
   on('session.id', () => ({ value: w.id }))
@@ -43,11 +40,7 @@ function world(on: On): World {
     if (text === undefined) throw new Error(`ENOENT: ${e.path}`)
     return { value: text }
   })
-  // With `holdList` set, listing ~/.claude/sessions waits until the test empties `listed`.
   on('fs.list', async ($, e) => {
-    if (w.holdList && e.path.endsWith('/.claude/sessions')) await new Promise<void>(resolve => { w.listed.push(resolve) })
-    // A hook that throws is skipped, so the engine's bottom hook rejects the listing.
-    if (w.listFails && e.path.endsWith('/.claude/sessions')) throw new Error('listing refused')
     return { value: [...w.files.keys()].filter(path => dirOf(path) === e.path).map(path => ({
       name: path.slice(e.path.length + 1), kind: 'file' as const, size: w.files.get(path)!.length, mtimeMs: 0, isLink: false,
     })) }
@@ -59,7 +52,9 @@ function world(on: On): World {
       const [from, to] = args
       if (from === undefined || to === undefined) throw new Error(`mv needs two paths: ${e.argv.join(' ')}`)
       const text = w.files.get(from)
-      if (text === undefined) exitCode = 1
+      const report = to.endsWith('/draft.json')
+      if (report && w.draftMv === 'throws') throw new Error('spawn EAGAIN')
+      if (text === undefined || (report && w.draftMv === 'fails')) exitCode = 1
       else {
         w.files.delete(from)
         w.files.set(to, text)
@@ -81,6 +76,16 @@ function world(on: On): World {
     w.filled.push(e.text)
     return { isFilled: true }
   })
+  on('prompt.read', () => ({ value: { text: w.box, cursor: w.box.length } }))
+  // The editor's own splice, and the echo core gives a change.
+  on('prompt.edit', ($, e) => {
+    w.box = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
+    return { text: w.box, cursor: e.start + e.inputText.length }
+  })
+  on('prompt.change', ($, e) => {
+    w.box = e.text
+    return { text: e.text }
+  })
   on('ui.toast', ($, e) => {
     w.toasts.push(e.text)
     return { value: undefined }
@@ -88,15 +93,6 @@ function world(on: On): World {
   on('ui.invalidate', () => {
     w.redraws += 1
     return { value: undefined }
-  })
-  // The session's own state file says Remote Control is on once the command has run, as Claude Code's does.
-  // With `hold` set the command stays running until the test calls `release`.
-  on('command.run', async ($, e) => {
-    w.commands.push(e.command)
-    if (w.hold) await new Promise<void>(resolve => { w.release = resolve })
-    if (w.commandFails) throw new Error(w.commandFails)
-    w.files.set(STATE, JSON.stringify({ ...JSON.parse(w.files.get(STATE) ?? '{}'), bridgeSessionId: 'session_01x' }))
-    return { text: '' }
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
@@ -117,6 +113,9 @@ function world(on: On): World {
 function dropFile(w: World, link: string, role: 'ask' | 'deliver', expires = 2000, text = ASK, colours: Record<string, unknown> = {}) {
   w.files.set(`${F}/ask-${link}.json`, JSON.stringify({ link, nonce: NONCE, role, text, from: 'alpha', to: 'bravo', expires, ...colours }))
 }
+
+// The renames that took a drop: a draft report is renamed into place too, and is not one.
+const drops = (w: World) => w.moves.filter(([, to]) => !to.endsWith('/draft.json'))
 
 const start = ($: any) => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 const turnStart = ($: any, turnId: string, text: string) => $.turn.start({ turnId, text })
@@ -144,7 +143,7 @@ test('a tick takes an unexpired ask once and submits its text once', async ($, o
   await start($)
   dropFile(w, 'L1', 'ask')
   await clock.advance(1000)
-  expect(w.moves).toEqual([[`${F}/ask-L1.json`, `${F}/taken-L1.json`]])
+  expect(drops(w)).toEqual([[`${F}/ask-L1.json`, `${F}/taken-L1.json`]])
   expect(w.submitted).toEqual([ASK])
   await clock.advance(1000)
   expect(w.submitted).toEqual([ASK])
@@ -157,7 +156,7 @@ test('an expired or cut-off drop is neither taken nor submitted', async ($, on) 
   dropFile(w, 'L1', 'ask', 999)
   w.files.set(`${F}/ask-L2.json`, '{"link": "L2", "ro')
   await clock.advance(1000)
-  expect(w.moves).toEqual([])
+  expect(drops(w)).toEqual([])
   expect(w.submitted).toEqual([])
 })
 
@@ -444,210 +443,137 @@ test('the receiving session is told by toast when the hand-off starts there', as
   expect(w.toasts).toEqual(['“alpha” handed you its latest result'])
 })
 
-const STATE = `${HOME}/.claude/sessions/4242.json`
-const ASKED = `${F}/remote-control.json`
-const RESULT = `${F}/remote-control-result.json`
+// One edit of the prompt box: `inputText` put over `text`'s span from `start` to `end`.
+const edited = ($: any, text: string, start: number, end: number, inputText: string) =>
+  $.prompt.edit({ origin: { kind: 'composer' }, text, cursor: start, start, end, inputText })
+const changed = ($: any, text: string, kind: string) => $.prompt.change({ text, cursor: text.length, origin: { kind } })
+// The draft report in a session's folder, and how many times it was put there.
+const report = (w: World, id = 'sess-1') => w.files.get(`${folderOf(id)}/draft.json`)
+const reports = (w: World, id = 'sess-1') => w.moves.filter(([, to]) => to === `${folderOf(id)}/draft.json`).length
 
-function remoteAsk(w: World, expires = 2000) {
-  w.files.set(ASKED, JSON.stringify({ switch_at: 100, expires }))
-}
-
-function sessionState(w: World, status: string, bridge: string | null = null, id = 'sess-1') {
-  w.files.set(STATE, JSON.stringify({ pid: 4242, sessionId: id, status, bridgeSessionId: bridge }))
-}
-
-test('an idle session with remote control off runs /remote-control once and files done', async ($, on) => {
+test('the draft report follows the prompt box, written only when unsent text appears or goes', async ($, on) => {
   const w = world(on)
   const clock = mock.clock(on, { now: 1_000_000 })
   await start($)
-  sessionState(w, 'idle')
-  remoteAsk(w)
-  await clock.advance(1000)
-  expect(w.commands).toEqual(['remote-control'])
-  expect(JSON.parse(w.files.get(RESULT)!)).toEqual({ switch_at: 100, outcome: 'done', reason: '' })
-  expect(w.files.has(ASKED)).toBe(false)
-  expect(w.files.has(`${F}/remote-control-taken.json`)).toBe(false)
-  await clock.advance(3000)
-  expect(w.commands).toEqual(['remote-control'])
+  expect(await edited($, '', 0, 0, 'h')).toEqual({ text: 'h', cursor: 1 })
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+  const once = reports(w)
+  await edited($, 'h', 1, 1, 'i')
+  await clock.advance(0)
+  expect(reports(w)).toBe(once)
+  await edited($, 'hi', 0, 2, '')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+  expect(reports(w)).toBe(once + 1)
 })
 
-test('ticks while the command is still running never run it a second time', async ($, on) => {
+test('a prompt sent, cleared or stashed reports no draft, and a recalled one reports a draft', async ($, on) => {
   const w = world(on)
   const clock = mock.clock(on, { now: 1_000_000 })
-  w.hold = true
   await start($)
-  sessionState(w, 'idle')
-  remoteAsk(w)
-  await clock.advance(4000)
-  expect(w.commands).toEqual(['remote-control'])
-  w.release()
-  await clock.advance(1000)
-  expect(w.commands).toEqual(['remote-control'])
+  await edited($, '', 0, 0, 'h')
+  expect(await changed($, '', 'clear')).toEqual({ text: '' })
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+  await changed($, 'an earlier prompt', 'history')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
 })
 
-test('a busy session waits, and runs the command once it is idle', async ($, on) => {
+test('a key typed and deleted at once leaves the report on the later of the two', async ($, on) => {
   const w = world(on)
   const clock = mock.clock(on, { now: 1_000_000 })
   await start($)
-  sessionState(w, 'busy')
-  remoteAsk(w, 1_000_000)
-  await clock.advance(5000)
-  expect(w.commands).toEqual([])
-  sessionState(w, 'idle')
-  await clock.advance(1000)
-  expect(w.commands).toEqual(['remote-control'])
+  await Promise.all([edited($, '', 0, 0, 'h'), edited($, 'h', 0, 1, '')])
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
 })
 
-test('a session waiting on a prompt counts as not idle', async ($, on) => {
+test("a conversation's new id gets the report in its own folder, the same value or not", async ($, on) => {
   const w = world(on)
   const clock = mock.clock(on, { now: 1_000_000 })
   await start($)
-  sessionState(w, 'waiting')
-  remoteAsk(w, 1_000_000)
-  await clock.advance(3000)
-  expect(w.commands).toEqual([])
-})
-
-test('remote control already on files already-on and opens no menu', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle', 'session_01x')
-  remoteAsk(w)
-  await clock.advance(1000)
-  expect(w.commands).toEqual([])
-  expect(JSON.parse(w.files.get(RESULT)!)).toEqual({ switch_at: 100, outcome: 'already-on', reason: '' })
-})
-
-test('a session busy until the ask expires files failed', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'busy')
-  remoteAsk(w, 1_003)
-  await clock.advance(1000)
-  expect(w.files.has(RESULT)).toBe(false)
-  await clock.advance(3000)
-  expect(JSON.parse(w.files.get(RESULT)!)).toEqual({ switch_at: 100, outcome: 'failed', reason: 'the session did not go idle' })
-})
-
-test('a command that is refused files failed with its message', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle')
-  // A hook that throws is skipped, so the engine's own bottom hook rejects the run, naming the event.
-  w.commandFails = 'not now'
-  remoteAsk(w)
-  await clock.advance(1000)
-  expect(w.commands).toEqual(['remote-control'])
-  expect(JSON.parse(w.files.get(RESULT)!).outcome).toBe('failed')
-  expect(JSON.parse(w.files.get(RESULT)!).reason).toContain('no implementation for command.run')
-})
-
-test('no state file naming this session waits, and files failed once the ask expires', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle', null, 'someone-else')
-  remoteAsk(w, 1_003)
-  await clock.advance(1000)
-  expect(w.commands).toEqual([])
-  expect(w.files.has(RESULT)).toBe(false)
-  await clock.advance(3000)
-  expect(JSON.parse(w.files.get(RESULT)!)).toEqual({ switch_at: 100, outcome: 'failed', reason: 'no session state file' })
-})
-
-test('a state file that names this session a tick later lets the job finish', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle', null, 'the-id-before-clear')
-  remoteAsk(w)
-  await clock.advance(1000)
-  sessionState(w, 'idle')
-  await clock.advance(1000)
-  expect(w.commands).toEqual(['remote-control'])
-  expect(JSON.parse(w.files.get(RESULT)!).outcome).toBe('done')
-})
-
-test('an expired or half-written ask is removed and nothing runs', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle')
-  remoteAsk(w, 999)
-  await clock.advance(1000)
-  expect(w.files.has(ASKED)).toBe(false)
-  w.files.set(ASKED, '{"switch_at": 1')
-  await clock.advance(1000)
-  expect(w.commands).toEqual([])
-  expect(w.files.has(RESULT)).toBe(false)
-  expect(w.files.has(ASKED)).toBe(true)
-})
-
-test('ticks while the state file is still being listed never run the command a second time', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle')
-  remoteAsk(w)
-  w.holdList = true
-  await clock.advance(3000)
-  w.holdList = false
-  for (const resolve of w.listed.splice(0)) resolve()
-  await clock.advance(1000)
-  expect(w.commands).toEqual(['remote-control'])
-})
-
-test('a job taken before a reload is picked up again and runs once', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  sessionState(w, 'idle')
-  w.files.set(`${F}/remote-control-taken.json`, JSON.stringify({ switch_at: 100, expires: 2000 }))
-  await start($)
-  await clock.advance(3000)
-  expect(w.commands).toEqual(['remote-control'])
-  expect(JSON.parse(w.files.get(RESULT)!)).toEqual({ switch_at: 100, outcome: 'done', reason: '' })
-  expect(w.files.has(`${F}/remote-control-taken.json`)).toBe(false)
-})
-
-test('a job taken before a reload and past its expiry files failed and runs nothing, though the session is idle', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  sessionState(w, 'idle')
-  w.files.set(`${F}/remote-control-taken.json`, JSON.stringify({ switch_at: 100, expires: 999 }))
-  await start($)
-  await clock.advance(1000)
-  expect(w.commands).toEqual([])
-  expect(JSON.parse(w.files.get(RESULT)!)).toEqual({ switch_at: 100, outcome: 'failed', reason: 'the ask expired' })
-  expect(w.files.has(`${F}/remote-control-taken.json`)).toBe(false)
-})
-
-test('a /clear during the job removes the taken file from the folder it was taken in', async ($, on) => {
-  const w = world(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
-  await start($)
-  sessionState(w, 'idle')
-  w.hold = true
-  remoteAsk(w)
-  await clock.advance(1000)
-  expect(w.files.has(`${F}/remote-control-taken.json`)).toBe(true)
+  await edited($, '', 0, 0, 'h')
+  await clock.advance(0)
   w.id = 'sess-2'
-  w.release()
-  await clock.advance(1000)
-  expect(w.files.has(`${F}/remote-control-taken.json`)).toBe(false)
-  expect(JSON.parse(w.files.get(`${folderOf('sess-2')}/remote-control-result.json`)!).outcome).toBe('done')
+  await edited($, 'h', 1, 1, 'i')
+  await clock.advance(0)
+  expect(report(w, 'sess-2')).toBe('{"draft":true}')
+  expect(reports(w, 'sess-2')).toBe(1)
 })
 
-test('a remote-control job that fails outright still lets the same tick take a link drop', async ($, on) => {
+test('a session that starts with text in its prompt box reports it', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  w.box = 'left from before the reload'
+  await start($)
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+})
+
+test('a session that starts with an empty prompt box corrects a report that says it holds text', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  w.files.set(`${F}/draft.json`, '{"draft":true}')
+  await start($)
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+})
+
+test('a session that starts with an empty prompt box reports it', async ($, on) => {
   const w = world(on)
   const clock = mock.clock(on, { now: 1_000_000 })
   await start($)
-  w.listFails = true
-  remoteAsk(w)
-  dropFile(w, 'L1', 'ask')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+})
+
+test("a conversation's new id gets the box's report in its own folder with no edit, once", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
   await clock.advance(1000)
-  expect(w.submitted).toEqual([ASK])
-  expect(JSON.parse(w.files.get(RESULT)!).outcome).toBe('failed')
+  // A report an earlier visit to the folder left.
+  w.files.set(`${folderOf('sess-2')}/draft.json`, '{"draft":true}')
+  w.id = 'sess-2'
+  await clock.advance(1000)
+  expect(report(w, 'sess-2')).toBe('{"draft":false}')
+  w.box = 'left unsent'
+  w.id = 'sess-3'
+  await clock.advance(1000)
+  expect(report(w, 'sess-3')).toBe('{"draft":true}')
+  await clock.advance(1000)
+  expect([reports(w), reports(w, 'sess-2'), reports(w, 'sess-3')]).toEqual([1, 1, 1])
+})
+
+test('a draft report that fails is said by one toast until a report lands, and the next edit files it', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  w.draftMv = 'fails'
+  await edited($, '', 0, 0, 'h')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
+  expect(w.toasts).toEqual(["The panel can't see this prompt's unsent text: mv exited 1"])
+  await edited($, 'h', 1, 1, 'i')
+  await clock.advance(0)
+  expect(w.toasts).toEqual(["The panel can't see this prompt's unsent text: mv exited 1"])
+  w.draftMv = 'lands'
+  await edited($, 'hi', 2, 2, '!')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+  w.draftMv = 'throws'
+  await edited($, 'hi!', 0, 3, '')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":true}')
+  expect(w.toasts).toEqual([
+    "The panel can't see this prompt's unsent text: mv exited 1",
+    "The panel can't see this prompt's unsent text: HooksError: no implementation for process.run",
+  ])
+  w.draftMv = 'lands'
+  await edited($, '', 0, 0, 'h')
+  await edited($, 'h', 0, 1, '')
+  await clock.advance(0)
+  expect(report(w)).toBe('{"draft":false}')
 })

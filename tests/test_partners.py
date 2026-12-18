@@ -25,6 +25,16 @@ def book(tmp_path):
     return partners.Partners(tmp_path / "partners.json", tmp_path / "links")
 
 
+def test_private_state_folder_for_partners(tmp_path):
+    status = tmp_path / ".claude" / "agents-sidebar-status"
+    book = partners.Partners(status / "partners.json", tmp_path / "links")
+    book.make(A, B, 100.0)
+    assert stat.S_IMODE(status.stat().st_mode) == 0o700
+    status.chmod(0o755)
+    book.untie("p1", 101.0)
+    assert stat.S_IMODE(status.stat().st_mode) == 0o755
+
+
 def test_the_fence_is_longer_than_any_backtick_run_in_the_text():
     assert links.fenced("run ````x````") == "`````\nrun ````x````\n`````"
     assert links.fenced("plain") == "```\nplain\n```"

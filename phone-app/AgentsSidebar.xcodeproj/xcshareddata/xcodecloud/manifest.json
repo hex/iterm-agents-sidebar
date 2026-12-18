@@ -1,0 +1,9 @@
+{
+  "id" : "e708a8c6-da61-4976-a85c-6fe4984cf0ce",
+  "targets" : [
+    {
+      "id" : "9269746d-3e2f-45b9-9ca2-a01be7249a91",
+      "name" : "AgentsSidebar"
+    }
+  ]
+}

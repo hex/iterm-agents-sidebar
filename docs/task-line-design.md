@@ -21,10 +21,13 @@ which depended on a document nobody kept current.
 One JSON file per session, `~/.claude/agents-sidebar-tasks/<session_id>.json`:
 
 ```json
-{"task": "<uuid>", "title": "Fix the login bug", "activity": "Reading code",
+{"task": "mj8x2k4p00", "title": "Fix the login bug", "activity": "Reading code",
  "percent": 35, "done": false, "ts": 1789552045}
 ```
 
+- `task` names the task: base-36 milliseconds and a counter from the Claude
+  mod, a uuid's hex from `plugin/hooks-handlers/task.py`; the daemon only
+  checks for the key.
 - `title` up to 80 characters, `activity` up to 40; control characters and
   bidi marks stripped; the script rejects an empty value.
 - `percent` is an integer 0 to 100 or null (unknown). No rounding on our

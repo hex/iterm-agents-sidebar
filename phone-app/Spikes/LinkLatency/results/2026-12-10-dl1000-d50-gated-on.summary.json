@@ -1,0 +1,295 @@
+{
+ "mode": "video",
+ "write": "gated",
+ "lowat_bytes": 16384,
+ "stream": {
+  "name": "pane-phone-stream",
+  "width": 1180,
+  "height": 738,
+  "fps": 30,
+  "targetBitrate": 1500000,
+  "achievedBitrate": 1618971
+ },
+ "keyframe_bytes": [
+  59442,
+  76983,
+  77901,
+  82333,
+  90458
+ ],
+ "clock": {
+  "source": "unthrottled round-trip runs",
+  "bound_ms": 9.1144165,
+  "offset_change_ms": -6.6988955
+ },
+ "round_trip_ms": {
+  "run": {
+   "n": 40,
+   "min": 57.760625,
+   "median": 70.527,
+   "p90": 96.6655,
+   "p99": 194.612458,
+   "max": 194.612458
+  },
+  "rtt_run_1": {
+   "n": 20,
+   "min": 18.228833,
+   "median": 35.119292,
+   "p90": 110.038292,
+   "p99": 127.843084,
+   "max": 127.843084
+  },
+  "rtt_run_2": {
+   "n": 20,
+   "min": 6.856042,
+   "median": 10.925458,
+   "p90": 91.10875,
+   "p99": 95.242542,
+   "max": 95.242542
+  }
+ },
+ "record_to_decode_ms": {
+  "n": 852,
+  "min": 535.602066109375,
+  "median": 1302.93485065625,
+  "p90": 3657.381439171875,
+  "p99": 6112.8460298125,
+  "max": 6363.89230871875
+ },
+ "record_to_echo_at_mac_ms (upper bound)": {
+  "n": 852,
+  "min": 540.673958,
+  "median": 1321.777791,
+  "p90": 3663.277584,
+  "p99": 6122.202416,
+  "max": 6371.457458
+ },
+ "phone_decode_ms": {
+  "n": 852,
+  "min": 0.996125,
+  "median": 1.673167,
+  "p90": 2.276458,
+  "p99": 3.484458,
+  "max": 28.716375
+ },
+ "longest_gap_between_decodes_ms": 4211.01354146875,
+ "markers": {
+  "read": 852,
+  "wrong frame": 0,
+  "corrupt": 0,
+  "unread": 0,
+  "decode error": 0,
+  "not decoded (gap)": 0,
+  "no echo": 0
+ },
+ "units": {
+  "queued": 1800,
+  "relayed": 852,
+  "dropped": 255,
+  "skipped_waiting_for_keyframe": 693,
+  "relayed_kbit_s": 892.3614666666667
+ },
+ "pacing_late_max_ms": 10.673167,
+ "bytes": {
+  "so_sndbuf_peak": 516792,
+  "so_nwrite_peak": 516792,
+  "unsent_peak": 106264,
+  "unsent_least": 0,
+  "samples_with_unsent_over_so_nwrite": 1,
+  "in_flight_peak": 515344,
+  "transport_held_peak": 26291,
+  "queue_bytes_peak": 163853,
+  "queue_head_age_peak_ms": 489.031708,
+  "retransmitted_bytes": 451101
+ },
+ "send_buffer_drained_after_end_ms": 924.721334,
+ "drops": [
+  {
+   "first_dropped": 127,
+   "dropped_by_then": 16,
+   "notice_taken_after_first_queued_ms": 1220.72975,
+   "phone_heard_after_notice_taken_ms": 3152.0797628125,
+   "resumed_at_seq": 180,
+   "resumed_keyframe": true,
+   "resumed_bytes": 82333,
+   "keyframe_queued_after_first_queued_ms": 1767.469458,
+   "keyframe_queued_to_decoded_ms": 2775.05097546875,
+   "first_queued_to_keyframe_decoded_ms": 4542.52043346875
+  },
+  {
+   "first_dropped": 181,
+   "dropped_by_then": 47,
+   "notice_taken_after_first_queued_ms": 2566.515875,
+   "phone_heard_after_notice_taken_ms": 175.6042323125,
+   "resumed_at_seq": 300,
+   "resumed_keyframe": true,
+   "resumed_bytes": 59442,
+   "keyframe_queued_after_first_queued_ms": 3965.690291,
+   "keyframe_queued_to_decoded_ms": 535.98867403125,
+   "first_queued_to_keyframe_decoded_ms": 4501.67896503125
+  },
+  {
+   "first_dropped": 415,
+   "dropped_by_then": 62,
+   "notice_taken_after_first_queued_ms": 642.788916,
+   "phone_heard_after_notice_taken_ms": 2245.1020996875,
+   "resumed_at_seq": 480,
+   "resumed_keyframe": true,
+   "resumed_bytes": 82333,
+   "keyframe_queued_after_first_queued_ms": 2167.63925,
+   "keyframe_queued_to_decoded_ms": 1471.9498224375,
+   "first_queued_to_keyframe_decoded_ms": 3639.5890724375
+  },
+  {
+   "first_dropped": 529,
+   "dropped_by_then": 78,
+   "notice_taken_after_first_queued_ms": 540.2085,
+   "phone_heard_after_notice_taken_ms": 1383.613396359375,
+   "resumed_at_seq": 600,
+   "resumed_keyframe": true,
+   "resumed_bytes": 59442,
+   "keyframe_queued_after_first_queued_ms": 2367.514875,
+   "keyframe_queued_to_decoded_ms": 562.11948709375,
+   "first_queued_to_keyframe_decoded_ms": 2929.63436209375
+  },
+  {
+   "first_dropped": 661,
+   "dropped_by_then": 94,
+   "notice_taken_after_first_queued_ms": 611.164459,
+   "phone_heard_after_notice_taken_ms": 2425.92811953125,
+   "resumed_at_seq": 720,
+   "resumed_keyframe": true,
+   "resumed_bytes": 77901,
+   "keyframe_queued_after_first_queued_ms": 1967.154792,
+   "keyframe_queued_to_decoded_ms": 1072.965359171875,
+   "first_queued_to_keyframe_decoded_ms": 3040.120151171875
+  },
+  {
+   "first_dropped": 727,
+   "dropped_by_then": 109,
+   "notice_taken_after_first_queued_ms": 839.542041,
+   "phone_heard_after_notice_taken_ms": 360.45532865625,
+   "resumed_at_seq": 780,
+   "resumed_keyframe": true,
+   "resumed_bytes": 82333,
+   "keyframe_queued_after_first_queued_ms": 1767.549916,
+   "keyframe_queued_to_decoded_ms": 741.878378421875,
+   "first_queued_to_keyframe_decoded_ms": 2509.428294421875
+  },
+  {
+   "first_dropped": 841,
+   "dropped_by_then": 125,
+   "notice_taken_after_first_queued_ms": 594.532084,
+   "phone_heard_after_notice_taken_ms": 1449.06938275,
+   "resumed_at_seq": 900,
+   "resumed_keyframe": true,
+   "resumed_bytes": 59442,
+   "keyframe_queued_after_first_queued_ms": 1967.601959,
+   "keyframe_queued_to_decoded_ms": 651.71129334375,
+   "first_queued_to_keyframe_decoded_ms": 2619.31325234375
+  },
+  {
+   "first_dropped": 955,
+   "dropped_by_then": 141,
+   "notice_taken_after_first_queued_ms": 882.759209,
+   "phone_heard_after_notice_taken_ms": 716.7118004375,
+   "resumed_at_seq": 1020,
+   "resumed_keyframe": true,
+   "resumed_bytes": 77901,
+   "keyframe_queued_after_first_queued_ms": 2166.936459,
+   "keyframe_queued_to_decoded_ms": 803.37058078125,
+   "first_queued_to_keyframe_decoded_ms": 2970.30703978125
+  },
+  {
+   "first_dropped": 1075,
+   "dropped_by_then": 156,
+   "notice_taken_after_first_queued_ms": 556.219084,
+   "phone_heard_after_notice_taken_ms": 831.28224421875,
+   "resumed_at_seq": 1140,
+   "resumed_keyframe": true,
+   "resumed_bytes": 76983,
+   "keyframe_queued_after_first_queued_ms": 2167.461667,
+   "keyframe_queued_to_decoded_ms": 678.177370375,
+   "first_queued_to_keyframe_decoded_ms": 2845.639037375
+  },
+  {
+   "first_dropped": 1201,
+   "dropped_by_then": 171,
+   "notice_taken_after_first_queued_ms": 611.382833,
+   "phone_heard_after_notice_taken_ms": 1052.7613346875,
+   "resumed_at_seq": 1260,
+   "resumed_keyframe": true,
+   "resumed_bytes": 90458,
+   "keyframe_queued_after_first_queued_ms": 1967.581833,
+   "keyframe_queued_to_decoded_ms": 787.48403390625,
+   "first_queued_to_keyframe_decoded_ms": 2755.06586690625
+  },
+  {
+   "first_dropped": 1322,
+   "dropped_by_then": 186,
+   "notice_taken_after_first_queued_ms": 516.712208,
+   "phone_heard_after_notice_taken_ms": 1761.08770153125,
+   "resumed_at_seq": 1380,
+   "resumed_keyframe": true,
+   "resumed_bytes": 82333,
+   "keyframe_queued_after_first_queued_ms": 1933.364791,
+   "keyframe_queued_to_decoded_ms": 1065.72464925,
+   "first_queued_to_keyframe_decoded_ms": 2999.08944025
+  },
+  {
+   "first_dropped": 1441,
+   "dropped_by_then": 202,
+   "notice_taken_after_first_queued_ms": 532.366041,
+   "phone_heard_after_notice_taken_ms": 1848.139239203125,
+   "resumed_at_seq": 1500,
+   "resumed_keyframe": true,
+   "resumed_bytes": 59442,
+   "keyframe_queued_after_first_queued_ms": 1966.681,
+   "keyframe_queued_to_decoded_ms": 753.34815328125,
+   "first_queued_to_keyframe_decoded_ms": 2720.02915328125
+  },
+  {
+   "first_dropped": 1561,
+   "dropped_by_then": 217,
+   "notice_taken_after_first_queued_ms": 2014.964375,
+   "phone_heard_after_notice_taken_ms": 439.315841015625,
+   "resumed_at_seq": 1620,
+   "resumed_keyframe": true,
+   "resumed_bytes": 77901,
+   "keyframe_queued_after_first_queued_ms": 1966.649166,
+   "keyframe_queued_to_decoded_ms": 1974.03926815625,
+   "first_queued_to_keyframe_decoded_ms": 3940.68843415625
+  },
+  {
+   "first_dropped": 1639,
+   "dropped_by_then": 232,
+   "notice_taken_after_first_queued_ms": 681.394333,
+   "phone_heard_after_notice_taken_ms": 987.72148846875,
+   "resumed_at_seq": 1680,
+   "resumed_keyframe": true,
+   "resumed_bytes": 82333,
+   "keyframe_queued_after_first_queued_ms": 1366.593917,
+   "keyframe_queued_to_decoded_ms": 1173.1799536875,
+   "first_queued_to_keyframe_decoded_ms": 2539.7738706875
+  },
+  {
+   "first_dropped": 1684,
+   "dropped_by_then": 248,
+   "notice_taken_after_first_queued_ms": 510.394458,
+   "phone_heard_after_notice_taken_ms": 879.624774625,
+   "resumed_at_seq": 1740,
+   "resumed_keyframe": true,
+   "resumed_bytes": 76983,
+   "keyframe_queued_after_first_queued_ms": 1867.592458,
+   "keyframe_queued_to_decoded_ms": 679.006106375,
+   "first_queued_to_keyframe_decoded_ms": 2546.598564375
+  },
+  {
+   "first_dropped": 1793,
+   "dropped_by_then": 255,
+   "notice_taken_after_first_queued_ms": 547.752333,
+   "phone_heard_after_notice_taken_ms": 925.09790921875
+  }
+ ],
+ "worst_wait_ms": 4542.52043346875
+}

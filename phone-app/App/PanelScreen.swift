@@ -1,0 +1,593 @@
+// ABOUTME: Shows the Mac's live sessions as the panel's own cards, sorted by what they need from you, with the open
+// ABOUTME: session's menu beside them on iPad (a sheet on iPhone), and the accounts' limits.
+import PhonePairing
+import SwiftUI
+
+enum PanelPick: Hashable {
+    case limits
+}
+
+/// The card whose tray is open.
+struct PanelTrayPick: Identifiable, Hashable {
+    let id: String
+}
+
+private extension PanelFindChip {
+    var label: String {
+        switch self {
+        case .all: "All"
+        case .blocked: "Needs you"
+        case .working: "Working"
+        case .idle: "Idle"
+        case .exited: "Exited"
+        }
+    }
+}
+
+private struct PanelFindBar: View {
+    @Binding var text: String
+    @Binding var chip: PanelFindChip
+    let counts: [PanelFindChip: Int]
+    let ink: PanelInk
+    let settings: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            filter
+            HStack(spacing: px(6)) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(ink.dim)
+                    .accessibilityHidden(true)
+                TextField("Search sessions", text: $text, prompt: Text("Search sessions").foregroundColor(ink.dim))
+                    .focused($focused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .onSubmit { focused = false }
+                    .onKeyPress(.escape) {
+                        if text.isEmpty { chip = .all } else { text = "" }
+                        return .handled
+                    }
+                    .accessibilityIdentifier("panel.find.field")
+                if !text.isEmpty {
+                    Button { text = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(ink.dim)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Clear search")
+                    .accessibilityIdentifier("panel.find.clear")
+                }
+            }
+            .foregroundStyle(ink.fg)
+            .tint(ink.fg)
+            .padding(.leading, 14)
+            .padding(.trailing, text.isEmpty ? 12 : 0)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .glass(in: .capsule, interactive: false)
+            Button(action: settings) {
+                Image(systemName: "gearshape").font(.title3).foregroundStyle(ink.fg)
+                    .frame(width: 50, height: 50).contentShape(.circle)
+            }
+            .glass(in: .circle)
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("panel.settings")
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var filter: some View {
+        HStack(spacing: 0) {
+            Menu {
+                ForEach(PanelFindChip.allCases, id: \.self) { state in
+                    let count = counts[state, default: 0]
+                    Button { chip = state } label: {
+                        Text("\(state.label)  \(count)")
+                        if state == chip { Image(systemName: "checkmark") }
+                    }
+                    .accessibilityLabel("\(state.label), \(count)")
+                    .accessibilityAddTraits(state == chip ? .isSelected : [])
+                    .accessibilityIdentifier("panel.find.chip.\(state.rawValue)")
+                }
+            } label: {
+                if chip == .all {
+                    Image(systemName: "line.3.horizontal.decrease").font(.title3)
+                        .frame(width: 50, height: 50).contentShape(.circle)
+                } else {
+                    HStack(spacing: 5) {
+                        dot(chip)
+                        Text(chip.label).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .padding(.leading, 12)
+                    .frame(minHeight: 50).contentShape(Rectangle())
+                }
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel(chip == .all ? "Filter" : "Filter, \(chip.label)")
+            .accessibilityIdentifier("panel.find.filter")
+            if chip != .all {
+                Button { chip = .all } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(ink.dim)
+                        .frame(width: 44, height: 50).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Clear filter")
+                .accessibilityIdentifier("panel.find.reset")
+            }
+        }
+        .foregroundStyle(ink.fg)
+        .glass(in: .capsule, interactive: false)
+        .layoutPriority(1)
+    }
+
+    @ViewBuilder private func dot(_ state: PanelFindChip) -> some View {
+        let dim = ink.dim
+        switch state {
+        case .all: EmptyView()
+        case .blocked: Circle().fill(Color.panelOrange).frame(width: px(7), height: px(7))
+        case .working: Circle().fill(ink.litInk).frame(width: px(7), height: px(7))
+        case .idle: Circle().fill(dim).frame(width: px(7), height: px(7))
+        case .exited: Circle().strokeBorder(dim, lineWidth: px(1.5)).frame(width: px(7), height: px(7))
+        }
+    }
+}
+
+/// The list's foot bar over a material that fades in from above it, so the cards blur under it as Mail's list does under
+/// its bar. From iOS 26 it is also a safe-area bar, which extends the list's scroll edge effect to it.
+private struct FootBar<Bar: View>: ViewModifier {
+    @ViewBuilder let bar: () -> Bar
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.safeAreaBar(edge: .bottom, spacing: 0) { bar().background(alignment: .bottom) { blur } }
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) { bar().background(alignment: .bottom) { blur } }
+        }
+    }
+
+    private var blur: some View {
+        Rectangle().fill(.ultraThinMaterial)
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.45)],
+                                 startPoint: .top, endPoint: .bottom))
+            .padding(.top, -24)
+            .ignoresSafeArea(.container, edges: .bottom)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct PanelScreen: View {
+    let panel: PanelSession
+    let onScanAgain: () -> Void
+    /// Epoch seconds to measure ages against; nil follows the clock.
+    var fixedNow: Double?
+    @State private var selection: PanelPick?
+    @State private var column: NavigationSplitViewColumn
+    @State private var actions: PanelActions
+    @State private var findText = ""
+    @State private var findChip = PanelFindChip.all
+    /// The card whose tray is open, by session id: a sheet on iPhone, the detail column on iPad.
+    @State private var tray: PanelTrayPick?
+    @State private var settingsShown: Bool
+    private let capturedSettings: PanelSettings?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The iOS text size as a factor of the default's body: the panel's type and its line boxes grow by it.
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+
+    init(panel: PanelSession, onScanAgain: @escaping () -> Void, fixedNow: Double? = nil, initialPick: PanelPick? = nil,
+         initialTray: String? = nil, capturedSettings: PanelSettings? = nil, actions: PanelActions? = nil) {
+        self.panel = panel
+        self.onScanAgain = onScanAgain
+        self.fixedNow = fixedNow
+        self.capturedSettings = capturedSettings
+        _selection = State(initialValue: initialPick)
+        _column = State(initialValue: initialPick == nil ? .sidebar : .detail)
+        _actions = State(initialValue: actions ?? PanelActions(panel: panel))
+        _tray = State(initialValue: initialTray.map { PanelTrayPick(id: $0) })
+        _settingsShown = State(initialValue: capturedSettings != nil)
+    }
+
+    private var palette: PanelPalette {
+        // The device sets the appearance for both the panel colours and the system controls in its sheets.
+        PanelPalette.fixed(dark: scheme == .dark)
+    }
+
+    var body: some View {
+        Group {
+            if let fixedNow {
+                split(now: fixedNow)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    // Ages hold at the moment the frame went stale, since nothing says they still run.
+                    split(now: panel.ageClock.reading(timeline.date.timeIntervalSince1970))
+                }
+            }
+        }
+    }
+
+    private func split(now: Double) -> some View {
+        let context = PanelContext(ink: PanelInk(palette: palette),
+                                   settings: panel.frame?.cardSettings ?? .panelDefaults, now: now)
+        return NavigationSplitView(preferredCompactColumn: $column) {
+            let buckets = panel.frame.map { PanelBuckets($0, now: now, text: findText, chip: findChip) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: px(6)) {
+                    PanelStatus(panel: panel, onScanAgain: onScanAgain, ink: context.ink, showsPairing: true)
+                        .padding(.horizontal, px(8))
+                        .padding(.top, buckets == nil ? px(8) : px(2))
+                    if let frame = panel.frame, let buckets {
+                        PanelListRows(frame: frame, buckets: buckets, context: context,
+                                      selection: selection, tray: tray, pick: pick, open: open)
+                            .padding(.horizontal, px(8))
+                    }
+                }
+                .padding(.bottom, px(16))
+            }
+            .background(context.ink.bg)
+            // How many rows the frame read, for the UI tests: an identifier, which VoiceOver never reads out.
+            .accessibilityIdentifier("panel.list.rows.\(panel.frame.map { $0.groups.reduce(0) { $0 + $1.rows.count } } ?? 0)")
+            .navigationTitle("Sessions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let buckets { summaryItem(buckets.summary, context.ink) }
+            }
+            .modifier(FootBar {
+                PanelFindBar(text: $findText, chip: $findChip, counts: buckets?.counts ?? [:], ink: context.ink) {
+                    settingsShown = true
+                }
+            })
+        } detail: {
+            NavigationStack { detail(context) }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .environment(\.panelScale, textScale)
+        // A sheet shows the toasts over itself; the panel beneath keeps none, so each toast is on screen once.
+        .overlay(alignment: .bottom) {
+            if !compactTray.wrappedValue && !settingsShown { PanelToasts(actions: actions, ink: context.ink) }
+        }
+        .sheet(isPresented: compactTray) { if let tray { traySheet(tray.id, context) } }
+        .sheet(isPresented: $settingsShown) { settingsSheet(context) }
+    }
+
+    /// The slim top bar's one line: how many sessions the list holds and how many need you, in place of a title. From
+    /// iOS 26 the bar would draw it in a shared glass capsule, so it goes without one.
+    @ToolbarContentBuilder private func summaryItem(_ summary: String, _ ink: PanelInk) -> some ToolbarContent {
+        if #available(iOS 26, *) {
+            ToolbarItem(placement: .principal) { summaryText(summary, ink) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .principal) { summaryText(summary, ink) }
+        }
+    }
+
+    private func summaryText(_ summary: String, _ ink: PanelInk) -> some View {
+        Text(summary).font(.subheadline.weight(.medium)).foregroundStyle(ink.dim)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The tray is a sheet on iPhone; on iPad it is the detail pane's.
+    private var compactTray: Binding<Bool> {
+        Binding(get: { sizeClass != .regular && tray != nil }, set: { if !$0 && sizeClass != .regular { tray = nil } })
+    }
+
+    private func traySheet(_ id: String, _ context: PanelContext) -> some View {
+        trayMenu(id, context, inSheet: true)
+            .overlay(alignment: .bottom) { PanelToasts(actions: actions, ink: context.ink) }
+            .presentationDragIndicator(.visible)
+            .glassSheet()
+            .accessibilityIdentifier("tray")
+    }
+
+    /// Closes card `id`'s sheet once the check on its answer has shown: its 200 ms fade in, then 300 ms of it, unless
+    /// the sheet is another card's by then.
+    private func closeAfterAnswer(_ id: String) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if tray?.id == id { tray = nil }
+        }
+    }
+
+    /// The session menu of the card `id`: its tray, or why there is none. In the sheet, an answer that ends the
+    /// card's question closes it; in the iPad's column the menu stays.
+    @ViewBuilder private func trayMenu(_ id: String, _ context: PanelContext, inSheet: Bool) -> some View {
+        let buckets = panel.frame.map { PanelBuckets($0, now: context.now) }
+        Group {
+            if let card = buckets?.card(id) {
+                let visible = panel.frame.map { PanelBuckets($0, now: context.now, text: findText, chip: findChip) }
+                PanelTray(card: card, context: context, actions: actions, isAgent: isAgent(id), links: links(card),
+                          neighbors: visible?.neighbors(of: id) ?? (nil, nil), onMove: open,
+                          onClose: { tray = nil }, onQuestionEnded: inSheet ? { closeAfterAnswer(id) } : nil)
+                    .id(id)
+            } else if let row = buckets?.unreadable.first(where: { $0.sessionID == id }) {
+                ContentUnavailableView {
+                    Label("Can't Read This Session", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("The Mac lists this session but the phone can't read it. \(row.refusal.notice)")
+                }
+                .accessibilityIdentifier("panel.unreadableDetail")
+            } else {
+                ContentUnavailableView("Session Ended", systemImage: "rectangle.portrait.slash",
+                                       description: Text("The Mac no longer lists this session."))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private func settingsSheet(_ context: PanelContext) -> some View {
+        let preview = panel.frame.flatMap { PanelBuckets($0, now: context.now).sections.first?.cards.first }
+        Group {
+            #if targetEnvironment(simulator)
+            if let capturedSettings {
+                PanelSettingsSheet(actions: actions, frame: panel.frame, preview: preview, context: context,
+                                   captured: capturedSettings)
+            } else {
+                PanelSettingsSheet(actions: actions, frame: panel.frame, preview: preview, context: context) {
+                    settingsShown = false
+                }
+            }
+            #else
+            PanelSettingsSheet(actions: actions, frame: panel.frame, preview: preview, context: context) {
+                settingsShown = false
+            }
+            #endif
+        }
+        .overlay(alignment: .bottom) { PanelToasts(actions: actions, ink: context.ink) }
+    }
+
+    private func links(_ card: PanelCardRows) -> PanelCardLinks {
+        panel.frame.map { PanelCardLinks.of(card.lead, in: $0) } ?? PanelCardLinks()
+    }
+
+    /// Whether the session is in the frame's AGENTS group, where page.html offers the agent commands.
+    private func isAgent(_ id: String) -> Bool {
+        panel.frame?.groups.first { group in group.rows.contains { $0.sessionID == id } }?.name == "AGENTS"
+    }
+
+    /// Limits in the detail column, in place of an open session's menu.
+    private func pick(_ value: PanelPick) {
+        tray = nil
+        selection = value
+        column = .detail
+    }
+
+    /// A card's tap: its tray, a sheet over the list on iPhone and the detail column on iPad, in place of Limits.
+    private func open(_ id: String) {
+        if sizeClass == .regular { selection = nil }
+        tray = PanelTrayPick(id: id)
+    }
+
+    @ViewBuilder private func detail(_ context: PanelContext) -> some View {
+        if sizeClass == .regular, let tray {
+            trayMenu(tray.id, context, inSheet: false).background(context.ink.bg).accessibilityIdentifier("tray")
+        } else {
+            limitsDetail(context)
+        }
+    }
+
+    @ViewBuilder private func limitsDetail(_ context: PanelContext) -> some View {
+        switch selection {
+        case .limits?:
+            if let frame = panel.frame {
+                PanelLimitsPage(frame: frame, ink: context.ink, now: context.now, actions: actions) {
+                    detailStatus(context.ink)
+                }
+            } else {
+                unavailable(ContentUnavailableView("No Limits Yet", systemImage: "gauge.with.dots.needle.33percent"),
+                            context.ink)
+            }
+        case nil:
+            unavailable(ContentUnavailableView("No Session Selected", systemImage: "sidebar.left"), context.ink)
+        }
+    }
+
+    /// The list's status on a detail screen too: on iPhone the list is gone once a detail is pushed. Paired stays
+    /// on the list alone, so its identifier names one element.
+    private func detailStatus(_ ink: PanelInk) -> PanelStatus {
+        PanelStatus(panel: panel, onScanAgain: onScanAgain, ink: ink, showsPairing: false)
+    }
+
+    private func unavailable(_ view: some View, _ ink: PanelInk) -> some View {
+        view
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ink.bg)
+            .safeAreaInset(edge: .top) {
+                VStack(alignment: .leading, spacing: px(6)) { detailStatus(ink) }.padding(.horizontal, px(8))
+            }
+    }
+}
+
+/// Whether the pairing is proven, whether the frame is current, whether the Mac answers at all, and why a frame was
+/// refused: on the list, and on every screen pushed over it.
+struct PanelStatus: View {
+    let panel: PanelSession
+    let onScanAgain: () -> Void
+    let ink: PanelInk
+    let showsPairing: Bool
+
+    private var showsLine: Bool { showsPairing || panel.stale }
+
+    var body: some View {
+        if showsLine {
+            HStack(spacing: px(6)) {
+                if showsPairing, panel.proven {
+                    Text("Paired")
+                        .panelFont(10, .semibold)
+                        .foregroundStyle(ink.dim)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("pairing.outcome.paired")
+                } else if showsPairing, !panel.card.shown(cannotReachMac: panel.cannotReachMac) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking pairing…").panelFont(10).foregroundStyle(ink.dim)
+                }
+                Spacer(minLength: 0)
+                if panel.stale {
+                    Label("STALE", systemImage: "clock.badge.exclamationmark")
+                        .panelFont(10, .semibold)
+                        .foregroundStyle(ink.dim)
+                        .accessibilityIdentifier("panel.stale")
+                }
+            }
+            .padding(.horizontal, px(4))
+        }
+        if panel.card.shown(cannotReachMac: panel.cannotReachMac) {
+            // No reading drops the pairing: Retry looks again now, and only Scan again removes it.
+            VStack(alignment: .leading, spacing: 8) {
+                Text(panel.card.notAccepted?.message ?? "Can't reach your Mac")
+                    .font(.headline)
+                    .foregroundStyle(ink.fg)
+                    .accessibilityIdentifier(panel.card.notAccepted == nil ? "panel.unreachable" : "panel.notAccepted")
+                HStack(spacing: 8) {
+                    Button(action: panel.retry) {
+                        Text("Retry").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("panel.retry")
+                    Button(action: onScanAgain) {
+                        Text("Scan again").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("panel.scanAgain")
+                }
+            }
+            .padding(px(10))
+            .background(ink.card, in: .rect(cornerRadius: px(8)))
+            .modifier(PanelEdge(kind: .plain, ink: ink))
+        }
+        ForEach([panel.snapshotNotice, panel.notice, panel.addressesNotice].compactMap { $0 }, id: \.self) { notice in
+            Text(notice).font(.footnote).foregroundStyle(ink.dim).padding(.horizontal, px(4))
+        }
+    }
+}
+
+extension PanelUnreadableSection {
+    /// What the section is to someone reading the list.
+    var title: String {
+        switch name {
+        case "accounts": "Claude limits"
+        case "codex": "Codex limits"
+        case "card_settings": "Card settings"
+        case "terminal_background": "Terminal colour"
+        default: name
+        }
+    }
+}
+
+/// A row or a section the app could not read, in place of what it would show: its name when that much was readable,
+/// and which field was wrong, so one bad value is named rather than freezing the list.
+private struct PanelUnreadableCard: View {
+    let title: String
+    let refusal: PanelEventRefusal
+    let ink: PanelInk
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: px(4)) {
+            Text(title)
+                .panelFont(14, .medium)
+                .foregroundStyle(ink.dim)
+            Text(refusal.notice)
+                .panelFont(10, mono: true)
+                .foregroundStyle(ink.dim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, px(10))
+        .padding(.vertical, px(8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.card, in: .rect(cornerRadius: px(8)))
+        .modifier(PanelEdge(kind: .plain, ink: ink))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The sidebar's first card: the account sessions run on, at its tightest window. It opens Limits.
+private struct PanelLimitCard: View {
+    let headline: PanelLimitHeadline
+    let ink: PanelInk
+    let now: Double
+    var selected = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: px(2)) {
+            AccountLine(name: headline.name, codex: headline.codex, active: headline.active, ink: ink)
+            // A failed or refused reading says so here as on Limits, so old figures never pass for live ones.
+            if let status = headline.status {
+                Text(status).panelFont(10, mono: true).foregroundStyle(ink.dim)
+            }
+            if let window = headline.window { MeterRow(window: window, now: now, ink: ink) }
+        }
+        .padding(.horizontal, px(10))
+        .padding(.vertical, px(8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.card, in: .rect(cornerRadius: px(8)))
+        .modifier(PanelEdge(kind: .plain, ink: ink))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: px(8)).strokeBorder(ink.hot, lineWidth: px(1))
+                RoundedRectangle(cornerRadius: px(11)).stroke(ink.hot.opacity(0.22), lineWidth: px(3)).padding(px(-1.5))
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(headline.spoken(now: now))
+    }
+}
+
+/// The live list and the inaccessible lock backdrop draw the same cards.
+struct PanelListRows: View {
+    let frame: PanelFrame
+    let buckets: PanelBuckets
+    let context: PanelContext
+    var selection: PanelPick?
+    var tray: PanelTrayPick?
+    var pick: (PanelPick) -> Void = { _ in }
+    var open: (String) -> Void = { _ in }
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        if let headline = PanelLimits.headline(frame, now: context.now) {
+            Button { pick(.limits) } label: {
+                PanelLimitCard(headline: headline, ink: context.ink, now: context.now,
+                               selected: sizeClass == .regular && selection == .limits)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("panel.limits")
+        }
+        if !buckets.unreadable.isEmpty || !frame.unreadableSections.isEmpty {
+            BucketHead(word: "Can't read", count: buckets.unreadable.count + frame.unreadableSections.count,
+                       ink: context.ink)
+                .padding(.top, px(4))
+                .padding(.bottom, px(-1))
+            ForEach(Array(frame.unreadableSections.enumerated()), id: \.offset) { _, section in
+                PanelUnreadableCard(title: section.title, refusal: section.refusal, ink: context.ink)
+                    .accessibilityIdentifier("panel.unreadableSection")
+            }
+            ForEach(Array(buckets.unreadable.enumerated()), id: \.offset) { _, row in
+                PanelUnreadableCard(title: row.label ?? row.sessionID ?? "A session", refusal: row.refusal,
+                                    ink: context.ink)
+                    .accessibilityIdentifier("panel.unreadable")
+            }
+        }
+        if buckets.isEmpty && buckets.filtering {
+            Text("No session matches.")
+                .foregroundStyle(context.ink.dim)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, px(26))
+        } else if buckets.isEmpty && buckets.unreadable.isEmpty {
+            Text("No sessions").foregroundStyle(context.ink.dim).padding(.horizontal, px(4))
+        }
+        ForEach(buckets.sections, id: \.word) { section in
+            BucketHead(word: section.word, count: section.cards.count, ink: context.ink)
+                .padding(.top, px(4))
+                .padding(.bottom, px(-1))
+            ForEach(section.cards) { card in
+                Button { open(card.id) } label: {
+                    PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("panel.sessionCard")
+            }
+        }
+    }
+}

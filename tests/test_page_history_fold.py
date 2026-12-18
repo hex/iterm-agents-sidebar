@@ -21,12 +21,14 @@ NOW = 1789656000
 # which querySelector searches by attribute, as the page's does under #budget.
 DOM = """
 function node(tag) {
-  return {tag, tagName: tag.toUpperCase(), className: "", textContent: "", title: "", type: "", id: "", disabled: false,
-          innerHTML: "", childNodes: [], attrs: {}, dataset: {},
-          get children() { return this.childNodes.filter(n => typeof n !== "string"); },
-          append(...kids) { this.childNodes.push(...kids); },
-          focus() { document.activeElement = this; },
-          setAttribute(name, value) { this.attrs[name] = value; }};
+  const n = {tag, tagName: tag.toUpperCase(), className: "", textContent: "", title: "", type: "", id: "", disabled: false,
+             innerHTML: "", childNodes: [], attrs: {}, dataset: {},
+             get children() { return this.childNodes.filter(n => typeof n !== "string"); },
+             append(...kids) { this.childNodes.push(...kids); },
+             focus() { document.activeElement = this; },
+             setAttribute(name, value) { this.attrs[name] = value; }};
+  n.classList = {add(...names) { n.className = [n.className, ...names].filter(Boolean).join(" "); }};
+  return n;
 }
 const every = n => typeof n === "string" ? [] : [n, ...n.childNodes.flatMap(every)];
 const text = n => typeof n === "string" ? n : n.childNodes.length ? n.childNodes.map(text).join("") : n.textContent;
@@ -54,9 +56,10 @@ const press = key => {
 };
 """
 
-PANEL = ("waited", "pastDayHead", "pastEntry", "pastPanel", "reopenPast", "readPast",
-         "shortCount", "activitySummary", "activityView", "activityHead", "activitySplit", "activityNames",
-         "activityName", "activityRow", "activityRest", "activityBars", "activityPanel", "readActivity")
+PANEL = ("waited", "pastDayHead", "pastEntry", "pastPanel", "reopenPast", "readPast", "metaIcon",
+         "shortCount", "activitySummary", "activityView", "activityHead", "activityCacheToggle", "activitySplit",
+         "activityNames", "activityName", "activityFacts", "activityRow", "activityRest", "activityBars", "activityPanel",
+         "readActivity")
 HISTORY = ("historyTab", "showHistory", "historyKeys", "historyFold")
 
 
@@ -65,6 +68,7 @@ def run(body, state):
         assert f"\nfunction {name}(" in PAGE, f"page.html defines no {name}"
     consts = [re.search(r"\nconst clock = .*?\n\};\n", PAGE, re.S).group(0),
               re.search(r"\nconst ACTIVITY_ROWS = .*;\n", PAGE).group(0),
+              re.search(r"\nconst META_ICONS = \{.*?\n\};\n", PAGE, re.S).group(0),
               re.search(r"\nconst HISTORY_TABS = \[.*?\n\];\n", PAGE, re.S).group(0)]
     setup = f"""{DOM}
 Date.now = () => {NOW * 1000};
@@ -87,9 +91,12 @@ def day(date, claude_rows=()):
 
 
 APP = {"project": "/work/app", "scratch": False, "entrypoint": "cli", "conversations": 1, "prompts": 1,
-       "tokens": {"input": 0, "output": 10, "cache_read": 0, "cache_write": 0}}
+       "tokens": {"input": 0, "output": 10, "cache_read": 0, "cache_write": 0},
+       "lines": {"added": 0, "removed": 0}, "prs": 0}
+WEEK_OF_APP = {"projects": [{"project": "/work/app", "sessions": 1, "prs": 0}], "commits": [], "commit_problems": []}
 # Newest first, as the daemon answers: Thursday with one prompt, Wednesday with nothing.
-REPORT = {"generated_at": 1, "conversations": [], "unread": [], "days": [day("2026-11-05", [APP]), day("2026-11-04")]}
+REPORT = {"generated_at": 1, "conversations": [], "unread": [], "days": [day("2026-11-05", [APP]), day("2026-11-04")],
+          **WEEK_OF_APP}
 
 
 def state(tab=None, open=False, read=(), rows=None, report=None, day=None, past_reads=0, activity_reads=0,
@@ -316,7 +323,7 @@ setImmediate(() => {
 
 def test_overlapping_activity_rereads_keep_the_report_and_the_gauge_even_after_a_failed_read():
     replacement = {"generated_at": 1, "conversations": [], "unread": [],
-                   "days": [day("2026-11-06", [dict(APP, prompts=1)])]}
+                   "days": [day("2026-11-06", [dict(APP, prompts=1)])], **WEEK_OF_APP}
     shown = run("""
 const pending = [];
 function fetch(url) { return new Promise((resolve, reject) => pending.push({url, resolve, reject})); }

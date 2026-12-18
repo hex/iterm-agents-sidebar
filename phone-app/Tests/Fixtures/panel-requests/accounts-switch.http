@@ -1,0 +1,7 @@
+POST /accounts HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 37
+Connection: close
+
+{"account_id":"acct-2","op":"switch"}

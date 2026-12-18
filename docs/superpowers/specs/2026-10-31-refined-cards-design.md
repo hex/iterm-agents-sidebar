@@ -134,3 +134,38 @@ line.
 - Grouping heads over status runs: the attention order draws them today.
 - A tasks-complete count from finished checklist items.
 - Any change to the compact and tiny tiers.
+
+## Decided 2026-12-04
+
+Picked from a rendered variant round on the real page at 380 px light and
+dark and 250 px dark at text 1.25.
+
+- **The top line names the session.** Over a task title it shows the
+  session's name, in the name's ink and weight, then its folder after a
+  middot when the folder is another word (picked: "today, with the session
+  named on the top line" over moving the name under the title, into the
+  facts line, or over a smaller title). Over the session's own name (no
+  task, a finished one, or the task line turned off) it shows only a folder
+  that differs, so the name never shows twice, and an empty line keeps its
+  height, so a worktree's stem still ends on its fork. The tooltip is
+  unchanged.
+- **A blocked card's command wraps.** A tool gate's command, the first
+  line of it up to 200 characters as the hook sends it, wraps across the
+  card's width to three lines at most, in both anatomies, as the
+  compact layout already did (picked over making the ask the headline and
+  over a tinted well). A question is unchanged.
+- **A title cut after two lines fades where its last line ends.** Found in
+  the same round: a title longer than two lines lost its end with no sign
+  at the glide's rest and under reduced motion. The build tried an ellipsis
+  by line clamp and dropped it: in WKWebView it lays the title's run out two lines tall
+  (42 px against 63 px of text), so the title never reads as cut and the
+  glide never starts. The fade is the cut name's own cue, anchored where
+  the text of the second line ends rather than at the box's edge, since a
+  wrapped line seldom reaches it. The fade rides the line it marks: the
+  title glides first and rests with its copy in view, whose second line
+  wears the fade, and moves from its own first lines, which wear none, so
+  the fade lifts the moment the title moves and a line passing its place
+  keeps its end. Endless motion stays a transform, as the panel's cost rule
+  asks (2026-12-04, from review).
+- **Kept:** under Task first a card that asks keeps its recency line, facts
+  and bar, and only its folds go (decision 3 and the stack order above).

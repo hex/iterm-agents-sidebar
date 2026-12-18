@@ -1,0 +1,108 @@
+{
+ "mode": "video",
+ "write": "drain",
+ "lowat_bytes": 16384,
+ "stream": {
+  "name": "pane-phone-stream",
+  "width": 1180,
+  "height": 738,
+  "fps": 30,
+  "targetBitrate": 1500000,
+  "achievedBitrate": 1618971
+ },
+ "keyframe_bytes": [
+  59442,
+  76983,
+  77901,
+  82333,
+  90458
+ ],
+ "clock": {
+  "source": "unthrottled round-trip runs",
+  "bound_ms": 3.351229,
+  "offset_change_ms": -0.7159375
+ },
+ "round_trip_ms": {
+  "run": {
+   "n": 40,
+   "min": 6.452167,
+   "median": 75.218666,
+   "p90": 119.595083,
+   "p99": 207.433208,
+   "max": 207.433208
+  },
+  "rtt_run_1": {
+   "n": 20,
+   "min": 6.442917,
+   "median": 8.53525,
+   "p90": 104.303333,
+   "p99": 182.074834,
+   "max": 182.074834
+  },
+  "rtt_run_2": {
+   "n": 20,
+   "min": 6.702458,
+   "median": 59.9245,
+   "p90": 150.514625,
+   "p99": 174.385542,
+   "max": 174.385542
+  }
+ },
+ "record_to_decode_ms": {
+  "n": 1800,
+  "min": 4.03972659375,
+  "median": 6.17325975,
+  "p90": 44.77363546875,
+  "p99": 89.503129265625,
+  "max": 108.30617259375
+ },
+ "record_to_echo_at_mac_ms (upper bound)": {
+  "n": 1800,
+  "min": 7.100958,
+  "median": 10.398917,
+  "p90": 55.898,
+  "p99": 96.219084,
+  "max": 112.187916
+ },
+ "phone_decode_ms": {
+  "n": 1800,
+  "min": 0.958459,
+  "median": 1.543333,
+  "p90": 1.734542,
+  "p99": 2.804667,
+  "max": 24.878917
+ },
+ "longest_gap_between_decodes_ms": 137.18073315625,
+ "markers": {
+  "read": 1800,
+  "wrong frame": 0,
+  "corrupt": 0,
+  "unread": 0,
+  "decode error": 0,
+  "not decoded (gap)": 0,
+  "no echo": 0
+ },
+ "units": {
+  "queued": 1800,
+  "relayed": 1800,
+  "dropped": 0,
+  "skipped_waiting_for_keyframe": 0,
+  "relayed_kbit_s": 1618.9712
+ },
+ "pacing_late_max_ms": 8.614375,
+ "bytes": {
+  "so_sndbuf_peak": 131768,
+  "so_nwrite_peak": 90474,
+  "unsent_peak": 13986,
+  "unsent_least": 0,
+  "samples_with_unsent_over_so_nwrite": 1,
+  "in_flight_peak": 90474,
+  "transport_held_peak": 0,
+  "queue_bytes_peak": 19143,
+  "queue_head_age_peak_ms": 0.3025,
+  "retransmitted_bytes": 144818
+ },
+ "send_buffer_drained_after_end_ms": 10.41125,
+ "drops": [],
+ "worst_wait_ms": null
+}

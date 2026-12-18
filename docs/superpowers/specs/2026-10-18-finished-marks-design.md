@@ -101,7 +101,8 @@ working, which the marks ride out instead of flickering (decided
 2026-10-18 after review). Banded
 rows carry no attention bucket, so the `Working`/`Idle` heads of the
 attention order open below the band and their counts leave banded cards
-out. A drag while a card is banded does not write the band position into
+out (a lead lifted as finished keeps its group as `done` since
+2026-12-04; see section 9). A drag while a card is banded does not write the band position into
 the saved hand order: banded cards are left out of the drop's reading of
 the list and keep their remembered index.
 
@@ -248,3 +249,34 @@ suite: 1717 passed.
   own hold.
 - Where the marker lives: a small class beside `alerts.Unseen`, fed from
   the same rebuild step.
+
+## 9. A Done head under By attention (2026-12-04)
+
+Picked from a rendered variant round over the same cards: a Done head placed
+first with Lift its card first on, over a Done head between Working and Idle
+with it off, and over the head in the green of the Done badge.
+
+- Under By attention with Lift its card first on, a lead the band lifts as
+  finished keeps its attention group as `done`, so the page heads that run
+  `Done`, above `Working` and `Idle`, in the plain grey of the other
+  heads with their count. A blocked lead still sheds its group and sits
+  above every head. With the lift off, a finish stays in its `Working` or
+  `Idle` run. The `Idle` head counts only the cards under it that the
+  Idle chip counts, by the chip's own rule, so a finish you have not seen,
+  an exited card and a card that reported no state show under it but are
+  not counted (decided 2026-12-04).
+- The heads still appear only while a group holds more than one kind, so a
+  list of finishes alone, or one run alone, gets none.
+- The search's Idle chip no longer counts a finish you have not seen: its
+  pill reads Done, so it answers to no state chip and only All counts it.
+  A Stop hook's brief flip to working still reads Working, as its pill does.
+- A block lifted for a docked worktree's or a partner's finish runs under
+  Done with its lead, even while the lead works: the head says why the
+  block sits there, as the attention order already judges a pair by its
+  more urgent card.
+- Such a lead keeps its own pill under the Done head: a lead at work there
+  reads `Working`, and so does a finished lead whose Stop hook briefly
+  flips it to working, until its next turn takes the block out of Done
+  (decided 2026-12-04).
+- Declined in the same round: a summary strip over the list (already
+  declined in section 6), and a green head.

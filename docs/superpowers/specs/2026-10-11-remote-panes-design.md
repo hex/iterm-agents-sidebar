@@ -166,11 +166,34 @@ Each tab names its tmux connection (`tmux_connection_id`), and each
 connection is asked through iTerm2 for its host and its panes (`list-panes
 -a -F ...` through `TmuxConnection.async_send_command`):
 
-- A connection whose host is the daemon's own: its panes are the local
-  table's, paired with local terminals and the process listing as today.
-- A connection on another host: its panes give the folder and the host and
-  nothing else. No local tty, no local job, no local process is ever paired
-  to them.
+- A connection whose tmux server is the daemon's default server (the
+  server pids match; since 2026-12-04 a host name alone is not enough, as a
+  second local server or a machine elsewhere can share it): its panes are
+  the local table's, paired with local terminals and the process listing
+  as today. A machine elsewhere under this Mac's name whose server reports
+  the default server's socket path and pid reads as the default server:
+  a table that names that exact pair is never asked about, so nothing
+  here tells the two apart. A table that names the default socket with
+  another pid is asked as any other.
+  A connection whose tmux is too old to name its socket is the default
+  server only when the default server names none either and the pids
+  match, whether or not another connection is open.
+- A connection to a second tmux server on this Mac: its socket sits in
+  this user's own tmux folder (`${TMUX_TMPDIR:-/tmp}/tmux-<uid>`, the
+  user's and closed to everyone else, as tmux keeps it) and answers there
+  with its pid. Its panes give their own terminal and folder, and no pane
+  id. Each socket is asked at most once per 30 s whatever pid a connection
+  names, its answer or its silence holding that long, by a tmux client in
+  a thread that never starts a server, gets none of the daemon's
+  environment and is given a second. So a server restarted on the same
+  socket within a hold, or one too slow to answer in its second, reads as
+  a machine elsewhere until the hold ends (kept, ruled 2026-12-04).
+- A connection to a server elsewhere, a machine that shares this Mac's
+  name included, and a server here whose socket is outside that folder
+  (started with `tmux -S` at another path, or under another
+  `TMUX_TMPDIR` than the daemon's): its panes give the folder and the host
+  and nothing else. No local tty, no local job, no local process is ever
+  paired to them.
 - A connection that could not be read: its panes are left to what iTerm2
   reports, never to the local table.
 

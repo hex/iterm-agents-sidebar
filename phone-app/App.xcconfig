@@ -1,0 +1,4 @@
+PRODUCT_BUNDLE_IDENTIFIER = com.hexul.agents-sidebar
+CODE_SIGN_STYLE = Automatic
+ALWAYS_SEARCH_USER_PATHS = NO
+#include? "Local.xcconfig"

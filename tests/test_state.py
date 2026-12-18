@@ -116,8 +116,9 @@ def test_home_is_itself_a_cs_session_and_gets_its_colour():
     """Not a special case, just true on this machine. The ~ row in the sidebar
     is genuinely a cs session and should be tinted like one.
     """
+    from conftest import HOME_AT_START
     from sidebar import session_colour
-    assert session_colour(str(Path.home())) == "cyan"
+    assert session_colour(HOME_AT_START) == "cyan"
 
 
 def test_parse_model_reads_the_live_claudestatus_string():
@@ -469,6 +470,43 @@ def test_parse_question():
     assert parse_question(json.dumps({"question": asked})) == asked
     assert parse_question(json.dumps({"question": None})) is None
     assert parse_question("not json") is None
+
+
+def test_a_local_question_keeps_what_the_hook_sent_and_one_of_the_wrong_shape_is_no_question():
+    """The page, the phone and a notice all read the row's question; one value of the wrong type is no question
+    at all rather than a frame a reader refuses. A local question keeps the fields only this machine's hook sends."""
+    from sidebar import parse_question
+    gate = {"tool": "Bash", "summary": "npm test", "id": "g1", "reason": "Run the suite"}
+    chosen = {"header": "Store", "question": "Which store?", "options": ["Redis", "SQLite"], "multi": True, "more": 1,
+              "set": [{"header": "Store", "question": "Which store?", "options": ["Redis", "SQLite"], "multi": True},
+                      {"header": "Port", "question": "Which port?", "options": ["80", "8080"], "multi": False}]}
+    assert parse_question(json.dumps({"question": gate})) == gate
+    assert parse_question(json.dumps({"question": chosen})) == chosen
+    for wrong in ({"tool": 5, "summary": "x", "id": "g1"}, {"tool": "Bash", "summary": ["x"], "id": "g1"},
+                  {"question": "Which?", "options": "Redis"}, {"question": "Which?", "options": ["Redis", 2]},
+                  {"question": "Which?", "options": ["Redis"], "multi": "yes"},
+                  {"question": "Which?", "options": ["Redis"], "more": True},
+                  {"question": "Which?", "options": ["Redis"], "set": [{"question": "Next?", "options": "x"}]},
+                  {"header": 1, "question": "Which?", "options": ["Redis"]}):
+        assert parse_question(json.dumps({"question": wrong})) is None, wrong
+
+
+def test_read_task_takes_a_true_or_false_for_no_stamp_or_estimate(tmp_path, monkeypatch):
+    """JSON booleans are numbers to Python; a reader that wants a number refuses the frame that carries one."""
+    from sidebar import read_task
+    monkeypatch.setattr(sidebar, "TASKS_DIR", str(tmp_path))
+    (tmp_path / "abc.json").write_text(json.dumps({"task": "t1", "title": "Fix login", "percent": True, "ts": True}))
+    assert read_task("abc") == {
+        "title": "Fix login", "activity": None, "percent": None, "done": False, "reported_at": None}
+
+
+def test_read_task_takes_a_title_or_activity_only_as_text(tmp_path, monkeypatch):
+    """A reader shows the title and activity as text; anything else in the note is no title or activity."""
+    from sidebar import read_task
+    monkeypatch.setattr(sidebar, "TASKS_DIR", str(tmp_path))
+    (tmp_path / "abc.json").write_text(json.dumps({"task": "t1", "title": 5, "activity": ["Reading"], "ts": 1789000000}))
+    assert read_task("abc") == {
+        "title": None, "activity": None, "percent": None, "done": False, "reported_at": 1789000000}
 
 
 def test_git_main_worktree_names_the_repo_a_linked_worktree_belongs_to(tmp_path):

@@ -19,7 +19,12 @@ elif [ $# -ne 0 ]; then
 fi
 
 if [ -t 1 ]; then green=$'\e[32m'; yellow=$'\e[33m'; dim=$'\e[2m'; off=$'\e[0m'; else green=""; yellow=""; dim=""; off=""; fi
-tilde() { printf '%s' "${1/#$HOME/~}"; }
+tilde() {
+  case "$1" in
+    "$HOME"|"$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
 line() { printf '  %s %s%-11s%s %s\n' "$1" "$dim" "$2" "$off" "$3"; }
 ok()   { line "${green}✓${off}" "$1" "$2"; }
 skip() { line "${dim}-${off}" "$1" "$2"; }
@@ -28,15 +33,63 @@ next=()
 
 printf '\n%sAgents sidebar%s removing%s\n\n' "$off" "$dim" "$off"
 
+# The phone gateway first: launchd would start it again, so its job goes by
+# its label. bootout returns at once; the files go only once launchd says the
+# job is gone, after the gateway's own stop has closed its records.
+share_dir="$HOME/.local/share/agents-sidebar"
+gateway_label="${AGENTS_SIDEBAR_GATEWAY_LABEL:-com.hexul.agents-sidebar.gateway}"
+gateway_plist="$HOME/Library/LaunchAgents/$gateway_label.plist"
+gateway_target="gui/$UID/$gateway_label"
+booted_out=0
+launchctl bootout "$gateway_target" 2>/dev/null && booted_out=1
+gone=0
+config_dir="$HOME/.config/agents-sidebar"
+status_dir="$HOME/.claude/agents-sidebar-status"
+for _ in $(seq 100); do
+  if ! launchctl print "$gateway_target" >/dev/null 2>&1; then gone=1; break; fi
+  sleep 0.1
+done
+if [ "$gone" = 0 ]; then
+  warn gateway "$gateway_label still loaded 10 s after its bootout; leaving its files, the photos, the paired devices, this Mac's phone key and gateway.log for another uninstall"
+elif [ "$booted_out" = 1 ] || [ -f "$gateway_plist" ] || [ -e "$share_dir/python" ] || [ -e "$share_dir/gateway" ]; then
+  rm -f "$gateway_plist"
+  rm -rf "$share_dir/python" "$share_dir/gateway" "$share_dir/link"
+  ok gateway "stopped, and its Python, copies and link folder removed"
+else
+  rm -rf "$share_dir/link"
+  skip gateway "not installed"
+fi
+# The photos paired devices sent, which only the gateway writes: left with its
+# files while it may still run. Removed only along real folders of this user,
+# as the gateway reaches them: through a link, rm -rf would delete whatever the
+# link leads to.
+photos_root="$HOME/Library/Application Support/agents-sidebar"
+if [ "$gone" = 1 ] && { [ -e "$photos_root" ] || [ -L "$photos_root" ]; }; then
+  real=1
+  for part in "$HOME/Library" "$HOME/Library/Application Support" "$photos_root"; do
+    if [ -L "$part" ] || [ ! -d "$part" ] || [ ! -O "$part" ]; then real=0; fi
+  done
+  if [ "$real" = 1 ]; then
+    rm -rf "$photos_root"
+  else
+    warn photos "$(tilde "$photos_root") is reached through a link or is not yours; left in place"
+  fi
+fi
+
 # The daemon: nothing relaunches it, so stopping the python process is the end
-# of it. Only the process running our stub, never the wrapper iTerm2 put
-# around it (the wrapper exits with its child).
+# of it (the wrapper iTerm2 put around it exits with its child). A daemon that
+# ran this script from the page stops too; the script runs on in a session of
+# its own.
+source "$repo/daemon-pids.sh"
 stub="$HOME/Library/Application Support/iTerm2/Scripts/AutoLaunch/agents_sidebar.py"
 stopped=0
-for pid in $(pgrep -f "$stub" || true); do
-  case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
-    *python*) kill "$pid" 2>/dev/null && stopped=1 ;;
-  esac
+pids=$(daemon_pids "$repo") || {
+  pgrep_status=$?
+  warn daemon "pgrep exited with status $pgrep_status"
+  exit "$pgrep_status"
+}
+for pid in $pids; do
+  kill "$pid" 2>/dev/null && stopped=1
 done
 if [ -f "$stub" ]; then
   rm -f "$stub"
@@ -60,7 +113,6 @@ fi
 # Only the statusLine key goes back to what it was; the rest of settings.json
 # is whatever it is now, edits since the install included.
 settings="$HOME/.claude/settings.json"
-status_dir="$HOME/.claude/agents-sidebar-status"
 bridge="$repo/plugin/statusline-bridge.sh"
 if [ -f "$settings" ]; then
   restored=$(python3 - "$settings" "$bridge" "$status_dir/original-statusline" <<'PY'
@@ -109,42 +161,19 @@ else
   skip statusline "no settings.json"
 fi
 
-# The API fallback's apiKeyHelper, only while it is exactly the command this
-# checkout runs for one of the stored accounts, or the one the fallback's
-# record says the daemon wrote.
+# An apiKeyHelper the panel put in while an earlier version ran sessions on API
+# credits, only while it is exactly the command this checkout ran for one of the
+# stored accounts, or the one the record in the status folder says was written.
 if [ -f "$settings" ]; then
   said=$(python3 -I -c '
-import json
 import sys
 sys.path.insert(0, sys.argv[1])
-import accounts
 import statusline
-path, helper, record, store = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
-try:
-    ids = [account["id"] for account in accounts.load_store(store)]
-except accounts.StoreError:
-    ids = []
-ours = {statusline.helper_command(helper, ident) for ident in ids if accounts.is_account_id(ident)}
-try:
-    written = json.load(open(record, encoding="utf-8")).get("command")
-except (OSError, ValueError, AttributeError):
-    written = None
-if isinstance(written, str):
-    ours.add(written)
-state = statusline.api_key_helper_state(path, ours)
-if state == "ours":
-    try:
-        statusline.drop_api_key_helper(path, ours)
-    except ValueError as refusal:
-        print(refusal)
-        sys.exit(2)
-    print("apiKeyHelper taken out of ~/.claude/settings.json")
-    sys.exit(0)
-print("apiKeyHelper is not the panel'"'"'s; left alone" if state == "foreign" else
-      "settings.json unreadable; apiKeyHelper left alone" if state == "unreadable" else "no apiKeyHelper set")
-sys.exit(3 if state != "unreadable" else 2)
-' "$repo" "$settings" "$repo/api-key-helper.sh" "$HOME/.claude/agents-sidebar-status/api-fallback.json" \
-    "$HOME/.config/agents-sidebar/accounts.json" 2>&1) && outcome=0 || outcome=$?
+status, said = statusline.take_out_panel_key_helper(*sys.argv[2:])
+print(said)
+sys.exit(status)
+' "$repo" "$settings" "$repo" "$HOME/.config/agents-sidebar/accounts.json" \
+    "$HOME/.claude/agents-sidebar-status/api-fallback.json" 2>&1) && outcome=0 || outcome=$?
   case "$outcome" in
     0) ok "api key" "$said" ;;
     3) skip "api key" "$said" ;;
@@ -268,7 +297,7 @@ fi
 # keychain AGENTS_SIDEBAR_KEYCHAIN gives, the tests' own; `security` given a
 # path that does not exist looks in the login keychain, so one that is named
 # and missing deletes nothing at all.
-store="$HOME/.config/agents-sidebar/accounts.json"
+store="$config_dir/accounts.json"
 items=0
 keychain=${AGENTS_SIDEBAR_KEYCHAIN:-}
 if [ "$keep_accounts" = 0 ] && [ -f "$store" ]; then
@@ -315,17 +344,28 @@ PY
 fi
 # Not ~/.local/share/agents-sidebar itself: the one-line install keeps its
 # checkout in there, and this script may be running from it.
+keep_config=()
+keep_status=()
+if [ "$gone" = 0 ]; then
+  keep_config=(! -name phones.json ! -name phones.lock ! -name phone-identity)
+  keep_status=(! -name gateway.log)
+fi
 if [ "$keep_accounts" = 1 ] && [ -f "$store" ]; then
-  find "$HOME/.config/agents-sidebar" -mindepth 1 -maxdepth 1 ! -name accounts.json -exec rm -rf {} +
+  keep_config+=(! -name accounts.json)
   ok accounts "logins kept in $(tilde "$store") and the Keychain"
 else
-  rm -rf "$HOME/.config/agents-sidebar"
   [ "$keep_accounts" = 0 ] || skip accounts "no logins stored at $(tilde "$store"); Keychain left alone"
 fi
-if [ "$keep_underline" = 1 ]; then
-  find "$status_dir" -mindepth 1 -maxdepth 1 ! -name tab-underline.json -exec rm -rf {} +
-else
+if [ "${#keep_config[@]}" = 0 ]; then
+  rm -rf "$config_dir"
+elif [ -d "$config_dir" ]; then
+  find "$config_dir" -mindepth 1 -maxdepth 1 "${keep_config[@]}" -exec rm -rf {} +
+fi
+if [ "$keep_underline" = 1 ]; then keep_status+=(! -name tab-underline.json); fi
+if [ "${#keep_status[@]}" = 0 ]; then
   rm -rf "$status_dir"
+elif [ -d "$status_dir" ]; then
+  find "$status_dir" -mindepth 1 -maxdepth 1 "${keep_status[@]}" -exec rm -rf {} +
 fi
 rm -rf "$HOME/.claude/agents-sidebar-subagents" \
        "$HOME/.claude/agents-sidebar-tasks" "$HOME/.claude/agents-sidebar-links"
@@ -340,4 +380,6 @@ printf '\nNext\n'
 for item in "${next[@]}"; do printf '  %s\n' "$item"; done
 printf '  The checkout at %s is yours to delete.\n' "$(tilde "$repo")"
 [ -f "$settings.before-agents-sidebar" ] && printf '  %s\n' "Kept: $(tilde "$settings").before-agents-sidebar and $(tilde "$codex_hooks").before-agents-sidebar, the files as they were before the first install."
+# The rest is removed either way; the exit says the gateway is not.
+[ "$gone" = 1 ] || exit 1
 exit 0

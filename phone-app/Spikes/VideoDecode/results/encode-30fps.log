@@ -1,0 +1,87 @@
+load 287 at 19:24:27
+load 121 at 19:25:29
+load 46 at 19:26:32
+load 16 at 19:27:35
+mirror.sh run: patched 8 files from the laptop
+Fri Dec  4 17:27:38 UTC 2026
+19:27  up 3 days, 22:40, 4 users, load averages: 15.99 102.50 123.08
+Apple M4
+== FPS=30 seed 1
+hardware H.264 session at 3024x1890: made
+hardware H.264 session at 4096x2304: made
+hardware H.264 session at 4098x2304: refused, status -12903
+hardware H.264 session at 5120x1000: refused, status -12903
+hardware H.264 session at 5120x2880: refused, status -12903
+hardware H.264 session at 1000x4096: made
+hardware H.264 session at 1000x4098: refused, status -12903
+hardware H.264 session at 4096x4096: made
+pane-idle seed 1 1600x1000 profile 100 level 40: 358 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (52650 and 141259 bytes), largest frame 141259 bytes, kbit in each second [800, 288, 290, 306, 303, 1446, 36, 36, 36, 36], encode median 5.0 ms max 69.5 ms, generator cpu outside drawing 2.4% of a core, wall 10.0 s
+pane-stream seed 1 1600x1000 profile 100 level 40: 389 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (52370 and 72757 bytes), largest frame 72757 bytes, kbit in each second [792, 264, 288, 296, 300, 854, 298, 238, 288, 274], encode median 5.0 ms max 21.0 ms, generator cpu outside drawing 2.5% of a core, wall 10.0 s
+pane-flood seed 1 1600x1000 profile 100 level 40: 3403 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (55919 and 38188 bytes), largest frame 55919 bytes, kbit in each second [3848, 3323, 3296, 3306, 3381, 3561, 3303, 3313, 3376, 3323], encode median 5.0 ms max 19.7 ms, generator cpu outside drawing 2.4% of a core, wall 10.0 s
+pane-phone-idle seed 1 1180x738 profile 100 level 31: 286 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (36169 and 100737 bytes), largest frame 100737 bytes, kbit in each second [582, 220, 291, 343, 174, 872, 30, 35, 141, 171], encode median 3.0 ms max 21.3 ms, generator cpu outside drawing 1.5% of a core, wall 10.0 s
+pane-phone-stream seed 1 1180x738 profile 100 level 31: 358 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (36378 and 39077 bytes), largest frame 39077 bytes, kbit in each second [626, 292, 292, 302, 322, 591, 273, 266, 295, 319], encode median 3.2 ms max 17.5 ms, generator cpu outside drawing 2.2% of a core, wall 10.0 s
+pane-phone-flood seed 1 1180x738 profile 100 level 31: 2287 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (38433 and 22487 bytes), largest frame 38433 bytes, kbit in each second [2585, 2237, 2218, 2225, 2269, 2386, 2213, 2219, 2274, 2249], encode median 3.0 ms max 16.0 ms, generator cpu outside drawing 1.8% of a core, wall 10.0 s
+window-idle seed 1 3024x1890 profile 100 level 51: 765 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (96803 and 303315 bytes), largest frame 303315 bytes, kbit in each second [1561, 649, 631, 822, 794, 2951, 58, 59, 58, 67], encode median 14.5 ms max 38.8 ms, generator cpu outside drawing 4.2% of a core, wall 10.0 s
+window-stream seed 1 3024x1890 profile 100 level 51: 949 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (96662 and 224932 bytes), largest frame 224932 bytes, kbit in each second [1553, 703, 633, 853, 681, 2456, 664, 574, 708, 662], encode median 14.5 ms max 29.5 ms, generator cpu outside drawing 4.3% of a core, wall 10.0 s
+window-flood seed 1 3024x1890 profile 100 level 51: 6835 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (100480 and 73584 bytes), largest frame 100480 bytes, kbit in each second [7536, 6713, 6668, 6678, 6752, 7174, 6682, 6688, 6740, 6722], encode median 14.6 ms max 32.4 ms, generator cpu outside drawing 4.4% of a core, wall 10.0 s
+make exit 0
+== FPS=30 seed 2
+hardware H.264 session at 3024x1890: made
+hardware H.264 session at 4096x2304: made
+hardware H.264 session at 4098x2304: refused, status -12903
+hardware H.264 session at 5120x1000: refused, status -12903
+hardware H.264 session at 5120x2880: refused, status -12903
+hardware H.264 session at 1000x4096: made
+hardware H.264 session at 1000x4098: refused, status -12903
+hardware H.264 session at 4096x4096: made
+pane-idle seed 2 1600x1000 profile 100 level 40: 350 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (52921 and 118516 bytes), largest frame 118516 bytes, kbit in each second [793, 284, 290, 281, 330, 1261, 155, 35, 36, 36], encode median 5.1 ms max 122.5 ms, generator cpu outside drawing 2.7% of a core, wall 10.0 s
+pane-stream seed 2 1600x1000 profile 100 level 40: 400 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (52854 and 85196 bytes), largest frame 85196 bytes, kbit in each second [798, 278, 295, 318, 271, 950, 255, 282, 247, 304], encode median 5.0 ms max 19.7 ms, generator cpu outside drawing 2.5% of a core, wall 10.0 s
+pane-flood seed 2 1600x1000 profile 100 level 40: 3386 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (55508 and 38210 bytes), largest frame 55508 bytes, kbit in each second [3829, 3301, 3284, 3290, 3365, 3538, 3291, 3299, 3367, 3298], encode median 5.0 ms max 19.6 ms, generator cpu outside drawing 2.5% of a core, wall 10.0 s
+pane-phone-idle seed 2 1180x738 profile 100 level 31: 287 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (36199 and 101666 bytes), largest frame 101666 bytes, kbit in each second [586, 217, 291, 345, 176, 879, 30, 35, 143, 173], encode median 3.4 ms max 15.7 ms, generator cpu outside drawing 2.5% of a core, wall 10.0 s
+pane-phone-stream seed 2 1180x738 profile 100 level 31: 359 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (36213 and 39335 bytes), largest frame 39335 bytes, kbit in each second [626, 298, 292, 306, 314, 596, 278, 266, 293, 316], encode median 4.1 ms max 17.4 ms, generator cpu outside drawing 1.9% of a core, wall 10.0 s
+pane-phone-flood seed 2 1180x738 profile 100 level 31: 2300 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (38370 and 22714 bytes), largest frame 38370 bytes, kbit in each second [2606, 2247, 2223, 2237, 2292, 2390, 2229, 2238, 2293, 2246], encode median 5.9 ms max 16.2 ms, generator cpu outside drawing 1.7% of a core, wall 10.0 s
+window-idle seed 2 3024x1890 profile 100 level 51: 762 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (96400 and 301061 bytes), largest frame 301061 bytes, kbit in each second [1535, 648, 639, 828, 787, 2939, 58, 59, 58, 69], encode median 30.3 ms max 36.7 ms, generator cpu outside drawing 2.9% of a core, wall 10.0 s
+window-stream seed 2 3024x1890 profile 100 level 51: 951 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (96730 and 225337 bytes), largest frame 225337 bytes, kbit in each second [1560, 714, 683, 766, 728, 2469, 546, 673, 704, 669], encode median 30.3 ms max 37.2 ms, generator cpu outside drawing 3.3% of a core, wall 10.0 s
+window-flood seed 2 3024x1890 profile 100 level 51: 6841 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (100870 and 73177 bytes), largest frame 100870 bytes, kbit in each second [7534, 6708, 6681, 6683, 6768, 7167, 6690, 6704, 6766, 6713], encode median 30.4 ms max 38.1 ms, generator cpu outside drawing 3.5% of a core, wall 10.0 s
+make exit 0
+== FPS=30 seed 3
+hardware H.264 session at 3024x1890: made
+hardware H.264 session at 4096x2304: made
+hardware H.264 session at 4098x2304: refused, status -12903
+hardware H.264 session at 5120x1000: refused, status -12903
+hardware H.264 session at 5120x2880: refused, status -12903
+hardware H.264 session at 1000x4096: made
+hardware H.264 session at 1000x4098: refused, status -12903
+hardware H.264 session at 4096x4096: made
+pane-idle seed 3 1600x1000 profile 100 level 40: 344 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (52606 and 110871 bytes), largest frame 110871 bytes, kbit in each second [793, 265, 315, 275, 335, 1173, 177, 35, 36, 36], encode median 10.4 ms max 35.7 ms, generator cpu outside drawing 3.3% of a core, wall 10.0 s
+pane-stream seed 3 1600x1000 profile 100 level 40: 386 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (52934 and 73270 bytes), largest frame 73270 bytes, kbit in each second [800, 276, 295, 318, 266, 877, 243, 257, 255, 273], encode median 10.7 ms max 29.7 ms, generator cpu outside drawing 3.6% of a core, wall 10.0 s
+pane-flood seed 3 1600x1000 profile 100 level 40: 3410 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (55169 and 38267 bytes), largest frame 55169 bytes, kbit in each second [3855, 3324, 3293, 3326, 3392, 3563, 3309, 3323, 3387, 3325], encode median 10.7 ms max 17.5 ms, generator cpu outside drawing 3.7% of a core, wall 10.0 s
+pane-phone-idle seed 3 1180x738 profile 100 level 31: 291 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (36540 and 102792 bytes), largest frame 102792 bytes, kbit in each second [596, 224, 274, 339, 212, 888, 30, 32, 148, 168], encode median 6.0 ms max 15.3 ms, generator cpu outside drawing 1.6% of a core, wall 10.0 s
+pane-phone-stream seed 3 1180x738 profile 100 level 31: 358 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (36216 and 39145 bytes), largest frame 39145 bytes, kbit in each second [631, 291, 289, 306, 313, 597, 272, 264, 290, 323], encode median 6.0 ms max 20.7 ms, generator cpu outside drawing 1.5% of a core, wall 10.0 s
+pane-phone-flood seed 3 1180x738 profile 100 level 31: 2268 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (39025 and 22468 bytes), largest frame 39025 bytes, kbit in each second [2571, 2216, 2189, 2203, 2260, 2367, 2193, 2208, 2253, 2223], encode median 6.0 ms max 19.8 ms, generator cpu outside drawing 1.6% of a core, wall 10.0 s
+window-idle seed 3 3024x1890 profile 100 level 51: 772 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (96256 and 300366 bytes), largest frame 300366 bytes, kbit in each second [1543, 633, 650, 805, 784, 2893, 58, 60, 59, 240], encode median 30.3 ms max 32.0 ms, generator cpu outside drawing 2.7% of a core, wall 10.0 s
+window-stream seed 3 3024x1890 profile 100 level 51: 941 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (97009 and 209874 bytes), largest frame 209874 bytes, kbit in each second [1553, 700, 633, 856, 687, 2344, 613, 544, 687, 791], encode median 30.3 ms max 32.2 ms, generator cpu outside drawing 2.6% of a core, wall 10.0 s
+window-flood seed 3 3024x1890 profile 100 level 51: 6876 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (100681 and 73125 bytes), largest frame 100681 bytes, kbit in each second [7578, 6730, 6721, 6736, 6804, 7183, 6734, 6734, 6801, 6740], encode median 30.3 ms max 31.8 ms, generator cpu outside drawing 2.7% of a core, wall 10.0 s
+make exit 0
+== FPS=30 seed 1 under DataRateLimits at 2x
+hardware H.264 session at 3024x1890: made
+hardware H.264 session at 4096x2304: made
+hardware H.264 session at 4098x2304: refused, status -12903
+hardware H.264 session at 5120x1000: refused, status -12903
+hardware H.264 session at 5120x2880: refused, status -12903
+hardware H.264 session at 1000x4096: made
+hardware H.264 session at 1000x4098: refused, status -12903
+hardware H.264 session at 4096x4096: made
+pane-idle under DataRateLimits at 2.0x seed 1 1600x1000 profile 100 level 40: 360 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (21793 and 80194 bytes), largest frame 80194 bytes, kbit in each second [537, 429, 363, 404, 338, 941, 201, 285, 60, 40], encode median 10.7 ms max 34.0 ms, generator cpu outside drawing 3.5% of a core, wall 10.0 s
+pane-stream under DataRateLimits at 2.0x seed 1 1600x1000 profile 100 level 40: 359 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (21537 and 67671 bytes), largest frame 67671 bytes, kbit in each second [484, 299, 350, 403, 279, 710, 194, 269, 354, 251], encode median 10.7 ms max 27.8 ms, generator cpu outside drawing 3.6% of a core, wall 10.0 s
+pane-flood under DataRateLimits at 2.0x seed 1 1600x1000 profile 100 level 40: 1617 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (23025 and 17813 bytes), largest frame 23025 bytes, kbit in each second [1766, 1592, 1570, 1579, 1609, 1705, 1583, 1583, 1606, 1581], encode median 10.7 ms max 23.2 ms, generator cpu outside drawing 3.5% of a core, wall 10.0 s
+pane-phone-idle under DataRateLimits at 2.0x seed 1 1180x738 profile 100 level 31: 206 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (15863 and 83222 bytes), largest frame 83222 bytes, kbit in each second [434, 333, 390, 40, 30, 707, 34, 34, 28, 29], encode median 6.0 ms max 20.5 ms, generator cpu outside drawing 1.7% of a core, wall 10.0 s
+pane-phone-stream under DataRateLimits at 2.0x seed 1 1180x738 profile 100 level 31: 354 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (15893 and 41964 bytes), largest frame 41964 bytes, kbit in each second [396, 345, 368, 372, 351, 553, 239, 260, 312, 343], encode median 3.3 ms max 14.5 ms, generator cpu outside drawing 2.1% of a core, wall 10.0 s
+pane-phone-flood under DataRateLimits at 2.0x seed 1 1180x738 profile 100 level 31: 960 kbit/s (target 342), 300 of 300 frames, keyframes at [0, 150] (16730 and 11359 bytes), largest frame 16730 bytes, kbit in each second [1086, 942, 931, 937, 948, 1013, 927, 933, 946, 935], encode median 3.2 ms max 16.2 ms, generator cpu outside drawing 2.2% of a core, wall 10.0 s
+window-idle under DataRateLimits at 2.0x seed 1 3024x1890 profile 100 level 51: 771 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (43894 and 51885 bytes), largest frame 51885 bytes, kbit in each second [1139, 1108, 956, 681, 59, 1463, 1056, 1006, 174, 66], encode median 14.2 ms max 26.0 ms, generator cpu outside drawing 2.9% of a core, wall 10.0 s
+window-stream under DataRateLimits at 2.0x seed 1 3024x1890 profile 100 level 51: 891 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (43976 and 179368 bytes), largest frame 179368 bytes, kbit in each second [983, 1045, 952, 796, 883, 1782, 545, 384, 686, 853], encode median 14.2 ms max 26.2 ms, generator cpu outside drawing 3.0% of a core, wall 10.0 s
+window-flood under DataRateLimits at 2.0x seed 1 3024x1890 profile 100 level 51: 3328 kbit/s (target 826), 300 of 300 frames, keyframes at [0, 150] (45695 and 36060 bytes), largest frame 45695 bytes, kbit in each second [3611, 3289, 3261, 3262, 3276, 3522, 3253, 3258, 3283, 3266], encode median 14.3 ms max 29.1 ms, generator cpu outside drawing 3.7% of a core, wall 10.0 s
+19:33  up 3 days, 22:47, 4 users, load averages: 7.41 59.24 98.99
+cleaned 0
+Fri Dec  4 17:33:59 UTC 2026
+wh exit 0

@@ -30,6 +30,14 @@ PROBE = r"""
 
 // argv: url, panels, script. Every panel loads url; once all have, the last
 // runs script, and each message it posts to `result` is printed until DONE.
+// Says it is key, as the iTerm2 window holding the Toolbelt is while you use
+// the panel, without being made key.
+@interface KeyWindow : NSWindow
+@end
+@implementation KeyWindow
+- (BOOL)isKeyWindow { return YES; }
+@end
+
 @interface Probe : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
 @property(strong) NSMutableArray *panels;
 @property(strong) NSString *script;
@@ -67,7 +75,7 @@ int main(int argc, char **argv) {
         [config.userContentController addScriptMessageHandler:probe name:@"result"];
         NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:argv[1]]];
         // Ordered front: WebKit suspends the timers of a page in no visible window.
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 380 * count, 600)
+        NSWindow *window = [[KeyWindow alloc] initWithContentRect:NSMakeRect(100, 100, 380 * count, 600)
                                                        styleMask:NSWindowStyleMaskTitled
                                                          backing:NSBackingStoreBuffered defer:NO];
         for (int i = 0; i < count; i++) {
@@ -115,6 +123,58 @@ def window_server():
         foundation.CFRelease.argtypes = [ctypes.c_void_p]
         foundation.CFRelease(session)
     return bool(session)
+
+
+# WebKit sends a page its scroll events in a rendering update, and slows those
+# down while the page is hidden: the screen is locked, or the probe's window is
+# covered by other windows or off every screen. A covered probe's scroll event
+# came about 750 ms late. So a test that scrolls waits for the event itself,
+# which comes after the page's own listener has run, and skip_if_hidden turns a
+# wait that ends on a hidden page with no event into a skip.
+HIDDEN = "the panel's page is hidden (a locked screen, or a covered window) and WebKit sent no scroll event in 3 s"
+
+
+def session_flag(name):
+    """A yes-or-no entry of the window server session, False when the session or the entry is missing."""
+    graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    graphics.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
+    foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    foundation.CFRelease.argtypes = [ctypes.c_void_p]
+    foundation.CFStringCreateWithCString.restype = ctypes.c_void_p
+    foundation.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    foundation.CFDictionaryGetValue.restype = ctypes.c_void_p
+    foundation.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    foundation.CFBooleanGetValue.argtypes = [ctypes.c_void_p]
+    session = graphics.CGSessionCopyCurrentDictionary()
+    if not session:
+        return False
+    key = foundation.CFStringCreateWithCString(None, name.encode(), 0x08000100)  # kCFStringEncodingUTF8
+    value = foundation.CFDictionaryGetValue(session, key)
+    flag = bool(value) and bool(foundation.CFBooleanGetValue(value))
+    foundation.CFRelease(key)
+    foundation.CFRelease(session)
+    return flag
+
+
+def skip_if_screen_locked():
+    """A locked screen holds back the scroll events a test waits for, so the test skips rather than read it."""
+    if session_flag("CGSSessionScreenIsLocked"):
+        pytest.skip("the screen is locked: WebKit holds back the scroll events this test waits for")
+
+
+def scroll_by(pixels, of='document.getElementById("groups")'):
+    """Script that scrolls the list by pixels and waits for its scroll event."""
+    return """await new Promise((resolve, reject) => {
+      const list = %s;
+      const late = setTimeout(() => reject(new Error(document.hidden ? %s : "no scroll event in 3 s")), 3000);
+      list.addEventListener("scroll", () => { clearTimeout(late); resolve(); }, {once: true});
+      list.scrollTop += %d;
+    });""" % (of, json.dumps(HIDDEN), pixels)
+
+
+def skip_if_hidden(lines):
+    if f"ERROR {HIDDEN}" in lines:
+        pytest.skip(HIDDEN)
 
 
 @pytest.mark.asyncio

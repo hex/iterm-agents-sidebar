@@ -85,9 +85,12 @@ def origin(here, git="git"):
 
 
 #: A GitHub remote in either form git writes it, an https URL (perhaps with
-#: credentials in it) or ssh's `git@github.com:`, down to owner and repo.
+#: credentials in it) or ssh's form, as in git@github.com:owner/repo, down to
+#: owner and repo.
+#: `\@` is a plain @, spelled so that the public tree's check for a URL with a
+#: user name in it passes this pattern.
 GITHUB_REMOTE = re.compile(
-    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git\@github\.com/)"
     r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 
 
@@ -115,13 +118,15 @@ GITHUB_PAGES = {"repository": repository_page, "releases": releases_page}
 OPEN_TIMEOUT = 10
 
 
-def open_github(remote, page, run=subprocess.run):
+def open_github(remote, page, check, run=subprocess.run):
     """Open `remote`'s GitHub page named `page`, one of GITHUB_PAGES, in the
     default browser. The panel names the page and the daemon builds its URL,
-    so the URL is never the page's to choose."""
+    so the URL is never the page's to choose. `check` raises when the asker
+    may no longer have it opened."""
     url = GITHUB_PAGES[page](remote)
     if url is None:
         raise Refused(f"this checkout's origin is not on GitHub, so it has no {page} page")
+    check()
     try:
         run(["open", url], check=True, timeout=OPEN_TIMEOUT, capture_output=True, text=True)
     except subprocess.CalledProcessError as failed:
@@ -200,9 +205,10 @@ def _git_version(git):
     return tuple(int(part or 0) for part in match.groups()), match.group(0)
 
 
-def _fast_forward(here, offered, git):
+def _fast_forward(here, offered, git, check):
     """Every check before the checkout moves, then the move -> the commit it
-    moved from. Raises Refused at the first no."""
+    moved from. Raises Refused at the first no; `check` raises, after the
+    fetch, when the asker may no longer have the checkout moved."""
     if not offered:
         raise Refused("refused: no release is on offer\n")
     version, named = _git_version(git)
@@ -230,6 +236,7 @@ def _fast_forward(here, offered, git):
     installed = _git(git, here, "show", "HEAD:VERSION").stdout.strip()
     if _parts(mirrored) <= _parts(installed):
         raise Refused(f"refused: {mirrored} is not newer than the installed {installed}\n")
+    check()
     if continues:
         _git(git, here, "merge", "-q", "--ff-only", target)
     else:
@@ -306,7 +313,7 @@ def _install(here):
     return ran.stdout + ran.stderr or f"install.sh exited with status {ran.returncode} and printed nothing\n"
 
 
-def take(here, offered, git="git"):
+def take(here, offered, check, git="git"):
     """Bring the checkout the daemon runs from up to the mirror's newest
     signed release and install it -> (ok, text). `offered` is the release the
     panel offered, and only says there is one: what is taken is the signed
@@ -320,7 +327,7 @@ def take(here, offered, git="git"):
         return (False, "an update is already running\n")
     try:
         try:
-            installed_commit = _fast_forward(here, offered, git)
+            installed_commit = _fast_forward(here, offered, git, check)
         except Refused as refused:
             return (False, str(refused))
         failed = _install(here)

@@ -1,0 +1,111 @@
+{
+ "mode": "video",
+ "write": "drain",
+ "lowat_bytes": 0,
+ "stream": {
+  "name": "pane-phone-stream",
+  "width": 1180,
+  "height": 738,
+  "fps": 30,
+  "targetBitrate": 1500000,
+  "achievedBitrate": 1618971
+ },
+ "keyframe_bytes": [
+  59442,
+  76983,
+  77901,
+  82333,
+  90458
+ ],
+ "clock": {
+  "source": "the run's own pings",
+  "bound_ms": 0.225604,
+  "offset_change_ms": -0.010625
+ },
+ "round_trip_ms": {
+  "run": {
+   "n": 6,
+   "min": 0.424542,
+   "median": 0.4955,
+   "p90": 11.154709,
+   "p99": 11.154709,
+   "max": 11.154709
+  }
+ },
+ "record_to_decode_ms": {
+  "n": 149,
+  "min": 1036.542255359375,
+  "median": 7959.448642203125,
+  "p90": 11247.72003453125,
+  "p99": 11863.00794228125,
+  "max": 12025.913579515625
+ },
+ "record_to_echo_at_mac_ms (upper bound)": {
+  "n": 149,
+  "min": 1036.889958,
+  "median": 7959.810917,
+  "p90": 11247.9985,
+  "p99": 11863.292458,
+  "max": 12026.167708
+ },
+ "phone_decode_ms": {
+  "n": 149,
+  "min": 0.0,
+  "median": 0.0,
+  "p90": 0.0,
+  "p99": 0.0,
+  "max": 0.0
+ },
+ "longest_gap_between_decodes_ms": 1585.066643125,
+ "markers": {
+  "read": 149,
+  "wrong frame": 0,
+  "corrupt": 0,
+  "unread": 0,
+  "decode error": 0,
+  "not decoded (gap)": 0,
+  "no echo": 0
+ },
+ "units": {
+  "queued": 240,
+  "relayed": 149,
+  "dropped": 31,
+  "skipped_waiting_for_keyframe": 60,
+  "relayed_kbit_s": 1085.848
+ },
+ "pacing_late_max_ms": 7.702083,
+ "bytes": {
+  "so_sndbuf_peak": 196140,
+  "so_nwrite_peak": 171564,
+  "unsent_peak": 171564,
+  "unsent_least": 0,
+  "samples_with_unsent_over_so_nwrite": 0,
+  "in_flight_peak": 11810,
+  "transport_held_peak": 67316,
+  "queue_bytes_peak": 163398,
+  "queue_head_age_peak_ms": 527.38075,
+  "retransmitted_bytes": 38472
+ },
+ "send_buffer_drained_after_end_ms": 108.318041,
+ "drops": [
+  {
+   "first_dropped": 112,
+   "dropped_by_then": 15,
+   "notice_taken_after_first_queued_ms": 1448.790625,
+   "phone_heard_after_notice_taken_ms": 9004.63519359375,
+   "resumed_at_seq": 180,
+   "resumed_keyframe": true,
+   "resumed_bytes": 82333,
+   "keyframe_queued_after_first_queued_ms": 2266.660917,
+   "keyframe_queued_to_decoded_ms": 9619.551470375,
+   "first_queued_to_keyframe_decoded_ms": 11886.212387375
+  },
+  {
+   "first_dropped": 217,
+   "dropped_by_then": 31,
+   "notice_taken_after_first_queued_ms": 2639.145333,
+   "phone_heard_after_notice_taken_ms": 9353.387696875
+  }
+ ],
+ "worst_wait_ms": 11886.212387375
+}

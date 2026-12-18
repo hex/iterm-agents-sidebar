@@ -162,20 +162,19 @@ def test_a_target_whose_window_has_reset_is_read_again_first():
 def test_a_target_that_was_just_tried_and_is_still_old_is_passed_over():
     tried = state(usage(20, 20, 20), fetched_at=NOW - 400, outcome="failed", tried_at=NOW - 20)
     assert decide({"acct-1": state(usage(92, 10, 10)), "acct-2": tried}, (A, B)) == {
-        "act": "blocked", "why": "the other accounts cannot be read", "reason": "unreadable"}
+        "act": "blocked", "why": "the other accounts cannot be read"}
 
 
 def test_nowhere_emptier_is_said_not_acted_on():
     states = {"acct-1": state(usage(96, 10, 10)), "acct-2": state(usage(97, 10, 10)),
               "acct-3": state(usage(5, 5, 5))}
     accounts = (A, B, dict(C, needsLogin=True))
-    assert decide(states, accounts) == {"act": "blocked", "why": "every account is full", "reason": "full"}
+    assert decide(states, accounts) == {"act": "blocked", "why": "every account is full"}
 
 
 def test_a_lone_full_account_is_blocked_because_every_account_is_full():
-    """The API fallback asks without auto-switch's two-account minimum."""
     assert decide({"acct-1": state(usage(96, 10, 10))}, (A,)) == {
-        "act": "blocked", "why": "every account is full", "reason": "full"}
+        "act": "blocked", "why": "every account is full"}
 
 
 def test_an_old_reading_of_the_active_account_decides_nothing():
@@ -279,7 +278,7 @@ def test_an_account_that_needs_a_login_does_not_hold_a_model_back_from_exhausted
 
 def test_sessions_only_on_an_exhausted_model_have_nothing_to_switch_for():
     assert switch_decision("acct-1", ALL_FABLE_FULL, [A, B, C], NOW, models={"fable"}) == {
-        "act": "blocked", "why": "Fable is full on every account", "reason": "model_full"}
+        "act": "blocked", "why": "Fable is full on every account"}
 
 
 def test_an_exhausted_model_leaves_the_other_windows_to_decide():
@@ -307,7 +306,7 @@ def test_the_strip_of_2026_09_22_moves_to_the_emptier_fable_limit_once_it_is_abo
 def test_a_full_account_never_moves_to_one_just_as_full():
     states = {"acct-1": state(usage(95, 10, 10)), "acct-2": state(usage(95, 10, 10)),
               "acct-3": state(usage(20, 20, 100))}
-    assert decide(states) == {"act": "blocked", "why": "every account is full", "reason": "full"}
+    assert decide(states) == {"act": "blocked", "why": "every account is full"}
 
 
 def test_between_roomy_targets_the_weekly_quota_that_returns_sooner_is_spent_first():

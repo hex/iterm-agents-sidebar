@@ -23,6 +23,13 @@ spec.loader.exec_module(emit_state)
 state_for = emit_state.state_for
 
 
+def test_private_hook_state_folder(tmp_path, monkeypatch):
+    folder = tmp_path / "state"
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(folder))
+    emit_state.update("s1", "UserPromptSubmit", {}, "working")
+    assert folder.stat().st_mode & 0o777 == 0o700
+
+
 def test_a_submitted_prompt_means_working():
     assert state_for("UserPromptSubmit", {"prompt": "check prs"}) == "working"
 
@@ -160,6 +167,14 @@ def test_the_codex_pid_is_the_native_binary_not_its_node_launcher():
 
 def test_a_codex_pane_has_no_claude_pid():
     assert emit_state.pid_named(CODEX_PANE_PS, "claude") is None
+
+
+def test_a_project_binary_under_a_folder_whose_name_holds_claude_is_not_claude():
+    """A tool Claude runs in a project below ~/.claude-sessions sits on the same
+    terminal, and a lower pid lists it first."""
+    ps = ("9778 /Users/jane/.claude-sessions/app/node_modules/@esbuild/darwin-arm64/bin/esbuild\n"
+          "74013 /Users/jane/.local/bin/claude\n")
+    assert emit_state.pid_named(ps, "claude") == 74013
 
 
 def test_the_claude_status_helper_is_not_claude():
@@ -489,6 +504,31 @@ def test_a_question_carries_its_first_question_and_option_labels():
                 {"header": "Colour", "question": "Which colour?", "options": ["Blue"], "multi": False}]}
 
 
+def test_every_question_this_hook_files_reaches_the_frame_whole():
+    """sidebar checks a local question's shape before a frame carries it; whatever this hook writes must pass
+    through it untouched, set, pick-any, previews, reason and gate id included."""
+    from sidebar import parse_question
+    one = {"tool_name": "AskUserQuestion", "tool_input": {"questions": ASK["tool_input"]["questions"][:1]}}
+    previewed = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
+        {"question": "Which layout?", "header": "Layout", "multiSelect": False,
+         "options": [{"label": "Grid", "preview": "a grid of cards"}, {"label": "List", "preview": ""}]}]}}
+    pick_any = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
+        {"question": "Which checks?", "header": "Checks", "multiSelect": True,
+         "options": [{"label": "Lint"}, {"label": "Types"}, {"label": "Tests"}]}]}}
+    gates = [{"tool_name": "Bash", "tool_input": {"command": "make test", "description": "Run the suite"}},
+             {"tool_name": "Edit", "tool_input": {"file_path": "/x/y.py"}},
+             {"tool_name": "WebFetch", "tool_input": {}}]
+    # A question Claude Code asks with no options is filed with an empty list, and keeps its text on the card.
+    unoffered = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
+        {"question": "Anything to add?", "header": "Notes"}]}}
+    filed = [emit_state.question_from(payload) for payload in [ASK, one, previewed, pick_any, *gates, unoffered]]
+    assert filed[-1] == {"header": "Notes", "question": "Anything to add?", "options": [], "multi": False, "more": 0}
+    held = emit_state.apply_event(emit_state.blank_state(), "PermissionRequest", gates[0], "blocked")["question"]
+    assert held["id"] and filed[2]["preview"] is True and filed[0]["set"]
+    for question in [*filed, held]:
+        assert parse_question(json.dumps({"question": question})) == question
+
+
 def test_a_single_question_carries_no_set():
     one = {"tool_name": "AskUserQuestion", "tool_input": {"questions": ASK["tool_input"]["questions"][:1]}}
     assert "set" not in emit_state.question_from(one)
@@ -551,6 +591,439 @@ def test_the_question_survives_the_next_event_through_the_state_file(tmp_path, m
     emit_state.update("s1", "PermissionRequest", {**ASK, "tool_use_id": "t1"}, "blocked")
     doc = emit_state.update("s1", "Notification", {"notification_type": "permission_prompt"}, "blocked")
     assert doc["question"]["question"] == "Which icon?"
+
+
+@pytest.mark.parametrize("unkeyed", [False, True], ids=["question", "notification"])
+@pytest.mark.parametrize("interrupt, dismissed", [
+    (None, False),
+    ("1970-01-01T00:01:37.999Z", False),
+    ("1970-01-01T00:01:38.000Z", True),
+    ("1970-01-01T00:01:42.220Z", True),
+], ids=["queued", "earlier-turn", "two-second-boundary", "dismissed"])
+def test_a_submit_while_a_gate_stands_reads_the_session_interrupt(tmp_path, monkeypatch, unkeyed, interrupt, dismissed):
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(emit_state.time, "time", lambda: 90)
+    emit_state.update("sample", "UserPromptSubmit", {}, "working")
+    monkeypatch.setattr(emit_state.time, "time", lambda: 100)
+    if unkeyed:
+        held = emit_state.update("sample", "Notification", {"notification_type": "permission_prompt"}, "blocked")
+        assert held["gates"] == {emit_state.UNKEYED: 100}
+    else:
+        emit_state.update("sample", "PreToolUse", {"tool_use_id": "tool-a"}, "working")
+        held = emit_state.update("sample", "PermissionRequest", ASK, "blocked")
+        assert held["gates"] == {"tool-a": 100}
+        assert held["asks"] == {"tool-a": emit_state.question_from(ASK)}
+        assert held["question"] == held["asks"]["tool-a"]
+    assert held["turn_started"] == 90
+
+    transcript = tmp_path / "sample.jsonl"
+    entry = {"type": "queue-operation", "operation": "enqueue"}
+    if interrupt:
+        entry = {"type": "user", "timestamp": interrupt, "isSidechain": False,
+                 "message": {"role": "user", "content": [
+                     {"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
+    transcript.write_text(json.dumps(entry) + "\n")
+    monkeypatch.setattr(emit_state.time, "time", lambda: 110)
+    submitted = emit_state.update("sample", "UserPromptSubmit", {"transcript_path": str(transcript)}, "working")
+    if dismissed:
+        assert submitted["gates"] == {}
+        assert submitted["asks"] == {}
+        assert submitted["question"] is None
+        assert submitted["turn_started"] == 110
+        assert emit_state.aggregate(submitted) == "working"
+    else:
+        assert submitted == held
+        assert emit_state.aggregate(submitted) == "blocked"
+
+
+def test_a_queued_submit_preserves_the_whole_held_turn(monkeypatch):
+    monkeypatch.setattr(emit_state.time, "time", lambda: 100)
+    fold = emit_state.apply_event
+    doc = fold(emit_state.blank_state(), "UserPromptSubmit", {}, "working")
+    doc = fold(doc, "SubagentStart", {"agent_id": "worker"}, "working")
+    doc = fold(doc, "PreToolUse", {"tool_use_id": "tool-a"}, "working")
+    held = fold(doc, "PermissionRequest", ASK, "blocked")
+    monkeypatch.setattr(emit_state.time, "time", lambda: 110)
+    queued = fold(held, "UserPromptSubmit", {}, "working")
+    assert queued == held
+    assert emit_state.aggregate(queued) == "blocked"
+
+
+def test_a_codex_submit_starts_a_turn_even_with_a_gate(monkeypatch):
+    monkeypatch.setattr(emit_state.time, "time", lambda: 100)
+    held = emit_state.apply_event(emit_state.blank_state(), "PermissionRequest", ASK, "blocked", codex=True)
+    monkeypatch.setattr(emit_state.time, "time", lambda: 110)
+    submitted = emit_state.apply_event(held, "UserPromptSubmit", {}, "working", codex=True)
+    assert submitted["gates"] == {}
+    assert submitted["asks"] == {}
+    assert submitted["turn_started"] == 110
+    assert emit_state.aggregate(submitted) == "working"
+
+
+SHELL = {"tool_name": "Bash", "tool_input": {"command": "sleep 45"}}
+ECHO = {"notification_type": "permission_prompt"}
+
+
+def concurrent_tools(question_first=True):
+    question = dict(ASK, tool_use_id="question", agent_id="child")
+    shell = dict(SHELL, tool_use_id="shell")
+    doc = emit_state.blank_state()
+    for tool in ((question, shell) if question_first else (shell, question)):
+        doc = emit_state.apply_event(doc, "PreToolUse", tool, "working")
+    return doc
+
+
+@pytest.mark.parametrize("question_first", [True, False], ids=["question-first", "shell-first"])
+def test_a_permission_request_keys_its_gate_on_the_tool_it_names(question_first):
+    doc = emit_state.apply_event(concurrent_tools(question_first), "PermissionRequest", ASK, "blocked")
+    assert list(doc["gates"]) == ["question"]
+    assert doc["gate_agents"] == {"question": "child"}
+    assert doc["question"] == emit_state.question_from(ASK)
+    shell_since = doc["running"]["shell"]
+    doc = emit_state.apply_event(doc, "PostToolUse", {"tool_use_id": "question"}, "working")
+    assert doc["running"] == {"shell": shell_since}
+    assert (doc["gates"], doc["asks"], doc["question"], emit_state.aggregate(doc)) == ({}, {}, None, "working")
+
+
+def test_a_permission_prompt_echo_opens_no_gate_of_its_own():
+    held = emit_state.apply_event(concurrent_tools(), "PermissionRequest", ASK, "blocked")
+    echo = emit_state.apply_event(held, "Notification", ECHO, "blocked")
+    assert echo == held
+    assert list(echo["gates"]) == ["question"]
+    doc = emit_state.apply_event(echo, "PostToolUse", {"tool_use_id": "question"}, "working")
+    assert (doc["gates"], doc["question"], emit_state.aggregate(doc)) == ({}, None, "working")
+
+
+def test_a_late_permission_prompt_echo_reopens_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path))
+    emit_state.update("sample", "PreToolUse", dict(ASK, tool_use_id="question"), "working")
+    emit_state.update("sample", "PermissionRequest", ASK, "blocked")
+    emit_state.update("sample", "PreToolUse", dict(SHELL, tool_use_id="shell"), "working")
+    emit_state.update("sample", "PostToolUse", {"tool_use_id": "question"}, "working")
+    doc = emit_state.update("sample", "Notification", ECHO, "blocked")
+    assert (doc["gates"], doc["question"], emit_state.aggregate(doc)) == ({}, None, "working")
+
+
+def test_a_permission_prompt_after_the_turn_ended_opens_a_gate():
+    doc = emit_state.apply_event(emit_state.blank_state(), "PermissionRequest", ASK, "blocked")
+    doc = emit_state.apply_event(doc, "Stop", {}, "idle")
+    doc = emit_state.apply_event(doc, "PreToolUse", dict(SHELL, tool_use_id="shell"), "working")
+    doc = emit_state.apply_event(doc, "Notification", ECHO, "blocked")
+    assert list(doc["gates"]) == ["shell"]
+    assert emit_state.aggregate(doc) == "blocked"
+
+
+def test_a_notification_with_no_request_still_opens_a_gate():
+    doc = emit_state.apply_event(concurrent_tools(), "Notification", ECHO, "blocked")
+    assert list(doc["gates"]) == ["shell"]
+    assert emit_state.aggregate(doc) == "blocked"
+
+
+def test_answering_one_of_two_prompts_keeps_the_other():
+    doc = emit_state.apply_event(concurrent_tools(), "PermissionRequest", ASK, "blocked")
+    doc = emit_state.apply_event(doc, "PermissionRequest", SHELL, "blocked")
+    assert list(doc["gates"]) == ["question", "shell"]
+    doc = emit_state.apply_event(doc, "PostToolUse", {"tool_use_id": "shell"}, "working")
+    assert list(doc["gates"]) == ["question"]
+    assert doc["question"] == emit_state.question_from(ASK)
+    assert emit_state.aggregate(doc) == "blocked"
+
+
+def test_the_newest_matching_input_wins_among_calls_to_the_same_tool(tmp_path, monkeypatch):
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path))
+    request = {"tool_name": "Bash", "tool_input": {"command": "pwd", "description": "directory"}}
+    for key in ("first", "second"):
+        emit_state.update("sample", "PreToolUse", dict(request, tool_use_id=key, agent_id=key), "working")
+    emit_state.update("sample", "PreToolUse", dict(SHELL, tool_use_id="other"), "working")
+    reordered = dict(request, tool_input={"description": "directory", "command": "pwd"})
+    doc = emit_state.update("sample", "PermissionRequest", reordered, "blocked")
+    assert doc["gate_agents"] == {"second": "second"}
+
+
+def held_repl_question(tmp_path, monkeypatch):
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(emit_state, "TASK_LISTS_DIR", str(tmp_path / "tasks"))
+    transcript = tmp_path / "sample.jsonl"
+    transcript.write_text("")
+    outer = {"session_id": "sample", "tool_name": "REPL", "tool_use_id": "outer",
+             "transcript_path": str(transcript)}
+    emit_state.update("sample", "Stop", {"background_tasks": [{"type": "monitor", "description": "watch"}]}, "idle")
+    emit_state.update("sample", "UserPromptSubmit", {}, "working")
+    emit_state.update("sample", "PreToolUse", outer, "working")
+    emit_state.update("sample", "PreToolUse", dict(ASK, tool_use_id="inner"), "working")
+    emit_state.update("sample", "PermissionRequest", ASK, "blocked")
+    emit_state.mark_question_sent("sample", "sent")
+    held = emit_state.update("sample", "PostToolUse", outer, "working")
+    assert list(held["gates"]) == ["inner"]
+    return outer, held
+
+
+def append_interrupt(payload):
+    from datetime import datetime, timezone
+
+    entry = {"type": "user", "timestamp": datetime.now(timezone.utc).isoformat(), "isSidechain": False,
+             "message": {"role": "user", "content": [
+                 {"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
+    with open(payload["transcript_path"], "a") as transcript:
+        transcript.write(json.dumps(entry) + "\n")
+
+
+def test_only_changed_claude_gates_with_a_transcript_and_pid_start_a_watcher(tmp_path, monkeypatch):
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(emit_state, "ENDPOINT", str(tmp_path / "absent"))
+    monkeypatch.setattr(emit_state, "nested_agent", lambda *args: False)
+    monkeypatch.setattr(emit_state, "find_tty", lambda: "tty")
+    monkeypatch.setattr(emit_state, "agent_pid", lambda *args: 123)
+    monkeypatch.setattr(emit_state, "in_front", lambda pid: True)
+    monkeypatch.setattr(emit_state, "publish_to_tty", lambda *args: None)
+    watchers = []
+    monkeypatch.setattr(emit_state, "leave_watcher", lambda *args: watchers.append(args))
+    session = {"session_id": "sample", "transcript_path": str(tmp_path / "sample.jsonl")}
+
+    def hook(event, payload):
+        monkeypatch.setattr(sys, "argv", ["emit-state.py", event])
+        monkeypatch.setattr(emit_state, "read_payload", lambda: {**session, **payload})
+        emit_state.main()
+
+    hook("UserPromptSubmit", {})
+    hook("PreToolUse", dict(ASK, tool_use_id="question"))
+    assert not watchers
+    hook("PermissionRequest", ASK)
+    hook("Notification", {"notification_type": "permission_prompt"})
+    hook("PermissionRequest", ASK)
+    hook("PermissionRequest", dict(SHELL, tool_use_id="repl_bash"))
+    hook("Stop", {})
+    assert emit_state.read_state("sample")["gates"] == {}
+    hook("PermissionRequest", dict(SHELL, tool_use_id="missing", transcript_path=None))
+    monkeypatch.setattr(emit_state, "agent_pid", lambda *args: None)
+    hook("PermissionRequest", dict(SHELL, tool_use_id="no-pid"))
+    assert [list(doc["gates"]) for doc, *_ in watchers] == [["question"], ["question", "repl_bash"]]
+    for doc, payload, tty, pid in watchers:
+        assert doc["turn_started"] == emit_state.read_state("sample")["turn_started"]
+        assert payload["transcript_path"] == session["transcript_path"]
+        assert (tty, pid) == ("tty", 123)
+
+
+def test_the_watcher_for_the_remaining_question_publishes_once_with_the_current_front(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    both = emit_state.update("sample", "PermissionRequest", dict(SHELL, tool_use_id="other"), "blocked")
+    assert set(both["gates"]) == {"inner", "other"}
+    answer = {**outer, **SHELL, "tool_use_id": "other"}
+    monkeypatch.setattr(emit_state, "ENDPOINT", str(tmp_path / "absent"))
+    monkeypatch.setattr(emit_state, "nested_agent", lambda *args: False)
+    monkeypatch.setattr(emit_state, "find_tty", lambda: "tty")
+    monkeypatch.setattr(emit_state, "agent_pid", lambda *args: 123)
+    monkeypatch.setattr(emit_state, "in_front", lambda pid: True)
+    monkeypatch.setattr(sys, "argv", ["emit-state.py", "PostToolUse"])
+    monkeypatch.setattr(emit_state, "read_payload", lambda: answer)
+    watchers, states = [], []
+    monkeypatch.setattr(emit_state, "leave_watcher", lambda *args: watchers.append(args))
+
+    def record(value, tty, name):
+        if name == "claudeState":
+            states.append(json.loads(value))
+
+    monkeypatch.setattr(emit_state, "emit", record)
+    emit_state.main()
+    assert len(watchers) == 1
+    assert watchers[0][0]["gates"] == held["gates"]
+    assert [(s["state"], s["front"]) for s in states] == [("blocked", True)]
+
+    def dismiss():
+        assert not Path(outer["transcript_path"]).read_bytes()
+        monkeypatch.setattr(emit_state, "in_front", lambda pid: False)
+        append_interrupt(outer)
+        return "transcript"
+
+    emit_state.watch_prompt(*watchers[0], dismiss)
+    assert emit_state.aggregate(emit_state.read_state("sample")) == "idle"
+    assert [(s["state"], s["front"]) for s in states] == [("blocked", True), ("idle", False)]
+
+
+def test_the_watcher_reads_the_tail_only_at_start_and_on_transcript_writes(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    reads, writes = [], []
+    tail = emit_state._transcript_tail
+
+    def read(path):
+        reads.append(path)
+        return tail(path)
+
+    monkeypatch.setattr(emit_state, "_transcript_tail", read)
+    monkeypatch.setattr(emit_state, "emit", lambda value, tty, name: writes.append(name))
+    sources = iter(["state", "state", "transcript"])
+
+    def wake():
+        assert reads == [outer["transcript_path"]]
+        source = next(sources)
+        if source == "transcript":
+            append_interrupt(outer)
+        else:
+            emit_state.write_state("another", emit_state.blank_state())
+        return source
+
+    emit_state.watch_prompt(held, outer, "tty", 123, wake)
+    assert reads == [outer["transcript_path"]] * 2
+    assert writes == ["claudeQuestion", "claudeState"]
+    assert emit_state.aggregate(emit_state.read_state("sample")) == "idle"
+
+
+def test_the_watcher_clears_an_esc_once_even_when_the_recheck_also_reads_it(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    writes = []
+    monkeypatch.setattr(emit_state, "emit", lambda value, tty, name: writes.append((name, value)))
+
+    def wake():
+        assert not Path(outer["transcript_path"]).read_bytes()
+        append_interrupt(outer)
+        return "transcript"
+
+    emit_state.watch_prompt(held, outer, "tty", 123, wake)
+    emit_state.recheck(held, outer, "tty", 123, True)
+    assert emit_state.aggregate(emit_state.read_state("sample")) == "idle"
+    assert [name for name, value in writes] == ["claudeQuestion", "claudeState"]
+    assert writes[0][1] == ""
+    assert json.loads(writes[1][1])["state"] == "idle"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac hook watches vnode and process events")
+def test_an_esc_already_on_disk_when_the_watcher_registers_needs_no_later_write(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    append_interrupt(outer)
+    monkeypatch.setattr(emit_state, "emit", lambda *args: None)
+    check = emit_state.watch_prompt
+
+    def initial_check(doc, payload, tty, pid, wake):
+        check(doc, payload, tty, pid, lambda: pytest.fail("waited after Esc"))
+
+    monkeypatch.setattr(emit_state, "watch_prompt", initial_check)
+    emit_state.watch_gate(held, outer, "tty", os.getpid())
+    assert emit_state.aggregate(emit_state.read_state("sample")) == "idle"
+
+
+@pytest.mark.parametrize("end", ["exit", "turn", "gate", "answer", "document", "lock"])
+def test_the_watcher_ignores_an_old_interrupt_and_yields_to_the_session(tmp_path, monkeypatch, end):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    path = Path(emit_state._state_path("sample"))
+    monkeypatch.setattr(emit_state, "publish_to_tty", lambda *args, **kwargs: pytest.fail("unexpected publish"))
+    Path(outer["transcript_path"]).write_text(json.dumps({
+        "type": "user", "timestamp": "2000-01-01T00:00:00Z",
+        "message": {"content": "[Request interrupted by user for tool use]"}}))
+    wakes = []
+
+    def wake():
+        assert not wakes
+        assert emit_state.aggregate(emit_state.read_state("sample")) == "blocked"
+        if end == "turn":
+            emit_state.write_state("sample", dict(held, turn_started=held["turn_started"] + 1))
+        elif end == "gate":
+            emit_state.update("sample", "PermissionRequest", dict(SHELL, tool_use_id="new"), "blocked")
+        elif end == "answer":
+            emit_state.update("sample", "PostToolUse", {"tool_use_id": "inner"}, "working")
+        elif end == "document":
+            path.unlink()
+        elif end == "lock":
+            Path(str(path) + ".lock").unlink()
+        wakes.append(emit_state.read_state("sample"))
+        return "exit" if end == "exit" else "state"
+
+    emit_state.watch_prompt(held, outer, "tty", 123, wake)
+    assert wakes == [emit_state.read_state("sample")]
+    assert path.exists() == (end != "document")
+    assert Path(str(path) + ".lock").exists() == (end != "lock")
+
+
+def test_a_recheck_folds_an_esc_filed_after_the_repl_ends(tmp_path, monkeypatch):
+    import fcntl
+    import threading
+
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    written = []
+
+    def dismiss():
+        time.sleep(0.5)
+        with open(emit_state._state_path("sample") + ".lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        written.append(time.monotonic())
+        append_interrupt(outer)
+
+    leader, follower = os.openpty()
+    writer = threading.Thread(target=dismiss)
+    writer.start()
+    try:
+        emit_state.recheck(held, outer, os.ttyname(follower), None, None)
+        returned = time.monotonic()
+        os.set_blocking(leader, False)
+        data = b""
+        try:
+            while chunk := os.read(leader, 65536):
+                data += chunk
+        except BlockingIOError:
+            pass
+    finally:
+        writer.join(timeout=2)
+        os.close(leader)
+        os.close(follower)
+    assert not writer.is_alive()
+    assert len(written) == 1 and 0 <= returned - written[0] < 1
+    doc = emit_state.read_state("sample")
+    assert (doc["gates"], doc["asks"], doc["question"], doc["question_sent"]) == ({}, {}, None, None)
+    assert doc["parent_active"] is False
+    assert (doc["running"], doc["tool_calls"]) == ({}, {})
+    assert doc["background"] == [{"type": "monitor", "description": "watch"}]
+    question, state = SET_VAR.findall(data)
+    assert question == (b"claudeQuestion", b"")
+    assert state[0] == b"claudeState"
+    assert json.loads(base64.b64decode(state[1]))["state"] == "idle"
+
+
+def test_a_recheck_that_finds_nothing_leaves_the_question(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    monkeypatch.setattr(emit_state, "RECHECK_SECONDS", 0.5)
+    path = Path(emit_state._state_path("sample"))
+    before = path.read_bytes()
+    start = time.monotonic()
+    emit_state.recheck(held, outer, os.devnull, None, None)
+    assert 0.5 <= time.monotonic() - start < 1.0
+    assert path.read_bytes() == before
+    assert emit_state.read_state("sample") == held
+
+
+def test_a_recheck_yields_to_a_newer_event(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    newer = emit_state.update("sample", "PermissionRequest", dict(SHELL, tool_use_id="other"), "blocked")
+    assert list(newer["gates"]) == ["inner", "other"]
+    append_interrupt(outer)
+    emit_state.recheck(held, outer, os.devnull, None, None)
+    assert emit_state.read_state("sample") == newer
+
+
+def test_only_a_repl_end_with_a_question_open_leaves_a_recheck():
+    outer = {"tool_name": "REPL", "tool_use_id": "outer"}
+    decide = emit_state.needs_recheck
+    assert decide("claude", "PostToolUse", outer, {"inner": 1}) is True
+    assert decide("claude", "PostToolUse", outer, {emit_state.UNKEYED: 1}) is False
+    assert decide("claude", "PostToolUse", outer, {"outer": 1}) is False
+    assert decide("claude", "PostToolUse", outer, {}) is False
+    assert decide("claude", "PostToolUse", SHELL, {"inner": 1}) is False
+    assert decide("claude", "PreToolUse", outer, {"inner": 1}) is False
+    assert decide("codex", "PostToolUse", outer, {"inner": 1}) is False
+    assert decide("omp", "PostToolUse", outer, {"inner": 1}) is False
+
+
+def test_a_recheck_closes_only_the_tool_with_a_result(tmp_path, monkeypatch):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    held = emit_state.update("sample", "PermissionRequest", dict(SHELL, tool_use_id="other"), "blocked")
+    result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "other"}]}}
+    Path(outer["transcript_path"]).write_text(json.dumps(result) + "\n")
+    watchers = []
+    monkeypatch.setattr(emit_state, "leave_watcher", lambda *args: watchers.append(args))
+    emit_state.recheck(held, outer, os.devnull, 123, True)
+    doc = emit_state.read_state("sample")
+    assert doc["gates"] == {"inner": held["gates"]["inner"]}
+    assert [args[0]["gates"] for args in watchers] == [doc["gates"]]
+    assert doc["question"] == emit_state.question_from(ASK)
+    assert doc["parent_active"] is True
 
 
 def test_a_permission_notification_for_a_tool_that_already_ran_opens_no_gate():
@@ -1303,22 +1776,77 @@ CODEX_SESSION = "01a135bf-0000-7000-8000-00000000c0de"
 
 
 def _rollout(tmp_path, *turns):
-    """A Codex rollout holding one turn_context line per (turn id, reviewer, approval policy)."""
+    """A Codex rollout holding one line per (turn id, reviewer, approval policy): a turn_context, or for a turn id of
+    None the thread_settings_applied event Codex writes when the settings change in the middle of a turn."""
+    def line(turn, reviewer, policy):
+        settings = {"approvals_reviewer": reviewer, "approval_policy": policy}
+        if turn is None:
+            row = {"type": "event_msg", "payload": {
+                "type": "thread_settings_applied", "thread_id": "th1", "thread_settings": settings}}
+        else:
+            row = {"type": "turn_context", "payload": {"turn_id": turn, **settings}}
+        return json.dumps({"timestamp": "2026-01-01T00:00:00.000Z", **row}, separators=(",", ":")) + "\n"
     path = tmp_path / "rollout.jsonl"
-    path.write_text("".join(json.dumps({"timestamp": "2026-01-01T00:00:00.000Z", "type": "turn_context", "payload": {
-        "turn_id": turn, "approvals_reviewer": reviewer, "approval_policy": policy}}, separators=(",", ":")) + "\n"
-        for turn, reviewer, policy in turns))
+    path.write_text("".join(line(*turn) for turn in turns))
     return str(path)
 
 
 def _codex_gate(tmp_path, rollout, turn="t1", tool="Bash"):
     """The state a Codex session publishes on a PermissionRequest of `turn` for `tool`."""
+    state = _codex_permission(tmp_path, rollout, turn, tool)
+    return state["state"], state.get("question")
+
+
+def _codex_permission(tmp_path, rollout, turn, tool, **fields):
     code, _, written = run_handler(tmp_path, ["PermissionRequest", "--codex"], {
-        "session_id": CODEX_SESSION, "transcript_path": rollout, "turn_id": turn, "tool_name": tool,
+        "session_id": CODEX_SESSION, "transcript_path": rollout, "turn_id": turn, "tool_name": tool, **fields,
         "tool_input": {"command": "python3 probe.py", "description": "Allow a probe"}})
     assert code == 0
     [state] = [json.loads(value) for name, value in written if name == "codexState"]
-    return state["state"], state.get("question")
+    return state
+
+
+@pytest.mark.parametrize("reviewer,policy,tool,expected", [
+    ("auto_review", "on-request", "mcp__unity__execute_code", "blocked"),
+    ("auto_review", "on-request", "Bash", "working"),
+    ("auto_review", "never", "mcp__unity__execute_code", "working"),
+    ("user", "on-request", "mcp__unity__execute_code", "blocked"),
+    (None, "on-request", "mcp__unity__execute_code", "blocked"),
+    ("unreadable", "on-request", "mcp__unity__execute_code", "blocked"),
+])
+def test_only_auto_review_of_a_non_shell_tool_marks_the_gate(tmp_path, reviewer, policy, tool, expected):
+    rollout = str(tmp_path / "gone.jsonl") if reviewer == "unreadable" else _rollout(tmp_path, ("t1", reviewer, policy))
+    state = _codex_permission(tmp_path, rollout, "t1", tool)
+    assert state["state"] == expected
+    if reviewer == "auto_review" and expected == "blocked":
+        if state.get("detail"):
+            filed = tmp_path / ".claude" / "agents-sidebar-subagents" / f"{CODEX_SESSION}.published"
+            state = json.loads(filed.read_text())
+        assert state["question"]["tool"] == tool
+        assert state.get("under_review") is True
+    else:
+        assert "under_review" not in state
+
+
+def test_a_persons_gate_among_reviewed_gates_waits_at_once(tmp_path):
+    rollout = _rollout(tmp_path, ("t1", "user", "on-request"))
+    first = _codex_permission(tmp_path, rollout, "t1", "mcp__desk__open_app", tool_use_id="desk")
+    assert first["state"] == "blocked"
+    rollout = _rollout(tmp_path, ("t1", "user", "on-request"), (None, "auto_review", "on-request"))
+    both = _codex_permission(tmp_path, rollout, "t1", "mcp__unity__execute_code", tool_use_id="unity")
+    assert both["state"] == "blocked"
+    assert "under_review" not in both
+    code, _, written = run_handler(tmp_path, ["PostToolUse", "--codex"], {
+        "session_id": CODEX_SESSION, "tool_use_id": "desk"})
+    assert code == 0
+    [remaining] = [json.loads(value) for name, value in written if name == "codexState"]
+    assert remaining.get("under_review") is True
+
+
+def _gate_in_its_own_session(case, *turns, turn="t1", tool="Bash"):
+    """The state a PermissionRequest publishes in a session with no gate already open, over a rollout of `turns`."""
+    case.mkdir()
+    return _codex_gate(case, _rollout(case, *turns), turn=turn, tool=tool)[0]
 
 
 def test_a_codex_command_its_own_reviewer_rules_on_does_not_wait_on_you(tmp_path):
@@ -1335,8 +1863,29 @@ def test_only_a_command_is_known_to_go_to_codex_s_reviewer(tmp_path):
     assert emit_state.codex_asks_a_person({"transcript_path": reviewed, "turn_id": "t1"}) is True
 
 
+def test_a_codex_request_under_a_policy_that_never_asks_does_not_wait_on_you(tmp_path):
+    """Under approval_policy never Codex asks nobody: a call that needs approval fails with "approval policy is
+    never". It fires PermissionRequest for an MCP tool all the same, and the card said WAITING, with Yes and No,
+    until the next tool started."""
+    for reviewer in ("user", "auto_review"):
+        never = _rollout(tmp_path, ("t1", reviewer, "never"))
+        for tool in ("Bash", "mcp__unity__execute_code", "mcp__desk__open_app"):
+            assert _codex_gate(tmp_path, never, tool=tool) == ("working", None), (reviewer, tool)
+
+
+def test_settings_changed_inside_a_turn_rule_its_later_requests(tmp_path):
+    """Codex applies a settings change at once, mid-turn, and records it only as thread_settings_applied: the
+    turn's own turn_context keeps the settings it started with."""
+    gate = lambda name, *turns, **asked: _gate_in_its_own_session(tmp_path / name, *turns, **asked)
+    assert gate("to-you", ("t1", "auto_review", "on-request"), (None, "user", "on-request")) == "blocked"
+    assert gate("to-never", ("t1", "user", "on-request"), (None, "user", "never"),
+                tool="mcp__unity__execute_code") == "working"
+    assert gate("next-turn", ("t1", "user", "on-request"), (None, "user", "never"), ("t2", "user", "on-request"),
+                turn="t2", tool="mcp__unity__execute_code") == "blocked"
+
+
 def test_a_codex_request_with_any_other_reviewer_waits_on_you(tmp_path):
-    for reviewer, policy in (("user", "never"), ("guardian_subagent", "on-request"), (None, "on-request")):
+    for reviewer, policy in (("guardian_subagent", "on-request"), (None, "on-request")):
         assert _codex_gate(tmp_path, _rollout(tmp_path, ("t1", reviewer, policy)))[0] == "blocked", reviewer
 
 
@@ -1348,6 +1897,9 @@ def test_a_codex_request_whose_turn_cannot_be_read_waits_on_you(tmp_path):
     """Nothing says who rules on it, so the card asks: a badge missing while Codex waits is the worse error."""
     assert _codex_gate(tmp_path, str(tmp_path / "gone.jsonl"))[0] == "blocked"
     assert _codex_gate(tmp_path, _rollout(tmp_path, ("t0", "auto_review", "on-request")))[0] == "blocked"
+    # The turn's own context is missing, so a settings change cannot be placed after it.
+    assert _gate_in_its_own_session(tmp_path / "unplaced", ("t0", "user", "on-request"), (None, "user", "never"),
+                                    tool="mcp__unity__execute_code") == "blocked"
 
 
 def test_a_codex_request_is_read_by_its_own_turn_s_reviewer(tmp_path):
@@ -1813,8 +2365,8 @@ def test_only_the_start_of_a_codex_conversation_is_handed_the_memory_index(tmp_p
 
 
 def test_a_stop_failure_is_filed_with_its_error_and_kept_by_later_events(tmp_path, monkeypatch):
-    """The daemon ends the API fallback on billing_error or authentication_failed, read from here on its
-    own clock, so the filed failure outlives the next prompt; what is said on the card does not."""
+    """The filed failure stays in the record through later events, the next prompt included; the card's
+    line, worked out from it, does not outlive that prompt."""
     monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path))
     emit_state.update("s-7", "UserPromptSubmit", {}, "working")
     filed = emit_state.update("s-7", "StopFailure", {"error": "billing_error"}, "idle")["stop_failure"]
@@ -1856,40 +2408,3 @@ def test_stop_failure_reaches_the_handler():
         "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks-handlers/emit-state.py StopFailure"}]}]
 
 
-ON_API = "This session now runs on API credits; claude.ai connectors and Remote Control are unavailable until it returns to the subscription."
-BACK = "This session is back on its subscription; claude.ai connectors and Remote Control work again."
-
-
-def test_the_api_line_comes_once_per_flip():
-    on = {"phase": "on", "flips": 1}
-    assert emit_state.api_context(on, None) == (ON_API, 1), "a session that has heard nothing hears it"
-    assert emit_state.api_context(on, 1) == (None, 1), "once"
-    assert emit_state.api_context({"phase": "off", "flips": 2}, 1) == (BACK, 2)
-    assert emit_state.api_context({"phase": "leaving", "flips": 1}, 1) == (None, 1), "leaving is still on credits"
-    assert emit_state.api_context({"phase": "entering", "flips": 2}, 2) == (None, 2)
-
-
-def test_a_session_that_starts_on_the_subscription_hears_nothing_of_earlier_flips():
-    assert emit_state.api_context({"phase": "off", "flips": 4}, None) == (None, 4)
-
-
-def test_no_record_says_nothing():
-    assert emit_state.api_context(None, None) == (None, None)
-    assert emit_state.api_context(None, 3) == (None, 3)
-
-
-def test_a_prompt_hears_the_api_line_once_and_a_subagent_never(tmp_path):
-    record = tmp_path / ".claude" / "agents-sidebar-status" / "api-fallback.json"
-    record.parent.mkdir(parents=True)
-    record.write_text(json.dumps({"phase": "on", "flips": 1}))
-    said = lambda out: json.loads(out).get("hookSpecificOutput", {}).get("additionalContext") or ""
-    payload = {"session_id": "s-3", "prompt": "go"}
-    _, out, _ = run_handler(tmp_path, ["UserPromptSubmit"], dict(payload, agent_id="agent-1"))
-    assert ON_API not in said(out), "a subagent"
-    _, out, _ = run_handler(tmp_path, ["UserPromptSubmit"], payload)
-    assert said(out) == ON_API
-    _, out, _ = run_handler(tmp_path, ["UserPromptSubmit"], payload)
-    assert ON_API not in said(out)
-    record.write_text(json.dumps({"phase": "off", "flips": 2}))
-    _, out, _ = run_handler(tmp_path, ["UserPromptSubmit"], payload)
-    assert said(out) == BACK

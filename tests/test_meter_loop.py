@@ -165,7 +165,7 @@ def test_switching_through_the_meters_refuses_a_dead_target_and_says_so(world, t
     meters = AccountMeters(world["store"], SCRATCH_SERVICE, (SCRATCH_SERVICE, world["live"]),
                            world["claude_json"], claude_dir=str(claude_dir))
     with pytest.raises(SwitchRefused, match="log in to home again"):
-        meters.switch(other, now=1000)
+        meters.switch(other, now=1000, check=lambda: None)
     assert load_store(world["store"])[1]["needsLogin"] is True
 
 
@@ -324,7 +324,7 @@ def test_a_switch_stopped_by_an_unreadable_refresh_reply_asks_for_a_login(world,
     meters = AccountMeters(world["store"], SCRATCH_SERVICE, (SCRATCH_SERVICE, world["live"]),
                            world["claude_json"], claude_dir=str(claude_dir))
     with pytest.raises(SwitchRefused, match=f"it is kept in pending/{home}.reply and home needs a login$"):
-        meters.switch(home, now=1000)
+        meters.switch(home, now=1000, check=lambda: None)
     assert load_store(world["store"])[1]["needsLogin"] is True
 
 

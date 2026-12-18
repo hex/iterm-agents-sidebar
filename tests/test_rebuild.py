@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iterm_fakes  # noqa: E402
-from iterm_fakes import Api, Colour  # noqa: E402
+from iterm_fakes import Api, Colour, TakesKeys  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "sidebar", Path(__file__).resolve().parent.parent / "sidebar.py")
@@ -55,6 +55,9 @@ class NoWindows:
 
 
 class Quiet:
+    def __init__(self):
+        self.typed_shots = {}
+
     def broadcast(self, frame):
         pass
 
@@ -123,7 +126,7 @@ def test_rebuilds_asked_for_during_a_rebuild_fold_into_one_more(monkeypatch):
     assert len(readings) == 2
 
 
-class Session:
+class Session(TakesKeys):
     """A session whose variable reads each take a turn of the loop, so the
     test can see whether they were issued together or one after another."""
     in_flight = 0
@@ -350,7 +353,8 @@ def test_an_omp_pane_inside_tmux_is_on_the_terminal_tmux_gave_it(monkeypatch):
     seen = []
     b = bridge(monkeypatch, [])
     monkeypatch.setattr(sidebar, "read_system", lambda: (
-        ({}, {}, {}, {}), {72: {"tty": "ttys011", "path": "/Users/x/atlas"}}, {}, {}, {}, {}))
+        ({}, {}, {}, {}), {72: {"tty": "ttys011", "path": "/Users/x/atlas", "server": 1111,
+                                "socket": "/private/tmp/scratch-tmux/default"}}, {}, {}, {}, {}))
     monkeypatch.setattr(sidebar.omp, "read_session",
                         lambda _, tty: seen.append(tty) or {"model": None, "effort": None,
                                                             "context": None, "cost": None, "doing": None, "jobs": [], "agents": []})
@@ -396,7 +400,8 @@ def test_each_row_is_on_the_terminal_a_script_in_its_pane_runs_on(monkeypatch):
     drives is on tmux's terminal for it, not the one iTerm2 names."""
     b = bridge(monkeypatch, [])
     monkeypatch.setattr(sidebar, "read_system", lambda: (
-        ({}, {}, {}, {}), {72: {"tty": "ttys011", "path": "/Users/x/atlas"}}, {}, {}, {}, {}))
+        ({}, {}, {}, {}), {72: {"tty": "ttys011", "path": "/Users/x/atlas", "server": 1111,
+                                "socket": "/private/tmp/scratch-tmux/default"}}, {}, {}, {}, {}))
     terminals = []
     for pane in (PaneOnATerminal(), TmuxPaneOnATerminal(), Session()):
         b.app = one_session(pane)
@@ -748,18 +753,18 @@ def test_the_refresh_button_asks_the_mirror_for_a_release_too(monkeypatch):
     been told a release is out. The reload button's account read now also
     checks the mirror, and the reloaded page sees the offer at once."""
     class Meters:
-        def read_now(self, now):
+        def read_now(self, now, check):
             return {"accounts": []}
     b = sidebar.Bridge(None, Quiet(), Meters())
     b.latest = {"groups": []}
     monkeypatch.setattr(sidebar.update, "origin", lambda here: "https://example.com/mirror.git")
     monkeypatch.setattr(sidebar.update, "check", lambda mirror: "2027.01.1")
     monkeypatch.setattr(sidebar, "version", lambda: "2026.09.28")
-    b.account_op("read", {})
+    b.account_op("read", {}, lambda: None)
     assert b.update == "2027.01.1"
     assert b.latest["update"] == "2027.01.1"
     monkeypatch.setattr(sidebar.update, "check", lambda mirror: None)
-    b.account_op("read", {})
+    b.account_op("read", {}, lambda: None)
     assert b.update is None and "update" not in b.latest
 
 
@@ -855,6 +860,88 @@ class CodexAsking(Session):
         return None
 
 
+class CodexReview(CodexAsking):
+    question = {"tool": "mcp__unity__execute_code", "summary": "Run code", "id": "a" * 32}
+    reviewing = True
+    open_gate = True
+
+    async def async_get_variable(self, name):
+        value = await super().async_get_variable(name)
+        if name != "user.codexState":
+            return value
+        state = json.loads(value)
+        state["question"] = self.question
+        state["ts"] = ASKED_AT + 5
+        if not self.open_gate:
+            state.update(state="working", question=None, blocked_since=None)
+        elif self.reviewing:
+            state["under_review"] = True
+        return json.dumps(state)
+
+
+def review_card(monkeypatch):
+    b = bridge(monkeypatch, [])
+    pane = CodexReview()
+    b.app = one_session(pane)
+    b.marks.swept = True
+    b.tab_colours.adopted = True
+    alerts = []
+    b.alert = lambda decisions, settings: alerts.extend(decisions)
+    sidebar.SETTINGS_FILE.write_text(json.dumps({"sound": True, "sound_blocked": True,
+                                                "notify": True, "notify_blocked": True}))
+
+    def at(seconds):
+        monkeypatch.setattr(time, "time", lambda: ASKED_AT + seconds)
+        asyncio.run(b._rebuild_once())
+        [row] = [row for group in b.latest["groups"] for row in group["rows"]]
+        return row
+    return pane, at, alerts
+
+
+def test_codex_review_waits_from_the_gate_time_until_twelve_seconds(monkeypatch):
+    pane, at, alerts = review_card(monkeypatch)
+    held = at(11)
+    assert held["state"] == "working"
+    assert "question" not in held and "blocked_since" not in held
+    waiting = at(12)
+    assert (waiting["state"], waiting["blocked_since"], waiting["question"]) == ("blocked", ASKED_AT, pane.question)
+    assert alerts == [("sound", "s7", "blocked"), ("notify", "s7", "blocked")]
+
+
+def test_codex_review_stamped_ahead_of_the_daemon_clock_waits_immediately(monkeypatch):
+    pane, at, alerts = review_card(monkeypatch)
+    pane.open_gate = False
+    at(-6)
+    pane.open_gate = True
+    waiting = at(-5)
+    assert waiting["state"] == "blocked"
+    assert (waiting["blocked_since"], waiting["question"]) == (ASKED_AT, pane.question)
+    assert alerts == [("sound", "s7", "blocked"), ("notify", "s7", "blocked")]
+
+
+def test_codex_review_hold_includes_the_instant_the_gate_opens(monkeypatch):
+    _, at, _ = review_card(monkeypatch)
+    assert at(0)["state"] == "working"
+
+
+def test_codex_gate_without_review_waits_immediately(monkeypatch):
+    pane, at, _ = review_card(monkeypatch)
+    pane.reviewing = False
+    assert at(0)["state"] == "blocked"
+
+
+def test_codex_review_that_finishes_in_time_never_alerts(monkeypatch):
+    pane, at, alerts = review_card(monkeypatch)
+    pane.open_gate = False
+    before = at(0)
+    pane.open_gate = True
+    during = at(8)
+    pane.open_gate = False
+    after = at(13)
+    assert alerts == []
+    assert [row["state"] for row in (before, during, after)] == ["working"] * 3
+
+
 def test_a_codex_card_stops_waiting_once_its_approved_command_runs(monkeypatch):
     """Seen 2026-09-29: the card read WAITING from the approval until Codex's
     next tool, since no hook fires when a prompt is answered."""
@@ -877,7 +964,7 @@ class CodexAskingAtAGate(CodexAsking):
         value = await super().async_get_variable(name)
         return json.dumps(dict(json.loads(value), question=dict(GATED, id="f" * 32))) if name == "user.codexState" else value
 
-    async def async_send_text(self, text):
+    async def async_send_text(self, text, suppress_broadcast=False):
         self.typed.append(text)
 
 
@@ -896,7 +983,7 @@ def test_a_stale_click_on_a_codex_card_is_not_typed_once_its_approved_command_ru
     [row] = [row for group in b.latest["groups"] for row in group["rows"]]
     assert (row["state"], row["question"]["id"]) == ("working", "f" * 32)
     click = json.dumps({"gate": "yes", "id": "f" * 32})
-    asyncio.run(b.act("s7", "answer", click))
+    asyncio.run(b.act("s7", "answer", click, sidebar.FROM_MAC))
     assert pane.typed == []
     assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == f"answer refused s7 {click!r}"
 
@@ -918,7 +1005,12 @@ async def rebuilds_after(readings, act, settle=0.3):
 
 
 async def watching(b, directory):
-    task = asyncio.ensure_future(b.watch_filed_state(directory))
+    # As main() does: the stamps, then the daemon's first rebuild, then the watch. A fresh Bridge's first
+    # rebuild carries one-time costs (0.14 s alone, 0.88 s under taskpolicy -b, measured 2026-12-18), and a
+    # watch that has to run it answers the next filing only after it ends.
+    filed = sidebar.filed_stamps(directory)
+    await b.rebuild()
+    task = asyncio.ensure_future(b.watch_filed_state(directory, filed=filed))
     await asyncio.sleep(0.05)
     return task
 
@@ -934,6 +1026,35 @@ async def test_a_state_filed_where_no_terminal_carries_it_is_read_at_once(monkey
         assert await rebuilds_after(readings, lambda: file_state(directory, "codex-new", "1")) == 1
         assert await rebuilds_after(readings, lambda: file_state(directory, "codex-new", "22")) == 1
     finally:
+        task.cancel()
+
+
+async def test_a_filing_seen_by_the_watchers_first_scan_triggers_a_rebuild(monkeypatch, tmp_path):
+    """The rename lands after kqueue registration but before the worker lists the directory."""
+    readings = []
+    directory = str(tmp_path / "states")
+    stamps = sidebar.filed_stamps
+    scanning = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def scan(path):
+        if not release.is_set():
+            loop.call_soon_threadsafe(scanning.set)
+            release.wait()
+        return stamps(path)
+
+    def publish():
+        file_state(directory, "codex-new", "1")
+        release.set()
+
+    monkeypatch.setattr(sidebar, "filed_stamps", scan)
+    task = asyncio.create_task(bridge(monkeypatch, readings).watch_filed_state(directory))
+    try:
+        await asyncio.wait_for(scanning.wait(), 0.3)
+        assert await rebuilds_after(readings, publish) == 1
+    finally:
+        release.set()
         task.cancel()
 
 
@@ -1095,6 +1216,7 @@ class OmpPaneRetitled(OmpSession):
 
 class Frames:
     def __init__(self):
+        self.typed_shots = {}
         self.sent = []
 
     def broadcast(self, frame):
@@ -1128,6 +1250,81 @@ def in_front(app, pane):
     return app
 
 
+@pytest.mark.parametrize("active, expected", [(True, "s3"), (False, None), (None, None)])
+def test_stream_and_rebuild_frames_report_only_frontmost_focus(monkeypatch, active, expected):
+    b = bridge(monkeypatch, [])
+    b.server = Frames()
+    pane = OmpPaneRetitled()
+    b.app = in_front(one_session(pane), pane)
+    b.app.app_active = active
+    assert b.frame() == {"groups": [], "focused_session_id": expected}
+    asyncio.run(b.rebuild())
+    assert b.server.sent[-1]["focused_session_id"] == expected
+    b.app.app_active = not active
+    assert b.frame()["focused_session_id"] == (None if active else "s3")
+    b._phone_changed()
+    assert b.server.sent[-1] == b.frame()
+
+
+@pytest.mark.asyncio
+async def test_focus_changes_push_immediately_without_a_rebuild(monkeypatch):
+    from iterm2.api_pb2 import FocusChangedNotification
+
+    readings = []
+    b = bridge(monkeypatch, readings)
+    b.server = Frames()
+    b.app = in_front(b.app, types.SimpleNamespace(session_id="first"))
+    await b.rebuild()
+    [original] = b.server.sent
+    tab = b.app.current_terminal_window.current_tab
+    tab.current_session = types.SimpleNamespace(session_id="second")
+    await b.focus_changed(None, FocusChangedNotification(session="second"))
+    assert b.server.sent[1:] == [{**original, "focused_session_id": "second"}]
+    b.app.app_active = False
+    await b.focus_changed(None, FocusChangedNotification(application_active=False))
+    assert b.server.sent[2:] == [{**original, "focused_session_id": None}]
+    b.app.app_active = True
+    await b.focus_changed(None, FocusChangedNotification(application_active=True))
+    assert b.server.sent[3:] == [{**original, "focused_session_id": "second"}]
+    assert readings == [1]
+
+
+@pytest.mark.asyncio
+async def test_frontmost_change_pushes_even_without_a_current_pane(monkeypatch):
+    from iterm2.api_pb2 import FocusChangedNotification
+
+    b = bridge(monkeypatch, [])
+    b.server = Frames()
+    b.app.app_active = False
+    await b.rebuild()
+    [original] = b.server.sent
+    b.app.app_active = True
+    await b.focus_changed(None, FocusChangedNotification(application_active=True))
+    assert b.server.sent[1:] == [{**original, "focused_session_id": None}]
+
+
+@pytest.mark.asyncio
+async def test_focus_during_rebuild_pushes_the_last_complete_list(monkeypatch):
+    from iterm2.api_pb2 import FocusChangedNotification
+
+    readings = []
+    b = bridge(monkeypatch, readings)
+    b.server = Frames()
+    await b.rebuild()
+    b.latest["partners"] = [{"id": "previous"}]
+    complete = b.frame()
+
+    async def move(*_):
+        in_front(b.app, types.SimpleNamespace(session_id="new"))
+        await b.focus_changed(None, FocusChangedNotification(selected_tab="2"))
+        assert b.server.sent[1:] == [{**complete, "focused_session_id": "new"}]
+
+    monkeypatch.setattr(b, "step_shots", move)
+    await b.rebuild()
+    assert b.server.sent[2:] == [{**complete, "partners": [], "focused_session_id": "new"}]
+    assert readings == [1, 1]
+
+
 def test_a_turn_that_ends_in_front_of_you_is_not_pushed_as_unseen(monkeypatch):
     quiet_finishes()
     b = bridge(monkeypatch, [])
@@ -1159,6 +1356,7 @@ def test_a_turn_that_ends_in_the_key_window_while_iterm2_is_behind_is_pushed_as_
 
 class OmpPaneBroughtForward(OmpPaneRetitled):
     activated = 0
+    tab = None
 
     async def async_activate(self, select_tab, order_window_front):
         self.activated += 1
@@ -1177,7 +1375,7 @@ def test_a_card_clicked_or_brought_forward_loses_its_mark_in_the_next_frame(monk
         pane.title = "π > Fix login"
         asyncio.run(b.rebuild())
         assert sidebar.find_row(b.server.sent[-1], "s3")["unseen"] is True
-        asyncio.run(b.act("s3", verb, None))
+        asyncio.run(b.act("s3", verb, None, sidebar.FROM_MAC))
         assert (verb, pane.activated, len(b.server.sent)) == (verb, 1, 3)
         assert "unseen" not in sidebar.find_row(b.server.sent[-1], "s3")
 
@@ -1359,13 +1557,12 @@ def test_turning_linking_off_ends_an_open_hand_off(monkeypatch, tmp_path):
     assert not (tmp_path / "links" / "a-id" / f"ask-{made['id']}.json").exists()
 
 
-def remoting(monkeypatch, tmp_path, keep=True):
-    """A Bridge over one Claude card (pid 4242, conversation a-id), a Codex card and a shell, with remote control
-    kept after a switch unless `keep` says otherwise, its state files in tmp_path / "sessions"."""
+def remoting(monkeypatch, tmp_path):
+    """A Bridge over one Claude card (pid 4242, conversation a-id), a Codex card and a shell, its Remote Control
+    state files in tmp_path / "sessions"."""
     monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
     monkeypatch.setattr(sidebar.remote, "SESSIONS_DIR", tmp_path / "sessions")
     (tmp_path / "sessions").mkdir()
-    sidebar.save_settings({"keep_remote": keep})
     frame = {"groups": [{"name": "AGENTS", "rows": [
         {"session_id": "p1", "label": "alpha", "state": "idle", "depth": 0},
         {"session_id": "p2", "label": "bravo", "state": "idle", "depth": 0, "provider": "openai"}]},
@@ -1384,7 +1581,6 @@ def remoting(monkeypatch, tmp_path, keep=True):
         return inner
     b.read_sessions = read_sessions
     b.links = sidebar.links.Book(tmp_path / "links")
-    b.keeper = sidebar.remote.Keeper(tmp_path / "links")
     return b
 
 
@@ -1407,36 +1603,6 @@ def test_each_claude_row_says_whether_remote_control_is_on_and_no_other_row_does
     assert remotes(b) == {"p1": None, "p2": None, "p3": None}
 
 
-def test_a_panel_switch_that_drops_remote_control_asks_the_session_back_and_marks_it_reconnecting(monkeypatch, tmp_path):
-    b = remoting(monkeypatch, tmp_path)
-    set_bridge(tmp_path, 4242, "session_01x")
-    asyncio.run(b._rebuild_once())
-    # Stamped when the account work began, before the reading the last rebuild took, as accounts.py stamps it.
-    b.meters.last_switch = {"at": time.time() - 5, "from": "acct-1", "to": "acct-2", "why": None, "auto": False}
-    set_bridge(tmp_path, 4242, None)
-    asyncio.run(b._rebuild_once())
-    assert remotes(b)["p1"] == "reconnecting"
-    asked = json.loads((tmp_path / "links" / "a-id" / "remote-control.json").read_text())
-    assert asked["switch_at"] == b.meters.last_switch["at"]
-    set_bridge(tmp_path, 4242, "session_01z")
-    asyncio.run(b._rebuild_once())
-    assert remotes(b)["p1"] == "on"
-    logged = [line.split(" ", 2)[2] for line in (tmp_path / "daemon.log").read_text().splitlines()]
-    assert logged[-1] == "remote control back on “alpha” after the switch"
-
-
-def test_with_the_setting_off_a_switch_owes_nothing_but_the_mark_still_shows(monkeypatch, tmp_path):
-    b = remoting(monkeypatch, tmp_path, keep=False)
-    set_bridge(tmp_path, 4242, "session_01x")
-    asyncio.run(b._rebuild_once())
-    assert remotes(b)["p1"] == "on"
-    b.meters.last_switch = {"at": time.time(), "from": "acct-1", "to": "acct-2", "why": None, "auto": True}
-    set_bridge(tmp_path, 4242, None)
-    asyncio.run(b._rebuild_once())
-    assert remotes(b)["p1"] is None
-    assert not (tmp_path / "links" / "a-id" / "remote-control.json").exists()
-
-
 def test_the_state_files_are_read_off_the_event_loop(monkeypatch, tmp_path):
     b = remoting(monkeypatch, tmp_path)
     threads = []
@@ -1444,10 +1610,6 @@ def test_the_state_files_are_read_off_the_event_loop(monkeypatch, tmp_path):
     monkeypatch.setattr(sidebar.remote, "read_all", lambda *a: (threads.append(threading.current_thread()), real(*a))[1])
     asyncio.run(b._rebuild_once())
     assert threads and threads[0] is not threading.main_thread()
-
-
-def test_keep_remote_starts_off():
-    assert sidebar.DEFAULT_SETTINGS["keep_remote"] is False
 
 
 def test_a_tmux_server_that_does_not_answer_holds_the_others_up_no_longer_than_its_limit(monkeypatch, tmp_path):
@@ -1461,7 +1623,7 @@ def test_a_tmux_server_that_does_not_answer_holds_the_others_up_no_longer_than_i
             return self.answer
 
     async def connections(_):
-        return [Connection("slow", None), Connection("here", "desk %4 /dev/ttys004 /Users/x/atlas\n")]
+        return [Connection("slow", None), Connection("here", "desk 4242 /private/tmp/scratch-tmux/default %4 /dev/ttys004 /Users/x/atlas\n")]
     b = bridge(monkeypatch, [])
     monkeypatch.setitem(sys.modules, "iterm2", types.SimpleNamespace(async_get_tmux_connections=connections))
     monkeypatch.setattr(sidebar, "TMUX_TABLE_SECONDS", 0.05)
@@ -1469,7 +1631,8 @@ def test_a_tmux_server_that_does_not_answer_holds_the_others_up_no_longer_than_i
     began = time.monotonic()
     tables = asyncio.run(b.read_tmux_tables({"slow", "here"}))
     assert time.monotonic() - began < 1
-    assert tables == {"here": {"host": "desk", "panes": {4: {"tty": "ttys004", "path": "/Users/x/atlas"}}}}
+    assert tables == {"here": {"host": "desk", "server": 4242, "socket": "/private/tmp/scratch-tmux/default",
+                               "panes": {4: {"tty": "ttys004", "path": "/Users/x/atlas"}}}}
     assert (tmp_path / "daemon.log").read_text().split(" ", 2)[2] == (
         "tmux connection 'slow' not read: TimeoutError()\n")
 
@@ -1481,7 +1644,8 @@ def test_a_remote_tmux_pane_does_not_wear_the_local_pane_of_its_number(monkeypat
             return {"tmuxWindowPane": 4, "jobName": "ssh", "path": "/Users/x/elsewhere"}.get(name)
     b = bridge(monkeypatch, [])
     monkeypatch.setattr(sidebar, "read_system", lambda: (
-        ({}, {}, {}, {}), {4: {"job": "claude", "path": "/Users/x/atlas", "tty": "ttys004"}}, {}, {}, {}, {}))
+        ({}, {}, {}, {}), {4: {"job": "claude", "path": "/Users/x/atlas", "tty": "ttys004", "server": 1111,
+                               "socket": "/private/tmp/scratch-tmux/default"}}, {}, {}, {}, {}))
     monkeypatch.setattr(sidebar, "local_host", lambda: "desk")
 
     async def tables(ids):
@@ -1511,7 +1675,7 @@ def remote_session(job="ssh", title="✳ Claude Code", asked=REMOTE_ASKED):
             return {"user.claudeState": json.dumps(REMOTE_STATE), "user.claudeQuestion": json.dumps(asked),
                     "jobName": job, "autoName": title, "path": "/Users/x/atlas", "tty": "/dev/ttys004"}.get(name)
 
-        async def async_send_text(self, text):
+        async def async_send_text(self, text, suppress_broadcast=False):
             self.typed.append(text)
     return RemoteSession()
 
@@ -1583,7 +1747,7 @@ def test_a_remote_question_whose_options_show_previews_is_answered_in_its_pane(m
     assert row["question"] == {"question": "Which one?", "options": ["This", "That"], "multi": False, "more": 0,
                                "preview": True}
     assert row["remote_refusal"] == "a pick beside previews takes Enter"
-    asyncio.run(b.act("s1", "answer", json.dumps({"pick": 2, "question": "Which one?"})))
+    asyncio.run(b.act("s1", "answer", json.dumps({"pick": 2, "question": "Which one?"}), sidebar.FROM_MAC))
     assert pane.typed == []
     assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == (
         "answer refused s1 replies do not reach a remote session yet")
@@ -1835,3 +1999,312 @@ def test_a_stop_that_iterm2_never_answers_still_exits_in_its_bound(monkeypatch, 
         asyncio.run(b.stop())
     assert time.monotonic() - began < 1
     assert capsys.readouterr().out == "sidebar: stopping: tab statuses not taken back within 0.05 s\n"
+
+
+def test_concurrent_stops_share_one_status_cleanup(monkeypatch):
+    b = bridge(monkeypatch, [])
+    taken = []
+    async def clear_all(log):
+        taken.append("all")
+        await asyncio.sleep(0.01)
+    b.status.clear_all = clear_all
+    async def run():
+        await asyncio.wait_for(asyncio.gather(b.stop(), b.stop(), return_exceptions=True), 1)
+    with pytest.raises(SystemExit) as stopped:
+        asyncio.run(run())
+    assert stopped.value.code == 0
+    assert taken == ["all"]
+
+
+def test_restart_executes_once_without_clearing_tab_statuses(monkeypatch, capsys):
+    b = bridge(monkeypatch, [])
+    taken, executed = [], []
+    async def clear_all(log):
+        taken.append("all")
+    b.status.clear_all = clear_all
+    monkeypatch.setattr(os, "execv", lambda executable, argv: executed.append((executable, argv)))
+    async def run():
+        await asyncio.wait_for(asyncio.gather(b.stop_and_restart(), b.stop_and_restart()), 1)
+    asyncio.run(run())
+    assert executed == [(sys.executable, [sys.executable, *sys.argv])]
+    assert taken == []
+    assert capsys.readouterr().out == "sidebar: restarting on the new release\n"
+
+
+def test_failed_restart_exits_instead_of_serving_old_code(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    b = bridge(monkeypatch, [])
+    def fail_exec(*args):
+        raise OSError("exec format error")
+    monkeypatch.setattr(os, "execv", fail_exec)
+    async def run():
+        await asyncio.wait_for(b.stop_and_restart(), 1)
+    with pytest.raises(SystemExit) as stopped:
+        asyncio.run(run())
+    assert stopped.value.code == 1
+    assert capsys.readouterr().out == (
+        "sidebar: restarting on the new release\nsidebar: restart failed: exec format error\n")
+
+
+class ClaudeWaitingOnAGate(Session):
+    """A live Claude held on a Bash permission, two subagents under it, one of them finished."""
+    session_id = "s9"
+    stamp = time.time()
+
+    async def async_get_variable(self, name):
+        if name == "user.claudeState":
+            return json.dumps({"state": "blocked", "pid": os.getpid(), "ts": self.stamp, "session": "c9",
+                               "blocked_since": 1789480900,
+                               "question": {"tool": "Bash", "summary": "npm run migrate", "id": "gate-1"},
+                               "subagents": [{"id": "a1", "type": "Explore", "name": "explorer",
+                                              "model": "claude-opus-5", "since": 1789480000},
+                                             {"id": "a2", "type": "Explore", "name": "indexer",
+                                              "model": "claude-opus-5", "since": 1789479000,
+                                              "ended": 1789480500}]})
+        if name == "path":
+            return "/Users/x/web-shop"
+        return None
+
+
+#: The frame the phone app's decoder test reads: this test keeps it equal to what a rebuild sends.
+PHONE_FRAME = Path(__file__).resolve().parent.parent / "phone-app" / "Tests" / "Fixtures" / "daemon-frame.json"
+
+
+def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch, tmp_path):
+    """The Swift decoder's test decodes phone-app/Tests/Fixtures/daemon-frame.json; this one fails when a rebuild
+    no longer sends that frame, so a change on either side breaks a test. WRITE_PHONE_FRAME=1 writes it afresh."""
+    import accounts
+    import codex
+    stored = [{"id": "acct-1", "alias": "work"}, {"id": "acct-2", "alias": "spare"},
+              {"id": "acct-3", "alias": "old", "needsLogin": True}]
+    readings = {
+        "acct-1": {"usage": {"five_hour": {"used": 91.0, "resets_at": 1789482280},
+                             "seven_day": {"used": 64.0, "resets_at": 1789739200},
+                             "models": [{"name": "Fable", "used": 72.0, "resets_at": 1789739200}]},
+                   "fetched_at": 1789479900, "outcome": "ok"},
+        "acct-2": {"usage": {"five_hour": None, "seven_day": {"used": 34.0, "resets_at": None}, "models": []},
+                   "fetched_at": 1789479000, "outcome": "ok"},
+        "acct-3": {"outcome": "failed"}}
+    rollout = json.dumps({"timestamp": "2026-09-15T12:03:53.951Z", "type": "event_msg", "payload": {
+        "type": "token_count", "info": None, "rate_limits": {
+            "limit_id": "codex", "primary": {"used_percent": 12.0, "window_minutes": 300, "resets_at": 1789500000},
+            "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": 1789843280}}}})
+    # Then the plan's usage ran out and the newest turn ran on the reserve model, read on its own limit.
+    reserve = json.dumps({"timestamp": "2026-09-15T12:04:10.000Z", "type": "event_msg", "payload": {
+        "type": "token_count", "info": None, "rate_limits": {
+            "limit_id": "gpt_reserve", "primary": {"used_percent": 20.0, "window_minutes": 10080,
+                                                   "resets_at": 1789900000}}}})
+    on_reserve = json.dumps({"timestamp": "2026-09-15T12:04:11.000Z", "type": "turn_context",
+                             "payload": {"model": "gpt-reserve"}})
+    pushed = []
+    b = bridge(monkeypatch, [])
+    b.server = type("Frames", (Quiet,), {"broadcast": lambda self, frame: pushed.append(frame)})()
+    # The accounts as the meters shape them, from fixed readings: no store, no Keychain, no network.
+    b.meters = type("Meters", (), {"snapshot": lambda self: accounts.meters_snapshot(stored, readings, "acct-1"),
+                                   "last_switch": None})()
+    monkeypatch.setattr(codex, "read_limits",
+                        lambda *_: codex.limits_from_lines([rollout, reserve, on_reserve], 1789480000))
+    # The panel follows the terminal in front by default, and its background reads as a colour.
+    async def background():
+        b.terminal_background = "#1e1e2e"
+    monkeypatch.setattr(b, "read_terminal_background", background)
+    monkeypatch.setattr(sidebar, "HOOK_STATE_DIR", str(tmp_path))
+    b.app = one_session(ClaudeWaitingOnAGate())
+    # Beside the gate read through iTerm2, the panes as read_sessions hands them on: a Codex that finished while
+    # you looked away, with its task note, model, context and branch; a Claude asking a question, whose note has
+    # no title; its teammate at work under it; and a shell.
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    monkeypatch.setattr(sidebar, "TASKS_DIR", str(tasks))
+    (tasks / "s-luna.json").write_text(json.dumps({"task": "t3", "title": "Add cache eviction", "activity": "Complete",
+                                                   "percent": 100, "done": True, "ts": 1789479600}))
+    (tasks / "s-ask.json").write_text(json.dumps({"task": "t1"}))
+    asked = {"header": "Store", "question": "Redis or SQLite?", "options": ["Redis", "SQLite"], "multi": False,
+             "more": 0}
+    def pane(session_id, tab, pane_index, path, name, **more):
+        return {"session_id": session_id, "window_id": "w1", "tab_id": f"t{tab}", "window_index": 1,
+                "tab_index": tab, "pane_index": pane_index, "path": path, "auto_name": name, "job_name": None,
+                **more}
+    panes = [
+        pane("s-luna", 2, 1, "/Users/x/cache", "codex", agent_state="idle", provider="openai", model="gpt-5.6-luna",
+             context=40, branch="feat/cache", idle_since=1789479600, task=sidebar.read_task("s-luna")),
+        pane("s-ask", 3, 1, "/Users/x/atlas", "\u2733 atlas", agent_state="blocked", blocked_since=1789480800,
+             model="Fable 5.1", question=sidebar.parse_question(json.dumps({"question": asked})),
+             task=sidebar.read_task("s-ask")),
+        pane("s-mate", 3, 2, "/Users/x/atlas", "\u2733 general-purpose", agent_state="working", team="atlas-team",
+             agent_name="atlas-tests", model="Opus 5", working_since=1789479700),
+        pane("s-zsh", 4, 1, "/Users/x/notes", "zsh", branch="main")]
+    read_panes = b.read_sessions
+    async def with_panes():
+        return await read_panes() + panes
+    monkeypatch.setattr(b, "read_sessions", with_panes)
+    # The Codex's turn ended while you looked elsewhere.
+    monkeypatch.setattr(b.unseen, "step", lambda *_: None)
+    monkeypatch.setattr(b.unseen, "sids", {"s-luna"})
+    async def unpainted(*_):
+        pass
+    monkeypatch.setattr(b.marks, "step", unpainted)
+    monkeypatch.setattr(b.tab_colours, "step", unpainted)
+    monkeypatch.setattr(b.status, "step", unpainted)
+    asyncio.run(b.rebuild())
+    frame = json.loads(pushed[-1].decode().removeprefix("data: "))
+    # The two values that change from run to run: the daemon's own clock on the turn, and its version.
+    for group in frame["groups"]:
+        for row in group["rows"]:
+            if "turn_started" in row:
+                row["turn_started"] = 1789480000
+    frame["version"] = "0"
+    sent = json.dumps(frame, indent=1, sort_keys=True) + "\n"
+    if os.environ.get("WRITE_PHONE_FRAME") == "1":
+        PHONE_FRAME.write_text(sent)
+    assert PHONE_FRAME.read_text() == sent
+
+
+def test_the_frame_carries_what_a_phone_card_reads(monkeypatch, tmp_path):
+    """A phone draws the card from the frame alone: the row's question, clocks and subagents, and the
+    settings that change what a card shows, read from the settings file at this rebuild."""
+    sidebar.save_settings({"context_threshold": 55, "show_branch": False, "show_task_age": False},
+                          sidebar.SETTINGS_FILE)
+    pushed = []
+    b = bridge(monkeypatch, [])
+    b.server = type("Frames", (Quiet,), {"broadcast": lambda self, frame: pushed.append(frame)})()
+    monkeypatch.setattr(sidebar, "HOOK_STATE_DIR", str(tmp_path))
+    b.app = one_session(ClaudeWaitingOnAGate())
+    # The pane's badge and tab colour are iTerm2 profile writes this fake pane has no profile for.
+    async def unpainted(*_):
+        pass
+    monkeypatch.setattr(b.marks, "step", unpainted)
+    monkeypatch.setattr(b.tab_colours, "step", unpainted)
+    asyncio.run(b.rebuild())
+    frame = json.loads(pushed[-1].decode().removeprefix("data: "))
+    assert frame["card_settings"] == {
+        "context_threshold": 55, "show_branch": False, "show_model": True, "show_task": True,
+        "show_task_activity": True, "show_task_age": False, "show_task_bar": True, "show_agents": True,
+        "finished_wash": True}
+    [card] = [row for group in frame["groups"] for row in group["rows"] if row["session_id"] == "s9"]
+    assert card["state"] == "blocked"
+    assert card["blocked_since"] == 1789480900
+    assert card["question"] == {"tool": "Bash", "summary": "npm run migrate", "id": "gate-1"}
+    assert [(sub["name"], sub["since"], sub["ended"]) for sub in card["subagents"]] == [
+        ("explorer", 1789480000, None), ("indexer", 1789479000, 1789480500)]
+
+
+class ClaudeInAProject(Session):
+    """An idle Claude whose pane iTerm2 files under PROJECT_PATH, which the test sets to a real folder."""
+    session_id = "s9"
+    path = None
+
+    async def async_get_variable(self, name):
+        if name == "user.claudeState":
+            return json.dumps({"state": "idle", "pid": 4949, "ts": 1789480900, "session": "c9"})
+        if name == "path":
+            return self.path
+        return None
+
+
+def project_with_commands(tmp_path):
+    claude = tmp_path / "project" / ".claude"
+    (claude / "commands" / "db").mkdir(parents=True)
+    (claude / "commands" / "db" / "migrate.md").write_text("---\ndescription: Run migrations\nargument-hint: [name]\n---\n")
+    (claude / "commands" / "draft-notes.md").write_text("---\ndescription: Draft the release notes\n---\n")
+    return str(tmp_path / "project")
+
+
+def test_a_claude_card_carries_its_projects_own_commands(monkeypatch, tmp_path):
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    b.app = one_session(session)
+    rows = asyncio.run(b.read_sessions())
+    [card] = sidebar.snapshot(rows)["groups"][0]["rows"]
+    assert card["commands"] == [
+        {"name": "db:migrate", "description": "Run migrations", "takes_argument": True},
+        {"name": "draft-notes", "description": "Draft the release notes", "takes_argument": False}]
+
+
+def test_with_project_commands_off_no_project_is_read_and_no_card_carries_any(monkeypatch, tmp_path):
+    """Nor is the prompt history read."""
+    sidebar.SETTINGS_FILE.write_text(json.dumps({"project_commands": "off"}))
+    read = []
+    monkeypatch.setattr(sidebar.project_commands, "scan", lambda path: read.append(path) or [])
+    monkeypatch.setattr(sidebar.command_use.CommandUse, "read", lambda use: read.append(use.path) or 0)
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    b.app = one_session(session)
+    rows = asyncio.run(b.read_sessions())
+    [card] = sidebar.snapshot(rows)["groups"][0]["rows"]
+    assert (read, "commands" in card) == ([], False)
+
+
+def prompted(project, display):
+    """One line of Claude Code's prompt history, for a prompt typed in `project`."""
+    return json.dumps({"display": display, "pastedContents": {}, "project": project, "sessionId": "c9",
+                       "timestamp": 1789480900000}) + "\n"
+
+
+def command_names(b):
+    """The names of the commands the one card carries, in its order, after a reading."""
+    [card] = sidebar.snapshot(asyncio.run(b.read_sessions()))["groups"][0]["rows"]
+    return [command["name"] for command in card["commands"]]
+
+
+def test_a_cards_commands_come_most_used_in_its_folder_first(monkeypatch, tmp_path, prompt_history_of_the_test):
+    """Counted from Claude Code's prompt history: a use in another folder counts for nothing there, commands used as
+    often keep their order by name, and a command typed since the last reading moves up at the next."""
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    (tmp_path / "project" / ".claude" / "commands" / "build.md").write_text("---\ndescription: Build it\n---\n")
+    b.app = one_session(session)
+    prompt_history_of_the_test.write_text(prompted(session.path, "/draft-notes") * 2
+                                          + prompted(str(tmp_path / "elsewhere"), "/build") * 9
+                                          + prompted(session.path, "build the app"))
+    [card] = sidebar.snapshot(asyncio.run(b.read_sessions()))["groups"][0]["rows"]
+    assert card["commands"] == [
+        {"name": "draft-notes", "description": "Draft the release notes", "takes_argument": False},
+        {"name": "build", "description": "Build it", "takes_argument": False},
+        {"name": "db:migrate", "description": "Run migrations", "takes_argument": True}]
+    with open(prompt_history_of_the_test, "a", encoding="utf-8") as history:
+        history.write(prompted(session.path, "/db:migrate add-users") * 3)
+    assert command_names(b) == ["db:migrate", "draft-notes", "build"]
+
+
+def test_a_history_that_cannot_be_read_is_said_once_and_the_cards_keep_their_order(monkeypatch, tmp_path,
+                                                                                  prompt_history_of_the_test):
+    """Its lines that are not prompts are counted in daemon.log, never quoted."""
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    b.app = one_session(session)
+    prompt_history_of_the_test.write_text(prompted(session.path, "/draft-notes") + "a secret pasted alone\n")
+    assert command_names(b) == ["draft-notes", "db:migrate"]
+    prompt_history_of_the_test.unlink()
+    prompt_history_of_the_test.mkdir()
+    assert command_names(b) == ["draft-notes", "db:migrate"]
+    assert command_names(b) == ["draft-notes", "db:migrate"]
+    logged = [line.split(" ", 2)[2] for line in (tmp_path / "daemon.log").read_text().splitlines()]
+    assert logged == [f"1 lines of {prompt_history_of_the_test} not read",
+                      f"command use not read from {prompt_history_of_the_test}: "
+                      f"[Errno 21] Is a directory: '{prompt_history_of_the_test}'"]
+
+
+def test_a_projects_commands_are_read_once_a_minute(monkeypatch, tmp_path):
+    read = []
+    scan = sidebar.project_commands.scan
+    monkeypatch.setattr(sidebar.project_commands, "scan", lambda path: read.append(path) or scan(path))
+    clock = [1000.0]
+    monkeypatch.setattr(sidebar.time, "monotonic", lambda: clock[0])
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+    session = ClaudeInAProject()
+    session.path = project_with_commands(tmp_path)
+    b.app = one_session(session)
+    for now in (1000.0, 1059.0, 1061.0):
+        clock[0] = now
+        asyncio.run(b.read_sessions())
+    assert read == [session.path, session.path]

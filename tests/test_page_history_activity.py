@@ -18,10 +18,12 @@ PAGE = (ROOT / "page.html").read_text(encoding="utf-8")
 # `bars` to read back what shows.
 DOM = """
 function node(tag) {
-  return {tag, className: "", textContent: "", title: "", type: "", innerHTML: "", dataset: {}, children: [], attrs: {},
-          append(...kids) { this.children.push(...kids); },
-          focus() { document.activeElement = this; },
-          setAttribute(name, value) { this.attrs[name] = value; }};
+  const n = {tag, className: "", textContent: "", title: "", type: "", innerHTML: "", dataset: {}, children: [], attrs: {},
+             append(...kids) { this.children.push(...kids); },
+             focus() { document.activeElement = this; },
+             setAttribute(name, value) { this.attrs[name] = value; }};
+  n.classList = {add(...names) { n.className = [n.className, ...names].filter(Boolean).join(" "); }};
+  return n;
 }
 const document = {createElement: node, createElementNS: (ns, tag) => node(tag)};
 function on(el, type, handler) { (el._on ||= {})[type] = handler; }
@@ -41,10 +43,19 @@ const bars = box => box.children.map(bar => [bar.className, bar.dataset.pct ?? n
 const rowsOf = panel => panel.children[0].children.find(c => c.attrs.role === "list").children;
 const named = row => row.children[0].children.map(part => [part.className, part.textContent]);
 const every = n => typeof n === "string" ? [] : [n, ...n.children.flatMap(every)];
+// The META_ICONS name an icon draws.
+const icon = svg => Object.keys(META_ICONS).find(name => META_ICONS[name] === svg.innerHTML);
+// History's Tokens toggle, its halves as their words and whether each is pressed.
+const toggleOf = panel => every(panel).find(n => n.className === "act-cache");
+const halves = panel => toggleOf(panel).children.map(b => [b.textContent, b.attrs["aria-pressed"]]);
+let SETTINGS = null;
+const pushed = [];
+function push(change) { pushed.push(change); SETTINGS = {...SETTINGS, ...change}; }
 """
 
-NAMES = ("shortCount", "activitySummary", "activityView", "activityHead", "activitySplit", "activityNames",
-         "activityName", "activityRow", "activityRest", "activityBars", "activityPanel", "readActivity")
+NAMES = ("metaIcon", "shortCount", "activitySummary", "activityView", "activityHead", "activityCacheToggle",
+         "activitySplit", "activityNames", "activityName", "activityFacts", "activityRow", "activityRest", "activityBars",
+         "activityPanel", "readActivity")
 
 
 def run(body, state=""):
@@ -59,15 +70,18 @@ function paintBudget() {{ painted++; }}
 """
     # The weekday under each bar is in the machine's locale.
     page = [re.search(rf"\nconst {name} = .*;\n", PAGE).group(0) for name in ("ACTIVITY_ROWS",)]
+    page.append(re.search(r"\nconst META_ICONS = \{.*?\n\};\n", PAGE, re.S).group(0))
     result = subprocess.run(["node", "-e", "\n".join([setup, *page, *(function(PAGE, name) for name in NAMES), body])],
                             capture_output=True, text=True, check=True, timeout=10,
                             env={**os.environ, "LC_ALL": "en_US.UTF-8"})
     return json.loads(result.stdout)
 
 
-def claude(project, prompts, input=0, output=0, cache_read=0, cache_write=0, entrypoint="cli", scratch=False):
+def claude(project, prompts, input=0, output=0, cache_read=0, cache_write=0, entrypoint="cli", scratch=False,
+           added=0, removed=0, prs=0):
     return {"project": project, "scratch": scratch, "entrypoint": entrypoint, "conversations": 1, "prompts": prompts,
-            "tokens": {"input": input, "output": output, "cache_read": cache_read, "cache_write": cache_write}}
+            "tokens": {"input": input, "output": output, "cache_read": cache_read, "cache_write": cache_write},
+            "lines": {"added": added, "removed": removed}, "prs": prs}
 
 
 def codex(project, turns, total, cached_input=0, scratch=False):
@@ -79,6 +93,20 @@ def codex(project, turns, total, cached_input=0, scratch=False):
 
 def day(date, claude_rows=(), codex_rows=()):
     return {"date": date, "claude": list(claude_rows), "codex": list(codex_rows)}
+
+
+def whole(report):
+    """`report` with what the daemon gives beside the days, where it does not say: each project's week as its
+    rows' conversations and rollouts and pull requests added up, as a week whose sessions and links fall on
+    one day each has them, no commit counts, and no git that failed."""
+    weeks = {}
+    for d in report["days"]:
+        for row in d["claude"] + d["codex"]:
+            sessions, prs = weeks.get(row["project"], (0, 0))
+            weeks[row["project"]] = (sessions + row.get("conversations", 0) + row.get("rollouts", 0),
+                                     prs + row.get("prs", 0))
+    return {"projects": [{"project": p, "sessions": s, "prs": n} for p, (s, n) in weeks.items()],
+            "commits": [], "commit_problems": [], **report}
 
 
 # Newest first, as the daemon answers: Thursday 5 November back to Friday 30 October. Cache reads and
@@ -101,7 +129,7 @@ WEEK = {"generated_at": 1793880000, "conversations": [], "unread": [], "days": [
 
 
 def state(report=WEEK, error=None, day=None, reads=0):
-    return (f"let activityReport = {json.dumps(report)}; let activityDay = {json.dumps(day)};"
+    return (f"let activityReport = {json.dumps(report and whole(report))}; let activityDay = {json.dumps(day)};"
             f" let activityError = {json.dumps(error)}; let activityReads = {reads};")
 
 
@@ -145,9 +173,9 @@ def test_the_tab_is_the_head_the_split_a_bar_a_day_oldest_first_then_the_project
         ["Claude ", "6B", "Codex ", "1.5B"],
         ["0", "0", "1B", "0", "0", "2B", "4.5B"],
         ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"],
-        ["app", "4.5B"],
-        ["cli", "2B"],
-        ["site", "1B"],
+        ["app", "4.5B", "3", " sessions"],
+        ["cli", "2B", "1", " session"],
+        ["site", "1B", "2", " sessions"],
     ]
 
 
@@ -165,19 +193,97 @@ def test_a_day_with_any_tokens_keeps_a_bar_however_busy_the_rest_and_only_an_emp
         ["zero", None], ["", "0"], ["", "50"], ["today", "100"]]
 
 
-def test_a_project_row_is_its_name_and_its_total_alone_its_whole_path_said_not_shown():
-    """No provider marks and no bar: the split under the head says whose tokens they are, and the
-    rows' order and figures say how they compare. The whole path is the row's label for a screen
-    reader, never a tooltip."""
-    shown = run("""
+# Each fact a row can show. The app's week is 3 sessions and 1 pull request, where its days add up to 4
+# and 2: one conversation ran on both days and linked the same one on each. Git counts the app's commits,
+# one of them on a day it has no row, and the site is a checkout with none; the cli is no checkout.
+FACTS = {"generated_at": 1, "conversations": [], "unread": [], "days": [
+    day("2026-11-05", [claude("/work/shop/app", 3, output=3000, added=1200, removed=340, prs=1),
+                       claude("/work/shop/app", 1, output=1000, entrypoint="sdk-cli")],
+        [codex("/work/shop/app", 1, 500)]),
+    day("2026-11-04", [claude("/work/shop/app", 1, output=600, added=1, prs=1), claude("/work/tools/cli", 2, output=2000),
+                       claude("/work/site", 1, output=900)]),
+    *(day(f"2026-11-0{n}") for n in (3, 2, 1)), day("2026-10-31"), day("2026-10-30")],
+    "projects": [{"project": "/work/shop/app", "sessions": 3, "prs": 1},
+                 {"project": "/work/tools/cli", "sessions": 1, "prs": 0},
+                 {"project": "/work/site", "sessions": 1, "prs": 0}],
+    "commits": [{"project": "/work/shop/app", "days": {"2026-11-05": 1, "2026-11-03": 1}},
+                {"project": "/work/site", "days": {}}], "commit_problems": []}
+
+ROWS = """
 console.log(JSON.stringify(rowsOf(activityPanel()).map(row => [
-  row.className, row.children.map(c => [c.className, words(c)]), row.attrs["aria-label"], row.title])));
-""", state())
+  row.className, row.children.map(c => [c.className, words(c)]), row.attrs["aria-label"], row.title,
+  row.children[2].children.map(fact => icon(fact.children[0]))])));
+"""
+
+
+def test_a_project_row_is_its_name_and_tokens_over_its_weeks_facts_all_said_to_a_screen_reader():
+    """Line one is the folder's name and the tokens, with no provider marks and no bar. Line two is the
+    week's sessions, each counted once however many days it ran, always; its commits where git counts
+    them, none included; the lines its edits added and removed where there are any; and the pull
+    requests it linked where there are any, each once. The whole path and every fact are the row's
+    label for a screen reader, never a tooltip."""
+    shown = run(ROWS, state(report=FACTS))
     assert shown == [
-        ["act-row", [["act-name", ["app"]], ["act-tok", ["4.5B"]]], "/work/shop/app, 4.5B tokens", ""],
-        ["act-row", [["act-name", ["cli"]], ["act-tok", ["2B"]]], "/work/tools/cli, 2B tokens", ""],
-        ["act-row", [["act-name", ["site"]], ["act-tok", ["1B"]]], "/work/site, 1B tokens", ""],
+        ["act-row", [["act-name", ["app"]], ["act-tok", ["5.1k"]],
+                     ["act-facts", ["3", " sessions", "2", " commits", "+1.2k", " ", "\u2212340", "1", " PR"]]],
+         "/work/shop/app, 5.1k tokens, 3 sessions, 2 commits, 1.2k lines added and 340 removed, 1 PR", "",
+         ["conversation", "branch", "lines", "link"]],
+        ["act-row", [["act-name", ["cli"]], ["act-tok", ["2k"]], ["act-facts", ["1", " session"]]],
+         "/work/tools/cli, 2k tokens, 1 session", "", ["conversation"]],
+        ["act-row", [["act-name", ["site"]], ["act-tok", ["900"]], ["act-facts", ["1", " session", "0", " commits"]]],
+         "/work/site, 900 tokens, 1 session, 0 commits", "", ["conversation", "branch"]],
     ]
+
+
+def test_a_picked_days_rows_say_that_days_sessions_commits_lines_and_pull_requests():
+    """A day's sessions are its conversations and rollouts; a day the app has a count for but made no
+    commit on says 0, and an edit that only added says it removed none."""
+    picked = [run(ROWS, state(report=FACTS, day=date)) for date in ("2026-11-05", "2026-11-04")]
+    assert [[row[1][2][1] for row in rows] for rows in picked] == [
+        [["3", " sessions", "1", " commit", "+1.2k", " ", "\u2212340", "1", " PR"]],
+        [["1", " session"], ["1", " session", "0", " commits"], ["1", " session", "0", " commits", "+1", " ", "\u22120", "1", " PR"]],
+    ]
+    assert picked[1][2][2] == "/work/shop/app, 600 tokens, 1 session, 0 commits, 1 line added and 0 removed, 1 PR"
+
+
+def test_the_tokens_toggle_counts_cache_reads_in_every_figure_and_saves_the_choice():
+    """With cache reads Thursday is 93B and 41B of Claude's and Codex's whole 800M, and the week 198B; a
+    click on the half in force changes nothing."""
+    shown = run("""
+let panel = activityPanel();
+paintBudget = () => { painted++; panel = activityPanel(); };
+const top = panel.children[0].children[0];
+const before = [top.children.map(c => c.className), toggleOf(panel).attrs, lines(panel), halves(panel)];
+toggleOf(panel).children[0]._on.click();
+const idle = [pushed.length, painted];
+toggleOf(panel).children[1]._on.click();
+const after = [lines(panel), halves(panel), pushed.slice(), painted, SETTINGS];
+toggleOf(panel).children[0]._on.click();
+console.log(JSON.stringify([before, idle, after, [lines(panel)[0], halves(panel), pushed]]));
+""", state())
+    uncached = [["Uncached", "true"], ["+ cache", "false"]]
+    assert shown == [
+        [["act-head", "act-cache"], {"role": "group", "aria-label": "Tokens"}, [
+            "7 days · 1.3k prompts · 7.5B tokens", ["Claude ", "6B", "Codex ", "1.5B"],
+            ["0", "0", "1B", "0", "0", "2B", "4.5B"], ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"],
+            ["app", "4.5B", "3", " sessions"], ["cli", "2B", "1", " session"], ["site", "1B", "2", " sessions"]],
+         uncached],
+        [0, 0],
+        [["7 days · 1.3k prompts · 198B tokens", ["Claude ", "196B", "Codex ", "2.4B"],
+          ["0", "0", "1.6B", "0", "0", "62B", "135B"], ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"],
+          ["app", "135B", "3", " sessions"], ["cli", "62B", "1", " session"], ["site", "1.6B", "2", " sessions"]],
+         [["Uncached", "false"], ["+ cache", "true"]], [{"activity_cache": True}], 1, {"activity_cache": True}],
+        ["7 days · 1.3k prompts · 7.5B tokens", uncached, [{"activity_cache": True}, {"activity_cache": False}]],
+    ]
+
+
+def test_with_cache_reads_counted_a_project_whose_week_is_cache_reads_alone_gets_its_row():
+    report = _report(("/work/app", 100))
+    report["days"][0]["claude"].append(claude("/work/cached", 1, cache_read=5000))
+    shown = [run(f"SETTINGS = {{activity_cache: {flag}}};" + SHOW, state(report=report)) for flag in ("false", "true")]
+    assert [lines[3:] for lines in shown] == [
+        [["app", "100", "1", " session"]],
+        [["cached", "5k", "1", " session"], ["app", "100", "1", " session"]]]
 
 
 def test_nothing_in_the_tab_has_a_hover_tooltip():
@@ -212,7 +318,7 @@ def test_ten_projects_show_and_the_rest_are_one_quiet_line_with_their_tokens():
     assert [line[0] for line in shown[3:]] == [f"p{i:02}" for i in range(10)] + ["+2 more projects"]
     assert shown[-1] == ["+2 more projects", "179"]
     assert run(SHOW, state(report=_projects(11)))[-1] == ["+1 more project", "90"]
-    assert run(SHOW, state(report=_projects(10)))[-1] == ["p09", "91"]
+    assert run(SHOW, state(report=_projects(10)))[-1] == ["p09", "91", "1", " session"]
 
 
 def test_a_row_whose_log_names_no_directory_says_so_and_one_run_at_the_root_is_called_by_it():
@@ -221,8 +327,8 @@ def test_a_row_whose_log_names_no_directory_says_so_and_one_run_at_the_root_is_c
     shown = run("""
 console.log(JSON.stringify(rowsOf(activityPanel()).map(row => [words(row), row.attrs["aria-label"], row.title])));
 """, state(report=nowhere))
-    assert shown == [[["(no directory)", "40"], "no directory in the log, 40 tokens", ""],
-                     [["/", "9"], "/, 9 tokens", ""]]
+    assert shown == [[["(no directory)", "40", "1", " session"], "no directory in the log, 40 tokens, 1 session", ""],
+                     [["/", "9", "1", " session"], "/, 9 tokens, 1 session", ""]]
 
 
 def test_logs_the_report_could_not_read_in_full_are_counted_by_file_with_each_reason_said_to_a_screen_reader():
@@ -306,11 +412,11 @@ console.log(JSON.stringify([lines(activityPanel()), bars(week), marked("act-nums
     assert shown == [
         ["Wed, Nov 4 · 400 prompts · 2B tokens",
          ["0", "0", "1B", "0", "0", "2B", "4.5B"], ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"],
-         ["cli", "2B"]],
+         ["cli", "2B", "1", " session"]],
         [hair, hair, ["", "22"], hair, hair, ["sel", "44"], ["", "100"]],
         ["", "", "", "", "", "sel", ""],
         ["", "", "", "", "", "sel", ""],
-        [[["act-name", ["cli"]], ["act-tok", ["2B"]]]],
+        [[["act-name", ["cli"]], ["act-tok", ["2B"]], ["act-facts", ["1", " session"]]]],
     ]
 
 
@@ -325,7 +431,7 @@ paintBudget = () => { painted++; panel = activityPanel(); };
 const list = panel.children[0];
 const note = list.children.find(n => n.className === "fold-note");
 const button = note?.children.find(n => n.tag === "button");
-const before = [text(list.children[0]), list.children.indexOf(note), note ? text(note) : null,
+const before = [text(list.children[0].children[0]), list.children.indexOf(note), note ? text(note) : null,
                 button ? [button.tag, button.type, button.className] : null];
 button._on.click();
 console.log(JSON.stringify([before, activityDay, painted, reads, lines(panel)[0]]));
@@ -337,7 +443,7 @@ console.log(JSON.stringify([before, activityDay, painted, reads, lines(panel)[0]
         report = dict(WEEK, days=[day("2026-11-03", [claude("/work/app", prompts, output=tokens)])])
         assert run("""
 const list = activityPanel().children[0];
-console.log(JSON.stringify([text(list.children[0]), list.children.filter(n => n.className === "fold-note").map(text)]));
+console.log(JSON.stringify([text(list.children[0].children[0]), list.children.filter(n => n.className === "fold-note").map(text)]));
 """, state(report=report, day="2026-11-03")) == [head, []]
 
 
@@ -468,7 +574,7 @@ console.log(JSON.stringify([lines(panel), rests.length, paths]));
     assert shown == [
         ["1 day · 13 prompts · 1.1k tokens", ["Claude ", "1.1k", "Codex ", "5"],
          ["1.1k"], ["Thu"],
-         *([f"p{i:02}", str(100 - i)] for i in range(10)), ["+1 more project", "90"], ["2 scratch dirs", "12"]],
+         *([f"p{i:02}", str(100 - i), "1", " session"] for i in range(10)), ["+1 more project", "90"], ["2 scratch dirs", "12"]],
         2, [f"/work/p{i:02}" for i in range(10)]]
 
 
@@ -512,6 +618,6 @@ const panel = activityPanel();
 console.log(JSON.stringify([lines(panel), named(rowsOf(panel)[0])]));
 """, state(report=report))
     assert shown == [
-        ["1 day · 15 prompts · 2k tokens", ["2k"], ["Thu"], ["repo", "1k"],
-         *([f"p{i:02}", str(100 - i)] for i in range(9)), ["+1 more project", "91"], ["1 scratch dir", "7"]],
+        ["1 day · 15 prompts · 2k tokens", ["2k"], ["Thu"], ["repo", "1k", "1", " session"],
+         *([f"p{i:02}", str(100 - i), "1", " session"] for i in range(9)), ["+1 more project", "91"], ["1 scratch dir", "7"]],
         [["act-base", "repo"]]]

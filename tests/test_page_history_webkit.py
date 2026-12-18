@@ -212,20 +212,25 @@ def week_rows():
 def week_report():
     def used(project, scratch, n):
         return {"project": project, "scratch": scratch, "entrypoint": "cli", "conversations": 1, "prompts": n,
-                "tokens": {"input": 1000 * n, "output": 500 * n, "cache_read": 0, "cache_write": 0}}
+                "tokens": {"input": 1000 * n, "output": 500 * n, "cache_read": 0, "cache_write": 0},
+                "lines": {"added": 40 * n, "removed": 9 * n}, "prs": 1 if n > 10 else 0}
     everyone = [used(f"/work/{name}", False, 12 - i) for i, name in enumerate(FOLDERS)]
     everyone += [used("/tmp/scratch-a", True, 1), used("/tmp/scratch-b", True, 1)]
     codex = [{"project": "/work/atlas", "scratch": False, "originator": "codex_cli_rs", "rollouts": 1, "turns": 3,
               "tokens": {"input": 9000, "cached_input": 0, "output": 3000, "reasoning_output": 0, "total": 12000}}]
     days = [{"date": f"2026-11-0{7 - back}", "claude": everyone if back < 6 else everyone[:2], "codex": codex}
             for back in range(7)]
-    return {"generated_at": 1, "conversations": [], "unread": [], "days": days}
+    projects = [{"project": row["project"], "sessions": 6, "prs": row["prs"]} for row in everyone]
+    commits = [{"project": f"/work/{name}", "days": {"2026-11-06": 2}} for name in FOLDERS[:6]]
+    return {"generated_at": 1, "conversations": [], "unread": [], "days": days, "projects": projects,
+            "commits": commits, "commit_problems": []}
 
 
 def test_the_open_fold_keeps_one_height_whichever_tab_shows_and_whatever_it_holds(probe_path, tmp_path):
     """The fold is measured while each tab reads, with its rows, with the oldest day picked, with nothing to
     resume and after failed reads: its height never moves. At every text size the body under the tabs is as tall
-    on both tabs, Activity's week fits it whole with both its edges crisp, and Sessions scrolls inside it."""
+    on both tabs, and Sessions' log and Activity's projects, each with its second line of facts, scroll inside it,
+    the top edge crisp and the foot faded while there is more below."""
     seen, _ = drive(probe_path, tmp_path, """
     const body = () => q("#history-panel").firstElementChild;
     const scrolls = () => {
@@ -282,7 +287,7 @@ def test_the_open_fold_keeps_one_height_whichever_tab_shows_and_whatever_it_hold
       }
       await pause(300);
       const style = getComputedStyle(body());
-      shown.push(style.getPropertyValue("--fade-top"), style.getPropertyValue("--fade-foot"));
+      shown.push(...["--fade-top", "--fade-foot"].map(fade => Math.round(parseFloat(style.getPropertyValue(fade)))));
       sizes.push(shown);
     }
     post(JSON.stringify({seen, projects, sizes}));
@@ -291,12 +296,12 @@ def test_the_open_fold_keeps_one_height_whichever_tab_shows_and_whatever_it_hold
         ["Sessions reading", 401.5, False],
         ["Sessions", 401.5, True],
         ["Activity reading", 401.5, False],
-        ["Activity", 401.5, False],
+        ["Activity", 401.5, True],
         ["the oldest day picked", 401.5, False],
         ["Sessions with nothing to resume", 401.5, False],
         ["Sessions after a failed read", 401.5, False],
         ["Activity after a failed read", 401.5, False],
-    ], "projects": 13, "sizes": [[scale, 344, True, 344, False, "0px", "0px"]
+    ], "projects": 13, "sizes": [[scale, 344, True, 344, True, 0, 24]
                                  for scale in (0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6)]}
 
 

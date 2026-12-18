@@ -22,11 +22,66 @@ PAYLOAD = {"groups": [{"name": "AGENTS", "rows": [
     {"session_id": "abc", "window_id": "w", "tab_id": "26", "label": "iterm"}]}]}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "path"), [("GET", "/"), ("POST", "/action"), ("GET", "/events"), ("GET", "/live")])
+@pytest.mark.parametrize("host", ["no-port", "localhost", "wrong-port", "foreign", "duplicate", "missing"])
+async def test_local_host_is_checked_before_every_route(tmp_path, method, path, host):
+    calls = []
+    server, port = await running_server(tmp_path, calls)
+    values = {"no-port": ["127.0.0.1"], "localhost": [f"localhost:{port}"],
+              "wrong-port": [f"127.0.0.1:{port + 1}"], "foreign": [f"example.com:{port}"],
+              "duplicate": [f"127.0.0.1:{port}"] * 2, "missing": []}[host]
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 2)
+        body = b'{"verb": "focus", "session_id": "abc"}' if method == "POST" else b""
+        head = (f"{method} {path}?token={TOKEN} HTTP/1.1\r\n"
+                + "".join(f"Host: {value}\r\n" for value in values)
+                + f"Content-Length: {len(body)}\r\nSec-WebSocket-Key: {SAMPLE_KEY}\r\n\r\n")
+        writer.write(head.encode() + body)
+        await writer.drain()
+        assert await asyncio.wait_for(reader.read(), 2) == (
+            b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            b"Content-Length: 10\r\nConnection: close\r\n\r\nwrong host")
+        assert calls == []
+    finally:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        server.listener.close()
+        await server.listener.wait_closed()
+        server.heartbeat_task.cancel()
+        await asyncio.gather(server.heartbeat_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_local_host_accepts_exact_port_and_header_whitespace(tmp_path):
+    calls = []
+    server, port = await running_server(tmp_path, calls)
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 2)
+        writer.write(f"GET /?token={TOKEN} HTTP/1.1\r\nhOsT: \t127.0.0.1:{port} \t\r\n\r\n".encode())
+        await writer.drain()
+        assert await asyncio.wait_for(reader.read(), 2) == (
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 15\r\n"
+            b"Cache-Control: no-store\r\nConnection: close\r\n\r\n<h1>agents</h1>")
+        assert calls == []
+    finally:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        server.listener.close()
+        await server.listener.wait_closed()
+        server.heartbeat_task.cancel()
+        await asyncio.gather(server.heartbeat_task, return_exceptions=True)
+
+
 async def running_server(tmp_path, calls):
     page = tmp_path / "page.html"
     page.write_text("<h1>agents</h1>")
     sidebar = Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: PAYLOAD,
-                      action_fn=lambda s, v, t: calls.append((s, v, t)))
+                      action_fn=lambda s, v, t, asker: calls.append((s, v, t)))
     server = Server(sidebar)
     return server, await server.start()
 
@@ -58,7 +113,7 @@ async def test_events_stream_opens_with_current_state(tmp_path):
     server, port = await running_server(tmp_path, calls)
 
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.write(f"GET /events?token={TOKEN} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+    writer.write(f"GET /events?token={TOKEN} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
     await writer.drain()
 
     await reader.readuntil(b"\r\n\r\n")                       # response headers
@@ -225,6 +280,76 @@ async def test_action_reaches_the_handler_over_http(tmp_path):
     assert calls == [("abc", "focus", None)]
 
 
+@pytest.mark.asyncio
+async def test_an_oversized_declared_body_is_refused_before_the_body_arrives(tmp_path):
+    calls = []
+    server, port = await running_server(tmp_path, calls)
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        writer.write((f"POST /action?token={TOKEN} HTTP/1.1\r\n"
+                      "Content-Length: 1000000000\r\n\r\n").encode())
+        await writer.drain()
+
+        assert await asyncio.wait_for(reader.read(), timeout=5) == (
+            b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+        assert calls == []
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_a_body_at_the_limit_reaches_the_action_handler(tmp_path):
+    calls = []
+    server, port = await running_server(tmp_path, calls)
+    prefix = b'{"verb": "focus", "session_id": "abc", "padding": "'
+    body = prefix + b"x" * (65536 - len(prefix) - 2) + b'"}'
+    assert len(body) == 65536
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        writer.write((f"POST /action?token={TOKEN} HTTP/1.1\r\n"
+                      f"Host: 127.0.0.1:{port}\r\n"
+                      "Content-Length: 65536\r\n\r\n").encode() + body)
+        await writer.drain()
+
+        assert await asyncio.wait_for(reader.read(), timeout=5) == (
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\n"
+            b"Cache-Control: no-store\r\nConnection: close\r\n\r\n" + b'{"ok": true}')
+        assert calls == [("abc", "focus", None)]
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_a_head_over_the_limit_never_reaches_the_action_handler(tmp_path):
+    calls = []
+    server, port = await running_server(tmp_path, calls)
+    body = b'{"verb": "focus", "session_id": "abc"}'
+    prefix = (f"POST /action?token={TOKEN} HTTP/1.1\r\n"
+              f"Content-Length: {len(body)}\r\nX-Pad: ").encode()
+    head = prefix + b"x" * (16385 - len(prefix) - 4) + b"\r\n\r\n"
+    assert len(head) == 16385
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    received = bytearray()
+    try:
+        writer.write(head + body)
+        await writer.drain()
+        try:
+            while chunk := await asyncio.wait_for(reader.read(4096), timeout=5):
+                received.extend(chunk)
+        except ConnectionResetError:
+            pass
+        assert bytes(received) == b""
+        assert calls == []
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except ConnectionResetError:
+            pass
+
+
 def post_json(port, path, body):
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}?token={TOKEN}", data=body, method="POST")
     with urllib.request.urlopen(request, timeout=5) as response:
@@ -287,23 +412,13 @@ async def test_a_cold_activity_report_does_not_hold_up_other_requests(tmp_path):
     assert answered == (200, b'{"generated_at": 1, "days": []}')
 
 
-@pytest.mark.asyncio
-async def test_saving_an_api_key_does_not_hold_up_other_requests(tmp_path):
-    """Saving a key waits on the API and the Keychain for up to ten seconds."""
-    (status, took), answered = await page_timed_behind(
-        tmp_path, lambda port: post_json(port, "/api-fallback", b'{"op": "not_now"}'), "api_fallback_fn", {})
-    assert status == 200
-    assert took < 0.5, f"the page waited {took:.2f}s behind the key check"
-    assert answered == 200
-
-
 async def update_over_http(tmp_path, result):
     """-> (response status, restarts requested) for one POST /update."""
     page = tmp_path / "page.html"
     page.write_text("<h1>agents</h1>")
     restarts = []
     sidebar = Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: PAYLOAD,
-                      action_fn=lambda *a: None, update_fn=lambda: result)
+                      action_fn=lambda *a: None, update_fn=lambda check: result)
     server = Server(sidebar, restart_fn=lambda: restarts.append(True))
     port = await server.start()
 

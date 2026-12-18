@@ -2,6 +2,7 @@
 # ABOUTME: Codex CLI rate limits for the Agents panel, read from Codex's own session logs.
 # ABOUTME: Local files only: no network, and Codex's login is never touched.
 """Codex records its limits in every `token_count` event of a rollout log."""
+import glob
 import json
 import os
 import re
@@ -211,6 +212,13 @@ def newest_rollouts(sessions_dir):
                 except OSError:
                     continue
     return [path for _, path in sorted(rollouts, reverse=True)]
+
+
+def rollout_of(conversation, sessions_dir=SESSIONS_DIR):
+    """The rollout log of `conversation`, a conversation id, or None when Codex kept none. Codex names each
+    after the time it began and its conversation id, under its year/month/day folder."""
+    found = glob.glob(os.path.join(glob.escape(sessions_dir), "*", "*", "*", f"rollout-*-{glob.escape(conversation)}.jsonl"))
+    return min(found) if found else None
 
 
 def _tail_lines(path, size=TAIL_BYTES):

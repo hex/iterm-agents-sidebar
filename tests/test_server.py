@@ -1,4 +1,5 @@
 """Tests for request handling: auth, SSE framing, action dispatch."""
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import http_wire
 import links
 import ports
 from sidebar import Sidebar
@@ -18,7 +20,7 @@ def build(tmp_path):
     page = tmp_path / "page.html"
     page.write_text("<h1>sidebar</h1>")
     return Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: {"groups": []},
-                   action_fn=lambda session_id, verb, text: None)
+                   action_fn=lambda session_id, verb, text, asker: None)
 
 
 def test_wrong_token_is_refused(tmp_path):
@@ -46,7 +48,7 @@ def record(tmp_path, snapshot=None):
     page = tmp_path / "page.html"
     page.write_text("x")
     server = Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: snapshot or {"groups": []},
-                     action_fn=lambda session_id, verb, text: calls.append((session_id, verb, text)))
+                     action_fn=lambda session_id, verb, text, asker: calls.append((session_id, verb, text)))
     return server, calls
 
 
@@ -81,10 +83,21 @@ def test_a_prompt_to_a_session_waiting_on_you_is_refused_with_the_reason(tmp_pat
     assert calls == []
 
 
-def test_a_prompt_to_an_idle_session_carries_its_text(tmp_path):
-    server, calls = record(tmp_path, snapshot_of("idle"))
-    status, _, _ = server.handle("POST", f"/action?token={TOKEN}",
-                                 b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
+def record_landed(tmp_path, snapshot=None):
+    server, calls = record(tmp_path, snapshot)
+    recording = server.action_fn
+    # The daemon's dispatch hands the route the action's task; this one has ended with every key typed.
+    landed = asyncio.get_running_loop().create_future()
+    landed.set_result(None)
+    server.action_fn = lambda *args: recording(*args) or landed
+    return server, calls
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_to_an_idle_session_carries_its_text(tmp_path):
+    server, calls = record_landed(tmp_path, snapshot_of("idle"))
+    status, _, _ = await server.handle("POST", f"/action?token={TOKEN}",
+                                       b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
     assert status == 200
     assert calls == [("abc", "prompt", "/compact\n")]
 
@@ -101,11 +114,12 @@ def test_a_prompt_to_a_pane_whose_agent_has_left_is_refused(tmp_path):
     assert calls == []
 
 
-def test_a_prompt_to_an_agent_that_has_reported_no_state_yet_carries_its_text(tmp_path):
-    """A Codex TUI before its first report is an AGENTS row with no state."""
-    server, calls = record(tmp_path, {"groups": [{"name": "AGENTS", "rows": [{"session_id": "abc"}]}]})
-    status, _, _ = server.handle("POST", f"/action?token={TOKEN}",
-                                 b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
+@pytest.mark.asyncio
+async def test_a_prompt_to_an_agent_that_has_reported_no_state_yet_carries_its_text(tmp_path):
+    """An agent before its first report is an AGENTS row with no state."""
+    server, calls = record_landed(tmp_path, {"groups": [{"name": "AGENTS", "rows": [{"session_id": "abc"}]}]})
+    status, _, _ = await server.handle("POST", f"/action?token={TOKEN}",
+                                       b'{"session_id": "abc", "verb": "prompt", "text": "/compact\\n"}')
     assert status == 200
     assert calls == [("abc", "prompt", "/compact\n")]
 
@@ -141,9 +155,15 @@ def test_alerts_are_the_daemons_to_decide_so_a_page_cannot_ask_for_one(tmp_path,
 
 
 def test_answer_verb_carries_the_pick_and_its_question(tmp_path):
-    server, calls = record(tmp_path)
-    status, _, _ = server.handle("POST", f"/action?token={TOKEN}",
-                                 b'{"session_id": "abc", "verb": "answer", "text": "{\\"pick\\": 2, \\"question\\": \\"Q?\\"}"}')
+    async def answered():
+        server, calls = record_landed(tmp_path)
+        reply = server.handle("POST", f"/action?token={TOKEN}",
+                              b'{"session_id": "abc", "verb": "answer", "text": "{\\"pick\\": 2, \\"question\\": \\"Q?\\"}"}')
+        # As Server.answer reads it: an answer's reply comes once its keys are typed.
+        status, _, _ = await reply if asyncio.iscoroutine(reply) else reply
+        return status, calls
+
+    status, calls = asyncio.run(answered())
     assert status == 200
     assert calls == [("abc", "answer", '{"pick": 2, "question": "Q?"}')]
 
@@ -174,7 +194,7 @@ def test_an_action_whose_parts_are_not_strings_is_refused(tmp_path, body):
 
 
 def test_sse_frame_is_one_data_line_terminated_by_a_blank_line(tmp_path):
-    from sidebar import sse_frame
+    from http_wire import sse_frame
     assert sse_frame({"groups": []}) == b'data: {"groups": []}\n\n'
 
 
@@ -183,7 +203,7 @@ def test_sse_frame_survives_a_newline_in_the_payload(tmp_path):
     desynchronise the stream. A session label can contain anything a directory
     name can, so this is reachable, not theoretical.
     """
-    from sidebar import sse_frame
+    from http_wire import sse_frame
     frame = sse_frame({"label": "two\nlines"})
     assert frame.count(b"\n\n") == 1
     assert frame.endswith(b"\n\n")
@@ -200,7 +220,7 @@ def test_heartbeat_is_a_distinct_event(tmp_path):
 
 
 def test_parse_request_reads_the_request_line_and_content_length():
-    from sidebar import parse_request
+    from http_wire import parse_request
     raw = (b"POST /action?token=x HTTP/1.1\r\n"
            b"Host: 127.0.0.1:62155\r\n"
            b"Content-Length: 17\r\n\r\n")
@@ -208,7 +228,7 @@ def test_parse_request_reads_the_request_line_and_content_length():
 
 
 def test_parse_request_defaults_to_no_body():
-    from sidebar import parse_request
+    from http_wire import parse_request
     assert parse_request(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n") == ("GET", "/", 0)
 
 
@@ -216,8 +236,129 @@ def test_parse_request_survives_a_garbage_first_line():
     """WebKit is not the only thing that can reach this port. A malformed
     request must not take the daemon down with an unhandled exception.
     """
-    from sidebar import parse_request
+    from http_wire import parse_request
     assert parse_request(b"\x16\x03\x01garbage\r\n\r\n") == (None, None, 0)
+
+
+@pytest.mark.parametrize(("headers", "expected"), [
+    (b"Content-Length: +5\r\n", http_wire.DeclaredLengthRefusal.MALFORMED),
+    (b"Content-Length: -5\r\n", http_wire.DeclaredLengthRefusal.MALFORMED),
+    (b"Content-Length: 12abc\r\n", http_wire.DeclaredLengthRefusal.MALFORMED),
+    (b"Content-Length: \r\n", http_wire.DeclaredLengthRefusal.MALFORMED),
+    (b"Content-Length: 0\r\ncontent-length: 0\r\n", http_wire.DeclaredLengthRefusal.MALFORMED),
+    (b"Content-Length: 65537\r\n", http_wire.DeclaredLengthRefusal.TOO_LARGE),
+    (b"Content-Length: " + b"9" * 5000 + b"\r\n", http_wire.DeclaredLengthRefusal.TOO_LARGE),
+    (b"Content-Length: 65536\r\n", 65536),
+    (b"Content-Length: " + b"0" * 5000 + b"65536\r\n", 65536),
+], ids=["plus", "negative", "suffix", "empty", "duplicate", "too-large", "many-nines", "limit", "leading-zeros"])
+def test_parse_request_classifies_the_declared_length(headers, expected):
+    head = b"POST /action HTTP/1.1\r\n" + headers + b"\r\n"
+
+    assert http_wire.parse_request(head) == ("POST", "/action", expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [16384, 16385])
+async def test_request_head_boundary(size):
+    prefix = b"GET /settings HTTP/1.1\r\nX-Pad: "
+    head = prefix + b"x" * (size - len(prefix) - 4) + b"\r\n\r\n"
+    reader = asyncio.StreamReader(limit=16384)
+    reader.feed_data(head)
+    reader.feed_eof()
+
+    result = await http_wire.read_request(reader)
+
+    if size == 16384:
+        assert result == http_wire.Request("GET", "/settings", head, b"")
+    else:
+        assert result == http_wire.RequestClosed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [65536, 65537])
+async def test_request_body_boundary(size):
+    head = f"POST /action HTTP/1.1\r\nContent-Length: {size}\r\n\r\n".encode()
+    reader = asyncio.StreamReader(limit=16384)
+    reader.feed_data(head)
+    body = bytes(range(256)) * 256
+    if size == 65536:
+        reader.feed_data(body)
+        reader.feed_eof()
+
+    result = await asyncio.wait_for(http_wire.read_request(reader), timeout=1)
+
+    if size == 65536:
+        assert result == http_wire.Request("POST", "/action", head, body)
+    else:
+        assert result == http_wire.RequestRefused(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+        reader.feed_data(b"unread body")
+        reader.feed_eof()
+        assert await reader.read() == b"unread body"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [
+    b"Content-Length: -5\r\n",
+    b"Content-Length: 12abc\r\n",
+    b"Content-Length: +5\r\n",
+    b"Content-Length: \r\n",
+    b"Content-Length: 0\r\ncontent-length: 0\r\n",
+    b"Content-Length: \xb2\r\n",
+])
+async def test_request_refuses_invalid_content_length(headers):
+    reader = asyncio.StreamReader(limit=16384)
+    reader.feed_data(b"POST /action HTTP/1.1\r\n" + headers + b"\r\n")
+    reader.feed_eof()
+
+    result = await http_wire.read_request(reader)
+
+    assert result == http_wire.RequestRefused(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [
+    b"GET /settings HTTP/1.1\r\nHost: x\r\n",
+    b"POST /action HTTP/1.1\r\nContent-Length: 5\r\n\r\nx",
+])
+async def test_request_deadlines_close_without_an_answer(monkeypatch, data):
+    monkeypatch.setattr(http_wire, "REQUEST_SECONDS", 0.2)
+    reader = asyncio.StreamReader(limit=16384)
+    reader.feed_data(data)
+
+    result = await asyncio.wait_for(http_wire.read_request(reader), timeout=1)
+
+    assert result == http_wire.RequestClosed()
+
+
+@pytest.mark.asyncio
+async def test_request_body_eof_closes_without_an_answer():
+    reader = asyncio.StreamReader(limit=16384)
+    reader.feed_data(b"POST /action HTTP/1.1\r\nContent-Length: 5\r\n\r\nx")
+    reader.feed_eof()
+
+    result = await http_wire.read_request(reader)
+
+    assert result == http_wire.RequestClosed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("oversized", [True, False])
+async def test_request_lengths_with_many_digits(oversized):
+    value = b"9" * 5000 if oversized else b"0" * 5000 + b"65536"
+    head = b"POST /action HTTP/1.1\r\nContent-Length: " + value + b"\r\n\r\n"
+    reader = asyncio.StreamReader(limit=16384)
+    reader.feed_data(head)
+    body = b"x" * 65536
+    if not oversized:
+        reader.feed_data(body)
+    reader.feed_eof()
+
+    result = await http_wire.read_request(reader)
+
+    if oversized:
+        assert result == http_wire.RequestRefused(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+    else:
+        assert result == http_wire.Request("POST", "/action", head, body)
 
 
 def test_a_heartbeat_says_whether_the_data_behind_it_is_fresh():
@@ -258,7 +399,7 @@ def accounts_server(tmp_path, result=None):
     page = tmp_path / "page.html"
     page.write_text("x")
 
-    def accounts_fn(op, request):
+    def accounts_fn(op, request, check):
         calls.append((op, request.get("account_id")))
         if isinstance(result, Exception):
             raise result
@@ -336,7 +477,7 @@ def update_server(tmp_path, result):
     page = tmp_path / "page.html"
     page.write_text("x")
     return Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: {"groups": []},
-                   action_fn=lambda *a: None, update_fn=lambda: result)
+                   action_fn=lambda *a: None, update_fn=lambda check: result)
 
 
 def test_an_update_that_took_says_so(tmp_path):
@@ -467,7 +608,7 @@ def test_a_paint_the_page_failed_is_logged_as_one_clipped_line(tmp_path):
     page.write_text("<h1>sidebar</h1>")
     logged = []
     sidebar = Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: {"groups": []},
-                      action_fn=lambda session_id, verb, text: None, log_fn=logged.append)
+                      action_fn=lambda session_id, verb, text, asker: None, log_fn=logged.append)
     stack = "TypeError: picked is undefined\n    at answerRows (page.html:2563)\n" + "x" * 900
     status, _, _ = sidebar.handle("POST", f"/page-error?token={TOKEN}",
                                   json.dumps({"error": stack}).encode())
@@ -481,7 +622,7 @@ def test_a_malformed_page_error_is_refused_and_not_logged(tmp_path, body):
     page.write_text("<h1>sidebar</h1>")
     logged = []
     sidebar = Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: {"groups": []},
-                      action_fn=lambda session_id, verb, text: None, log_fn=logged.append)
+                      action_fn=lambda session_id, verb, text, asker: None, log_fn=logged.append)
     status, _, payload = sidebar.handle("POST", f"/page-error?token={TOKEN}", body)
     assert (status, json.loads(payload), logged) == (400, {"error": "a page error needs an error string"}, [])
 
@@ -542,7 +683,7 @@ def github_server(tmp_path, open_page):
     page = tmp_path / "page.html"
     page.write_text("x")
     return Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: {"groups": []},
-                   action_fn=lambda *a: None, github_fn=open_page)
+                   action_fn=lambda *a: None, github_fn=lambda page, check: open_page(page))
 
 
 @pytest.mark.parametrize("page", ["releases", "repository"])
@@ -654,13 +795,13 @@ def _past(tmp_path, reopened, refusal=None):
     page = tmp_path / "page.html"
     page.write_text("<h1>sidebar</h1>")
 
-    def reopen(kind, path, conversation):
+    def reopen(kind, path, conversation, asker):
         if refusal:
             raise ValueError(refusal)
         reopened.append((kind, path, conversation))
 
     return Sidebar(token=TOKEN, page_path=page, snapshot_fn=lambda: {"groups": []},
-                   action_fn=lambda session_id, verb, text: None,
+                   action_fn=lambda session_id, verb, text, asker: None,
                    past_fn=lambda: [{"kind": "cs", "name": "demo", "path": "/Users/x/s/demo", "conversation": None,
                                      "title": None, "at": 1}],
                    reopen_fn=reopen)
@@ -713,7 +854,7 @@ def _ports(tmp_path, acted, refusal=None):
     page.write_text("<h1>sidebar</h1>")
 
     def act(verb):
-        def run(pid, port, started_at):
+        def run(pid, port, started_at, _asker):
             if refusal:
                 raise ports.Refused(refusal)
             acted.append((verb, pid, port, started_at))

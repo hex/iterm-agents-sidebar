@@ -6,12 +6,30 @@ restart and anything stored per-origin is lost with it.
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import sidebar
 from sidebar import DEFAULT_SETTINGS, load_settings, save_settings
+
+
+def test_a_daemon_built_in_a_test_reads_no_settings_of_this_machine():
+    """A Sidebar built with no settings path reads SETTINGS_FILE at once, for its phone flag; a test
+    must never see this machine's own sheet there."""
+    assert Path.home() / ".claude" not in sidebar.SETTINGS_FILE.parents
+
+
+def test_private_panel_settings_on_creation_and_replacement(tmp_path):
+    path = tmp_path / "agents-sidebar-settings.json"
+    save_settings({}, path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)
+    save_settings({"phone_access": True}, path)
+    assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_missing_file_yields_the_defaults(tmp_path):
@@ -55,6 +73,36 @@ def test_saving_one_key_keeps_the_rest(tmp_path):
     save_settings({"volume": 0.2}, store)
     save_settings({"order": "name"}, store)
     assert load_settings(store)["volume"] == 0.2
+
+
+def test_a_save_through_a_linked_sheet_writes_the_sheet_it_names_and_keeps_the_link(tmp_path):
+    kept = tmp_path / "kept" / "settings.json"
+    kept.parent.mkdir()
+    kept.write_text('{"volume": 0.4}')
+    link = tmp_path / "settings.json"
+    link.symlink_to(kept)
+    save_settings({"order": "name"}, link)
+    assert link.is_symlink() and link.resolve() == kept.resolve()
+    stored = json.loads(kept.read_text())
+    assert (stored["volume"], stored["order"]) == (0.4, "name")
+    # Staged beside the sheet itself, and nothing of the staging is left in either folder.
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["kept", "settings.json"]
+    assert [item.name for item in kept.parent.iterdir()] == ["settings.json"]
+
+
+def test_save_settings_reports_a_parent_that_is_a_file(tmp_path):
+    existing = tmp_path / "settings.json"
+    existing.write_text('{"volume": 0.2}')
+    parent = tmp_path / "not-a-directory"
+    parent.write_text("keep me")
+
+    with pytest.raises(OSError) as caught:
+        save_settings({"volume": 0.9}, parent / "settings.json")
+
+    assert caught.value.errno == 17
+    assert caught.value.strerror == "File exists"
+    assert existing.read_text() == '{"volume": 0.2}'
+    assert parent.read_text() == "keep me"
 
 
 def test_unknown_keys_are_dropped(tmp_path):
@@ -101,6 +149,24 @@ def test_post_settings_persists_and_returns_the_result(tmp_path):
     status, _, body = server.handle("POST", "/settings?token=t", b'{"order": "attention"}')
     assert status == 200 and json.loads(body)["order"] == "attention"
     assert load_settings(store)["order"] == "attention"
+
+
+def test_post_settings_reports_a_write_error(tmp_path):
+    server, store = _server(tmp_path)
+    store.write_text('{"order": "name"}')
+    parent = tmp_path / "not-a-directory"
+    parent.write_text("keep me")
+    server.settings_path = parent / "settings.json"
+
+    status, ctype, body = server.handle("POST", "/settings?token=t", b'{"order": "attention"}')
+
+    assert status == 500
+    assert ctype == "application/json"
+    assert json.loads(body) == {
+        "error": f"could not save settings to {parent / 'settings.json'}: File exists"
+    }
+    assert store.read_text() == '{"order": "name"}'
+    assert parent.read_text() == "keep me"
 
 
 def test_settings_need_the_token_like_everything_else(tmp_path):
@@ -205,14 +271,14 @@ def test_linking_cards_starts_off_and_turning_it_on_survives_a_reload(tmp_path):
     assert load_settings(store)["links"] is True
 
 
-def test_codex_hears_the_memory_index_only_once_the_switch_the_panel_saved_is_on(tmp_path):
+def test_codex_hears_the_memory_index_only_once_the_switch_the_panel_saved_is_on(tmp_path, settings_sheet_of_the_test):
     """The index goes to OpenAI, so a panel that never turned the switch on sends nothing. The Codex
     hook reads the sheet the daemon writes, at the same place under HOME."""
     spec = importlib.util.spec_from_file_location(
         "emit_state", Path(__file__).resolve().parent.parent / "plugin" / "hooks-handlers" / "emit-state.py")
     emit_state = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(emit_state)
-    assert sidebar.SETTINGS_FILE.relative_to(Path.home()) == Path(".claude/agents-sidebar-settings.json")
+    assert settings_sheet_of_the_test.relative_to(Path.home()) == Path(".claude/agents-sidebar-settings.json")
     store = tmp_path / ".claude" / "agents-sidebar-settings.json"
     store.parent.mkdir()
     save_settings({}, store)
@@ -283,6 +349,17 @@ def test_a_way_of_marking_the_agent_that_is_not_one_of_them_is_refused():
     """Refused as a number that is not one is: the default stands."""
     for junk in ("stripe", "", None, 3, True, ["tag"]):
         assert sidebar._clean({"provider_mark": junk})["provider_mark"] == "groups"
+
+
+def test_project_commands_show_in_the_menu_and_on_the_card_until_changed(tmp_path):
+    """One of four: off, where no project is read, the card's menu, chips on the card, or both."""
+    store = tmp_path / "settings.json"
+    assert DEFAULT_SETTINGS["project_commands"] == "both"
+    for choice in ("off", "menu", "card", "both"):
+        assert save_settings({"project_commands": choice}, store)["project_commands"] == choice
+        assert load_settings(store)["project_commands"] == choice
+    for junk in ("chips", "", None, 0, False, ["menu"]):
+        assert sidebar._clean({"project_commands": junk})["project_commands"] == "both"
 
 
 def test_shell_names_keep_the_panel_face_until_another_is_chosen(tmp_path):
@@ -369,13 +446,137 @@ def test_a_new_setting_takes_its_default_on_an_install_that_saved_before_it(tmp_
     assert (s["tab_status"], s["offer_tab_status"], s["tab_colour"], s["mark_badge"]) == (True, True, True, False)
 
 
-def test_api_credits_are_off_until_asked_for(tmp_path):
-    """The spec's promise: nothing changes for an install that never turns it on."""
-    assert load_settings(tmp_path / "nope.json")["api_fallback"] is False
+ROUTER = {"hardware": "02:00:5e:10:00:01", "router": "192.0.2.30", "since": 1796126400}
+OTHER = {"hardware": "02:00:5e:10:00:02", "router": "198.51.100.31", "since": 1793534400}
 
 
-def test_the_spend_cap_is_no_panel_setting(tmp_path):
-    """Each account's key carries its own cap, in the account store."""
+def test_the_turned_on_networks_keep_each_good_entry_once_and_nothing_else(tmp_path):
     store = tmp_path / "settings.json"
-    saved = save_settings({"api_fallback": True, "api_fallback_cap_usd": 12.5}, store)
-    assert (saved["api_fallback"], "api_fallback_cap_usd" in saved) == (True, False)
+    assert load_settings(store)["phone_networks"] == []
+    save_settings({"phone_networks": [ROUTER, {**ROUTER, "since": 1}, {**ROUTER, "hardware": "02:00:5E:10:00:01"},
+                                      {"hardware": "02:00:5e:10:00:02"}, "en0", OTHER]}, store)
+    assert load_settings(store)["phone_networks"] == [ROUTER, OTHER]
+    save_settings({"phone_networks": [ROUTER]}, store)
+    save_settings({"phone_networks": 7}, store)
+    assert load_settings(store)["phone_networks"] == []
+    store.write_text(json.dumps({"phone_networks": 7}))
+    assert load_settings(store)["phone_networks"] == []
+
+
+def test_the_mac_changes_the_turned_on_networks_only_through_their_routes(tmp_path):
+    server, store = _server(tmp_path)
+    save_settings({"phone_networks": [ROUTER]}, store)
+    status, _, body = server.handle("POST", "/settings?token=t", json.dumps({"phone_networks": [], "ui_scale": 1.2}).encode())
+    assert (status, json.loads(body)) == (400, {
+        "error": "phone_networks changes only through /phone/networks/on and /phone/networks/off"})
+    assert load_settings(store)["phone_networks"] == [ROUTER]
+    assert load_settings(store)["ui_scale"] == DEFAULT_SETTINGS["ui_scale"]
+
+
+def test_turn_off_writes_the_file_with_no_phone_gateway_to_ask(tmp_path):
+    server, store = _server(tmp_path)
+    assert server.phone_proxy is None
+    save_settings({"phone_networks": [ROUTER, OTHER]}, store)
+    pair = {"hardware": OTHER["hardware"], "router": OTHER["router"]}
+    assert server.handle("POST", "/phone/networks/off?token=t", json.dumps(pair).encode()) == (
+        200, "application/json", b'{"ok": true}')
+    assert load_settings(store)["phone_networks"] == [ROUTER]
+    assert server.handle("POST", "/phone/networks/on?token=t", json.dumps(pair).encode()) == (
+        503, "application/json", b'{"error": "phone access is not ready"}')
+    assert load_settings(store)["phone_networks"] == [ROUTER]
+
+
+def test_a_turned_on_list_the_gateway_cannot_read_stays_as_stored_until_the_owner_fixes_it(tmp_path):
+    server, store = _server(tmp_path)
+    logs = []
+    server.log_fn = logs.append
+    pair = {"hardware": ROUTER["hardware"], "router": ROUTER["router"]}
+    for stored in ([ROUTER, {"hardware": "02:00:5e:10:00:02"}], 7, None):
+        store.write_text(json.dumps({"phone_networks": stored}))
+        # Another setting saves and the list stays as stored, so the row still says it cannot be read.
+        assert server.handle("POST", "/settings?token=t", b'{"ui_scale": 1.2}')[0] == 200
+        assert json.loads(store.read_text()) == {**json.loads(json.dumps(load_settings(store))), "phone_networks": stored}
+        assert load_settings(store)["ui_scale"] == 1.2
+        # Turn off would write the list again without what it cannot read: it is refused and writes nothing.
+        assert server.handle("POST", "/phone/networks/off?token=t", json.dumps(pair).encode()) == (
+            409, "application/json",
+            json.dumps({"error": f"phone_networks in {store} cannot be read: fix or remove it first"}).encode())
+        assert json.loads(store.read_text())["phone_networks"] == stored
+        # Said once for each list it cannot read, however often Turn off is pressed.
+        assert server.handle("POST", "/phone/networks/off?token=t", json.dumps(pair).encode())[0] == 409
+    assert logs == [f"phone_networks in {store} cannot be read, so Turn on and Turn off change nothing until it is "
+                    f"fixed: {stored!r}" for stored in ([ROUTER, {"hardware": "02:00:5e:10:00:02"}], 7, None)]
+    store.write_text(json.dumps({"phone_networks": [ROUTER]}))
+    assert server.handle("POST", "/phone/networks/off?token=t", json.dumps(pair).encode())[0] == 200
+    assert json.loads(store.read_text())["phone_networks"] == []
+
+
+def test_two_turn_offs_at_once_each_take_their_own_network_off(tmp_path, monkeypatch):
+    """The first has read the list and is held before it writes; the second comes in then. Each Turn off reads,
+    changes and writes the list whole, so neither brings back the network the other took off."""
+    server, store = _server(tmp_path)
+    save_settings({"phone_networks": [ROUTER, OTHER]}, store)
+    loaded, go = threading.Event(), threading.Event()
+    real_load = sidebar.load_settings
+
+    def held_load(path=None):
+        settings = real_load(path)
+        if threading.current_thread().name == "first off" and not loaded.is_set():
+            loaded.set()
+            assert go.wait(10)
+        return settings
+
+    monkeypatch.setattr(sidebar, "load_settings", held_load)
+    answers = {}
+
+    def turn_off(name, entry):
+        pair = {"hardware": entry["hardware"], "router": entry["router"]}
+        return threading.Thread(name=name, target=lambda: answers.update(
+            {name: server.handle("POST", "/phone/networks/off?token=t", json.dumps(pair).encode())}))
+
+    first, second = turn_off("first off", ROUTER), turn_off("second off", OTHER)
+    first.start()
+    assert loaded.wait(10)
+    second.start()
+    # Long enough for a Turn off that does not wait for the held one to have written.
+    second.join(1)
+    go.set()
+    first.join(10)
+    second.join(10)
+    assert answers == {name: (200, "application/json", b'{"ok": true}') for name in ("first off", "second off")}
+    assert load_settings(store)["phone_networks"] == []
+
+
+def test_a_turn_off_racing_an_unrelated_save_is_not_undone_by_it(tmp_path, monkeypatch):
+    """The unrelated save has read the file and is held before its write; the Turn off comes in then. Each
+    load-merge-replace runs whole, so the unrelated save's write never brings the network back."""
+    server, store = _server(tmp_path)
+    save_settings({"phone_networks": [ROUTER]}, store)
+    loaded, go = threading.Event(), threading.Event()
+    real_load = sidebar.load_settings
+
+    def held_load(path=None):
+        settings = real_load(path)
+        if threading.current_thread().name == "unrelated save" and not loaded.is_set():
+            loaded.set()
+            assert go.wait(10)
+        return settings
+
+    monkeypatch.setattr(sidebar, "load_settings", held_load)
+    answers = {}
+    unrelated = threading.Thread(name="unrelated save", target=lambda: answers.update(
+        save=server.handle("POST", "/settings?token=t", b'{"ui_scale": 1.2}')))
+    pair = {"hardware": ROUTER["hardware"], "router": ROUTER["router"]}
+    turn_off = threading.Thread(target=lambda: answers.update(
+        off=server.handle("POST", "/phone/networks/off?token=t", json.dumps(pair).encode())))
+    unrelated.start()
+    assert loaded.wait(10)
+    turn_off.start()
+    # Long enough for a Turn off that does not wait for the held save to have written.
+    turn_off.join(1)
+    go.set()
+    unrelated.join(10)
+    turn_off.join(10)
+    assert answers["save"][0] == 200 and answers["off"] == (200, "application/json", b'{"ok": true}')
+    assert load_settings(store)["phone_networks"] == []
+    assert load_settings(store)["ui_scale"] == 1.2

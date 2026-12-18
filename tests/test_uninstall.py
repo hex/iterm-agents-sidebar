@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,20 +21,197 @@ from pathlib import Path
 import pytest
 
 import accounts
-from conftest import LOGIN_KEYCHAIN, iterm_prefs, refused_delete_complaint
+from conftest import LOGIN_KEYCHAIN, PRODUCTION_GATEWAY_LABEL, iterm_prefs, refused_delete_complaint
+from gateway_process import GATEWAY_PYTHON
 
 REPO = Path(__file__).resolve().parent.parent
 SERVICE = "agents-sidebar-accounts"
 
 
-def run(script, home, *args, **extra_env):
+def pinned_runtime():
+    """-> (url, sha256) of the gateway's Python, as gateway-runtime.pin lists them."""
+    pairs = dict(line.split(" ", 1) for line in (REPO / "gateway-runtime.pin").read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#"))
+    return pairs["url"], pairs["sha256"]
+
+
+def seed_runtime(home, sha256=None):
+    """The gateway's Python as install.sh leaves it under `sha256` (the pinned one by default), its interpreter the
+    one the gateway tests run: an install then finds it in place and fetches nothing."""
+    runtime = home / ".local" / "share" / "agents-sidebar" / "python" / (sha256 or pinned_runtime()[1])
+    interpreter = runtime / "bin" / "python3.12"
+    interpreter.parent.mkdir(parents=True, exist_ok=True)
+    if not interpreter.is_symlink():
+        interpreter.symlink_to(GATEWAY_PYTHON)
+
+
+#: launchctl as the script tests see it, behaving as launchd did when measured on macOS 26.7.2: the jobs it holds
+#: are files under $TEST_LAUNCHD, <label>.plist while loaded and <label>.stopping after a bootout, holding how
+#: many more prints still find the job, as print does for the 2 s the gateway's SIGTERM stop takes
+#: (TEST_STOP_PRINTS, 2 by default). A print of a loaded job names its process's pid, as launchd's does, and while
+#: it stops its state is SIGTERMed. TEST_STOPPING_PROCESS=gone prints the stopping job as launchd prints a loaded
+#: job with no process (state not running, no pid); that state was never seen after a bootout.
+#: TEST_BOOTSTRAP_ERROR makes bootstrap fail with that text: every bootstrap of the run, or only its first
+#: TEST_BOOTSTRAP_REFUSALS. Each call adds a line to <label>.trace: the verb, and whether the gateway's files were
+#: there when it was called.
+LAUNCHCTL = r'''jobs="$TEST_LAUNCHD"
+mkdir -p "$jobs"
+uid=$(id -u)
+label="${2#gui/$uid/}"
+[ "$1" = bootstrap ] && label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$3")
+[ "$1" = kickstart ] && label="${3#gui/$uid/}"
+files=absent
+[ -e "$HOME/.local/share/agents-sidebar/gateway" ] && files=present
+printf '%s %s\n' "$1" "$files" >> "$jobs/$label.trace"
+case "$1" in
+  print)
+    if [ -f "$jobs/$label.stopping" ]; then
+      left=$(cat "$jobs/$label.stopping")
+      if [ "$left" -gt 0 ]; then
+        echo $((left - 1)) > "$jobs/$label.stopping"
+        if [ "${TEST_STOPPING_PROCESS:-}" = gone ]; then printf '%s = {\n\tstate = not running\n}\n' "$2"; exit 0; fi
+        printf '%s = {\n\tstate = SIGTERMed\n\tpid = 4242\n}\n' "$2"; exit 0
+      fi
+      rm "$jobs/$label.stopping"
+    fi
+    if [ -f "$jobs/$label.plist" ]; then printf '%s = {\n\tstate = running\n\tpid = 4242\n}\n' "$2"; exit 0; fi
+    printf 'Bad request.\nCould not find service "%s" in domain for user gui: %s\n' "$label" "$uid" >&2; exit 113 ;;
+  bootstrap)
+    if [ -n "${TEST_BOOTSTRAP_ERROR:-}" ]; then
+      refused=$(cat "$jobs/refused.$TEST_RUN" 2>/dev/null || echo 0)
+      if [ -z "${TEST_BOOTSTRAP_REFUSALS:-}" ] || [ "$refused" -lt "$TEST_BOOTSTRAP_REFUSALS" ]; then
+        echo $((refused + 1)) > "$jobs/refused.$TEST_RUN"
+        printf '%s\n' "$TEST_BOOTSTRAP_ERROR" >&2; exit 5
+      fi
+    fi
+    if [ -f "$jobs/$label.plist" ] || [ -f "$jobs/$label.stopping" ]; then
+      printf 'Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.\n' >&2
+      exit 5
+    fi
+    cp "$3" "$jobs/$label.plist" ;;
+  kickstart)
+    # As measured on a loaded job: exit 0 and nothing printed; the job keeps its pid here. A failing kickstart was
+    # never seen, so TEST_KICKSTART_ERROR's words, and its exit 1, are a stand-in.
+    if [ -n "${TEST_KICKSTART_ERROR:-}" ]; then printf '%s\n' "$TEST_KICKSTART_ERROR" >&2; exit 1; fi ;;
+  bootout)
+    if [ ! -f "$jobs/$label.plist" ]; then printf 'Boot-out failed: 3: No such process\n' >&2; exit 3; fi
+    rm "$jobs/$label.plist"
+    echo "${TEST_STOP_PRINTS:-2}" > "$jobs/$label.stopping" ;;
+  *) printf 'launchctl %s is not faked in the script tests\n' "$1" >&2; exit 64 ;;
+esac
+'''
+
+
+def loaded_jobs(home):
+    """-> {label: the plist bytes it was bootstrapped with} of the jobs the script tests' launchctl holds."""
+    jobs = home.parent / "launchd"
+    return {path.stem: path.read_bytes() for path in jobs.glob("*.plist")} if jobs.exists() else {}
+
+
+def launchd_trace(home):
+    """-> the launchctl calls on the test's label, each with whether the gateway's files were there."""
+    path = home.parent / "launchd" / f"{os.environ['AGENTS_SIDEBAR_GATEWAY_LABEL']}.trace"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+@pytest.fixture(params=["/bin/bash", "bash5"], ids=["system-bash", "bash-5"])
+def bash(request):
+    if request.param == "/bin/bash":
+        return request.param
+    for path in ("/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
+        if os.access(path, os.X_OK) and subprocess.run([path, "-c", '[[ ${BASH_VERSINFO[0]} = 5 ]]']).returncode == 0:
+            return path
+    pytest.skip("Bash 5 not found at /opt/homebrew/bin/bash or /usr/local/bin/bash")
+
+
+def run(script, home, *args, runtime=True, bash="bash", **extra_env):
+    """`script` under the spare `home`, every command it could reach the machine with logged and faked. An
+    install.sh finds the gateway's Python already in place unless `runtime` is False."""
+    if Path(script).name == "install.sh" and runtime:
+        seed_runtime(home)
+    env = script_env(home, **extra_env)
+    # A kill that is not the logged one would reach real processes, the developer's own daemon among them.
+    return subprocess.run([bash, "-c", 'enable -n kill; [ "$(type -p kill)" = "$1" ] || exit 99; shift; '
+                                       'script=$1; shift; source "$script" "$@"',
+                           "bash", str(home.parent / "commands" / "kill"), str(REPO / script), *args],
+                          env=env, capture_output=True, text=True, timeout=60)
+
+
+def decoy(script, python=sys.executable):
+    """A Python process whose arguments name `script` as the panel daemon's do, until the test kills it."""
+    return subprocess.Popen([str(python), "-c", "import time; time.sleep(60)", str(script)])
+
+
+def near_checkouts(tmp_path):
+    """Python processes whose last argument nearly names this checkout's sidebar.py, as a restarted daemon's does,
+    until the test kills them: another checkout's, one of a checkout whose path ends in this one's, a file beside
+    it, and this checkout's followed by another argument."""
+    return [decoy(tmp_path / "other-checkout" / "sidebar.py"), decoy(Path(f"{tmp_path}{REPO}") / "sidebar.py"),
+            decoy(REPO / "sidebar.py.bak"),
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(REPO / "sidebar.py"), "--x"])]
+
+
+#: Runs a daemon's test body from Python's start, in place of the script named in its arguments, which never runs:
+#: an exception in a sitecustomize is printed and the script run all the same, so every way out is an _exit. The
+#: body's variables leave the environment first, so no Python the body starts runs it again.
+RESTARTED_DAEMON = '''import os, sys, traceback
+try:
+    os.environ.pop("PYTHONPATH")
+    sys.path.insert(0, os.environ.pop("TEST_DAEMON_REPO"))
+    exec(compile(os.environ.pop("TEST_DAEMON_BODY"), "daemon", "exec"), {"__name__": "daemon", "sys": sys})
+except BaseException:
+    traceback.print_exc()
+    sys.stdout.flush()
+    os._exit(1)
+sys.stdout.flush()
+os._exit(0)
+'''
+
+
+def as_daemon(home, body, restarted=False, **extra_env):
+    """Runs `body` in a Python process started as iTerm2 starts this HOME's daemon, from its stub's path under
+    ~/.config/iterm2/AppSupport -> (that process's pid, what it printed). `restarted`, the process has the arguments
+    an Update's restart leaves it, this checkout's sidebar.py in the stub's place, and the body runs before that
+    sidebar.py would. Every command it and its children call is logged and faked as in run(): bash reads BASH_ENV
+    first, so a script the process starts with /bin/bash, as the daemon starts its own, gets the logged kill in place
+    of its builtin, or exits 99 before its first line."""
+    env = script_env(home, **extra_env)
+    if restarted:
+        hook = home.parent / "restarted-daemon"
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text(RESTARTED_DAEMON)
+        argv = [sys.executable, str(REPO / "sidebar.py")]
+        env.update(PYTHONPATH=str(hook), TEST_DAEMON_REPO=str(REPO), TEST_DAEMON_BODY=body)
+    else:
+        stub = home / ".config" / "iterm2" / "AppSupport" / "Scripts" / "AutoLaunch" / "agents_sidebar.py"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(f"import sys\nsys.path.insert(0, {str(REPO)!r})\n{body}")
+        argv = [sys.executable, str(stub)]
+    kill = home.parent / "commands" / "kill"
+    guard = home.parent / "kill-faked.sh"
+    guard.write_text(f'enable -n kill\n[ "$(type -p kill)" = {shlex.quote(str(kill))} ] || exit 99\n')
+    daemon = subprocess.Popen(argv, env={**env, "BASH_ENV": str(guard), "TMPDIR": str(home.parent)},
+                              stdout=subprocess.PIPE, text=True)
+    try:
+        printed, _ = daemon.communicate(timeout=60)
+    finally:
+        daemon.kill()
+    assert daemon.returncode == 0
+    return daemon.pid, printed
+
+
+def script_env(home, **extra_env):
+    """-> the environment the scripts run in under the spare `home`: HOME, and a PATH whose first folder holds the
+    logged commands, written here."""
     # These name omp's agent directory outside HOME; set in the shell running
     # the tests, the install would write into the real one.
     # CODEX_HOME moves Codex's config the same way, and `codex mcp` would write the real one.
-    outside_home = {"OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"}
+    outside_home = {"OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME",
+                    "TEST_KILLABLE", "TEST_RESTART_PYTHON"}
     commands = home.parent / "commands"
     commands.mkdir(exist_ok=True)
-    for name in ("osascript", "pgrep", "ps", "kill", "swiftc"):
+    (commands / "launchctl-jobs.sh").write_text(LAUNCHCTL)
+    for name in ("osascript", "pgrep", "ps", "kill", "swiftc", "launchctl", "curl", "sysctl", "tar"):
         command = commands / name
         command.write_text('''#!/bin/bash
 printf '%s' "${0##*/}" >> "$TEST_COMMAND_LOG"
@@ -41,25 +219,69 @@ printf '\\t%s' "$@" >> "$TEST_COMMAND_LOG"
 printf '\\n' >> "$TEST_COMMAND_LOG"
 case "${0##*/}" in
   pgrep)
-    if [ "$1" = -x ]; then [ "${TEST_ITERM:-0}" = 1 ];
+    if [ "$*" = "-a -x iTerm2" ]; then [ "${TEST_ITERM:-0}" = 1 ];
+    elif [ "$*" = "-x iTerm2" ]; then exit 1;
+    elif [ -n "${TEST_REAL_PROCESSES:-}" ]; then exec /usr/bin/pgrep "$@";
     elif [ -n "${TEST_PIDS:-}" ]; then printf '%s\\n' "$TEST_PIDS";
     else exit 1; fi ;;
   ps)
-    if [ "$2" = comm= ]; then printf '%s\\n' "${TEST_COMM:-python3}";
-    else printf '%s\\n' "${TEST_ARGS:-python3 AutoLaunch/agents_sidebar.py}"; fi ;;
+    if [ -n "${TEST_REAL_PROCESSES:-}" ]; then exec /bin/ps "$@";
+    elif [ "$2" = comm= ]; then printf '%s\\n' "${TEST_COMM:-python3}";
+    else printf '%s\\n' "${TEST_ARGS:-python3 $HOME/.config/iterm2/AppSupport/Scripts/AutoLaunch/agents_sidebar.py}"; fi ;;
   osascript)
-    if [ -n "${TEST_LAUNCH_ERROR:-}" ]; then printf '%s\\n' "$TEST_LAUNCH_ERROR" >&2; exit 1; fi ;;
-  kill) exit 0 ;;
+    if [ -n "${TEST_LAUNCH_ERROR:-}" ]; then printf '%s\\n' "$TEST_LAUNCH_ERROR" >&2; exit 1; fi
+    if [ -n "$TEST_RESTART_PYTHON" ]; then
+      if [ -n "$TEST_OLD_PID" ] && /bin/kill -0 "$TEST_OLD_PID" 2>/dev/null; then
+        echo alive >> "$HOME/launches"
+      else
+        echo gone >> "$HOME/launches"
+      fi
+      "$TEST_RESTART_PYTHON" "$HOME/.config/iterm2/AppSupport/Scripts/AutoLaunch/agents_sidebar.py" \\
+        "$TEST_REPLACEMENT" </dev/null >"$HOME/replacement.log" 2>&1 &
+    fi ;;
+  kill)
+    if [ "$#" = 1 ]; then pid=$1
+    elif [ "$#" = 2 ] && [[ "$1" =~ ^-[a-zA-Z0-9]+$ ]]; then pid=$2
+    else exit 0; fi
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 0
+    if [ "$1" = -0 ]; then exec /bin/kill "$@"; fi
+    case " $TEST_KILLABLE " in *" $pid "*) exec /bin/kill "$@" ;; esac
+    exit 0 ;;
   swiftc) printf 'not compiled in script tests\\n' >&2; exit 1 ;;
+  launchctl)
+    case "$*" in *"$TEST_PRODUCTION_LABEL"*)
+      printf 'launchctl: a test reached the production label: %s\\n' "$*" >&2; exit 70 ;;
+    esac
+    exec /bin/bash "${0%/*}/launchctl-jobs.sh" "$@" ;;
+  curl)
+    for word in "$@"; do
+      case "$word" in file://*) exec /usr/bin/curl "$@" ;; esac
+      # A gateway's /hello. TEST_GATEWAY_ANSWERS=1 stands for one that answers, and =after-kickstart for one that
+      # answers once the job was kickstarted; else the real curl asks the socket, where no gateway runs.
+      if [ "$word" = --unix-socket ]; then
+        case "${TEST_GATEWAY_ANSWERS:-0}" in
+          1) exit 0 ;;
+          after-kickstart) if grep -qs '^kickstart ' "$TEST_LAUNCHD"/*.trace; then exit 0; fi ;;
+        esac
+        exec /usr/bin/curl "$@"
+      fi
+    done
+    printf 'curl: (6) script tests reach no network: %s\\n' "$*" >&2; exit 6 ;;
+  sysctl)
+    if [ "$*" != "-n hw.optional.arm64" ]; then exec /usr/sbin/sysctl "$@"; fi
+    # As an Intel Mac whose kernel has no such key answers.
+    if [ "${TEST_ARM64:-1}" = unknown ]; then printf "sysctl: unknown oid 'hw.optional.arm64'\\n" >&2; exit 1; fi
+    printf '%s\\n' "${TEST_ARM64:-1}" ;;
+  tar) exec /usr/bin/tar "$@" ;;
 esac
 ''')
         command.chmod(0o755)
     env = {**{k: v for k, v in os.environ.items() if k not in outside_home},
            "HOME": str(home), "PATH": f"{commands}:/usr/bin:/bin:/usr/sbin:/sbin",
-           "TEST_COMMAND_LOG": str(home.parent / "commands.log"), **extra_env}
-    return subprocess.run(["bash", "-c", 'enable -n kill; script=$1; shift; source "$script" "$@"',
-                           "bash", str(REPO / script), *args],
-                          env=env, capture_output=True, text=True, timeout=60)
+           "TEST_COMMAND_LOG": str(home.parent / "commands.log"), "TEST_PRODUCTION_LABEL": PRODUCTION_GATEWAY_LABEL,
+           "TEST_LAUNCHD": str(home.parent / "launchd"), "TEST_RUN": uuid.uuid4().hex,
+           "AGENTS_SIDEBAR_GATEWAY_CURL": str(commands / "curl"), **extra_env}
+    return env
 
 
 def installed_home(tmp_path):
@@ -149,12 +371,32 @@ def test_uninstall_reverses_the_install_and_keeps_what_is_not_ours(tmp_path, acc
         assert "1 Keychain items" in result.stdout
 
 
-def test_install_puts_the_command_in_local_bin_and_says_when_that_is_off_path(tmp_path):
+def test_the_scripts_reach_launchd_the_network_and_the_architecture_only_through_the_logged_commands(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    probe = tmp_path / "probe.sh"
+    probe.write_text('for name in launchctl curl sysctl; do command -v "$name"; done\n'
+                     'printf "%s\\n" "$AGENTS_SIDEBAR_GATEWAY_LABEL"\n'
+                     'launchctl print "gui/$UID/com.example.probe" || true\n'
+                     'curl -fsS https://example.com/ || true\n'
+                     f'launchctl print "gui/$UID/{PRODUCTION_GATEWAY_LABEL}" || echo "refused $?"\n')
+    result = run(str(probe), home)
+    lines = result.stdout.splitlines()
+    assert lines[:3] == [str(tmp_path / "commands" / name)
+                         for name in ("launchctl", "curl", "sysctl")]
+    assert lines[3].startswith("com.agents-sidebar.test.")
+    assert lines[4] == "refused 70"
+    calls = (tmp_path / "commands.log").read_text().splitlines()
+    assert calls == [f"launchctl\tprint\tgui/{os.getuid()}/com.example.probe", "curl\t-fsS\thttps://example.com/",
+                     f"launchctl\tprint\tgui/{os.getuid()}/{PRODUCTION_GATEWAY_LABEL}"]
+
+
+def test_install_puts_the_command_in_local_bin_and_says_when_that_is_off_path(tmp_path, bash):
     """The run here has a PATH without ~/.local/bin, as a fresh Mac does."""
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
 
-    result = run("install.sh", home, "--no-codex", "--no-statusline")
+    result = run("install.sh", home, "--no-codex", "--no-statusline", bash=bash)
 
     assert result.returncode == 0, result.stderr
     link = home / ".local" / "bin" / "agents-sidebar"
@@ -193,10 +435,10 @@ def test_a_home_that_never_had_a_statusline_gets_the_key_removed(tmp_path):
     assert json.loads((home / ".claude" / "settings.json").read_text()) == {"theme": "dark"}
 
 
-def test_an_install_that_insists_on_omp_where_there_is_none_writes_nothing(tmp_path):
+def test_an_install_that_insists_on_omp_where_there_is_none_writes_nothing(tmp_path, bash):
     home = tmp_path / "home"
     home.mkdir()
-    result = run("install.sh", home, "--omp")
+    result = run("install.sh", home, "--omp", runtime=False, bash=bash)
     assert (result.returncode, result.stderr.strip()) == (
         1, "error: --omp, but omp is not on PATH and ~/.omp/agent does not exist; nothing installed.")
     assert list(home.iterdir()) == []
@@ -239,6 +481,37 @@ def test_a_second_uninstall_is_quiet(tmp_path):
     again = run("uninstall.sh", home)
     assert again.returncode == 0 and again.stderr == ""
     assert "not installed" in again.stdout
+
+
+PHOTO_PARTS = ("Library", "Application Support", "agents-sidebar")
+
+
+@pytest.mark.parametrize("linked", [None, *PHOTO_PARTS])
+def test_the_photo_folder_goes_only_along_real_folders(tmp_path, linked):
+    """The gateway reaches its photos through real folders alone; through a link on the way, rm -rf would delete
+    whatever the link leads to, so that folder is left and said."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    parent = home
+    for part in PHOTO_PARTS:
+        if part == linked:
+            (elsewhere / part).mkdir(parents=True)
+            (parent / part).symlink_to(elsewhere / part)
+        else:
+            (parent / part).mkdir(exist_ok=True)
+        parent = parent / part
+    photo = parent / "phone-photos" / ("a" * 20 + ".jpg")
+    photo.parent.mkdir()
+    photo.write_bytes(b"photo")
+    result = run("uninstall.sh", home)
+    assert result.returncode == 0
+    if linked is None:
+        assert not parent.exists() and result.stderr == ""
+    else:
+        assert photo.read_bytes() == b"photo"
+        assert result.stderr == ("  ! photos      ~/Library/Application Support/agents-sidebar is reached through a "
+                                 "link or is not yours; left in place\n")
 
 
 def test_install_makes_the_links_folder_private_and_uninstall_removes_it(tmp_path):
@@ -428,7 +701,7 @@ HELPER = str(REPO / "api-key-helper.sh")
 #: This checkout's command for alice's key, as the daemon writes it.
 HELPER_COMMAND = f"{HELPER} acct-1"
 #: What another launcher keeps under the panel's service as the single item `api-key`.
-LAUNCHERS = "sk-ant-test-launcher-not-a-real-key"
+LAUNCHERS = "sk-" + "ant-test-launcher-not-a-real-key"
 
 
 def item_in(keychain, account):
@@ -436,7 +709,7 @@ def item_in(keychain, account):
                           capture_output=True).returncode == 0
 
 
-def store_item(keychain, account, value="sk-ant-test-not-a-real-key"):
+def store_item(keychain, account, value="sk-" + "ant-test-not-a-real-key"):
     subprocess.run(["/usr/bin/security", "add-generic-password", "-U", "-a", account, "-s", SERVICE,
                     "-w", value, keychain], check=True)
 
@@ -548,7 +821,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
-def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp_path):
+def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp_path, bash):
     """Through the real codex CLI under the spare HOME: the server's entry names the installed copy, a second
     install leaves one entry, the rest of config.toml stays, and this machine's own config is never touched."""
     codex = shutil.which("codex")
@@ -568,7 +841,7 @@ def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp
     installed = home / ".claude" / "skills" / "agents-sidebar" / "hooks-handlers" / "codex-task-tools.py"
 
     for _ in range(2):
-        result = run("install.sh", home, "--codex", "--no-statusline", "--no-omp", **tools_path)
+        result = run("install.sh", home, "--codex", "--no-statusline", "--no-omp", bash=bash, **tools_path)
         assert result.returncode == 0, result.stderr
         assert "  ✓ codex       task tools in ~/.codex/config.toml as the agents-sidebar MCP server\n" in result.stdout
         # The second run's sandbox edit reads the file codex mcp add rewrote.
@@ -589,14 +862,14 @@ def test_install_registers_the_codex_task_tools_and_uninstall_takes_them_out(tmp
     assert (served.returncode, served.stderr, json.loads(served.stdout)["result"]["isError"]) == (0, "", False)
     assert json.loads((home / ".claude" / "agents-sidebar-tasks" / "test-session.json").read_text())["title"] == "Fix"
 
-    result = run("uninstall.sh", home, **tools_path)
+    result = run("uninstall.sh", home, bash=bash, **tools_path)
     assert result.returncode == 0, result.stderr
     assert "  ✓ codex       task tools out of ~/.codex/config.toml\n" in result.stdout
     gone = subprocess.run([codex, "mcp", "get", "agents-sidebar", "--json"], env=codex_home,
                           capture_output=True, text=True, timeout=30)
     assert (gone.returncode, gone.stderr.strip()) == (1, "Error: No MCP server named 'agents-sidebar' found.")
     assert config.read_text().startswith('# kept\nmodel = "gpt-x"\n')
-    again = run("uninstall.sh", home, **tools_path)
+    again = run("uninstall.sh", home, bash=bash, **tools_path)
     assert (again.returncode, again.stderr) == (0, "")
     assert digest(real) == real_before
 

@@ -3,7 +3,10 @@
 import asyncio
 import json
 import os
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -29,8 +32,9 @@ async def request(app, target, received=None, body=b""):
         handlers.append(asyncio.create_task(transport._client(reader, writer)))
     server = await asyncio.start_server(connected, "127.0.0.1", 0)
     async with server:
-        reader, writer = await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
-        writer.write(f"POST {target} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        transport.port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", transport.port)
+        writer.write(f"POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{transport.port}\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
         await writer.drain()
         response = await asyncio.wait_for(reader.read(), 5)
         if received:
@@ -108,3 +112,34 @@ def test_uninstall_accepts_only_a_boolean_keep_accounts_option(tmp_path, monkeyp
     assert (status, json.loads(reply)) == (400, {"error": "expected only an optional boolean keep_accounts"})
     assert app.uninstall_job is None
     assert list(tmp_path.glob("*.log")) == []
+
+
+def test_a_script_started_by_uninstall_runs_to_its_end_after_it_stops_its_daemon(tmp_path):
+    """A stand-in for uninstall.sh that signals the daemon that started it, and the daemon's whole process group:
+    the script is in a session of its own, so it runs on. That uninstall.sh finds that daemon is
+    test_uninstall_gateway's to show."""
+    script = tmp_path / "uninstall.sh"
+    finished = tmp_path / "finished"
+    script.write_text(f'''#!/bin/bash
+kill -TERM "$PPID"
+kill -TERM -- "-$DAEMON_GROUP"
+sleep 0.5
+echo "ran on after the daemon stopped" > {str(finished)!r}
+''')
+    daemon = subprocess.Popen([sys.executable, "-c", f'''
+import asyncio, os, sys, time
+sys.path.insert(0, {str(Path(sidebar.__file__).parent)!r})
+import sidebar
+os.environ["DAEMON_GROUP"] = str(os.getpgrp())
+sidebar.UNINSTALL_SCRIPT = sidebar.Path({str(script)!r})
+asyncio.run(sidebar.Uninstall(False).start())
+time.sleep(30)
+'''], env={**os.environ, "TMPDIR": str(tmp_path)}, start_new_session=True)
+    try:
+        assert daemon.wait(10) == -signal.SIGTERM
+        deadline = time.monotonic() + 5
+        while not finished.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert finished.read_text() == "ran on after the daemon stopped\n"
+    finally:
+        daemon.kill()
