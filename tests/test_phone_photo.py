@@ -173,6 +173,21 @@ async def test_a_photo_lands_once_byte_for_byte_and_its_quoted_path_is_typed_in_
 
 
 @pytest.mark.asyncio
+async def test_a_photo_goes_in_after_the_prompt_or_answer_typing_into_its_pane(photo_ports):
+    """One prompt, answer or photo at a time per pane: a photo sent while a prompt holds the pane waits for it, so it
+    lands after the prompt's Enter and the prompt reads the box as it was typed."""
+    async with photo_ports() as env:
+        with phone_photo.PhotoFolder() as folder:
+            name = phone_photo.write_photo(folder, PHOTO)
+        async with env.bridge.answer_locks.setdefault(CLAUDE, asyncio.Lock()):
+            photo = asyncio.ensure_future(env.bridge.type_photo(CLAUDE, name, sidebar.FROM_MAC))
+            done, _ = await asyncio.wait([photo], timeout=2)
+            assert (done, env.typed) == (set(), [])
+        assert await photo == (200, {"typed": True})
+        assert env.typed == [(CLAUDE, f'@"{phone_photo.photo_folder() / name}" ')]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("size, stroke", [
     (262_144, '@"{path}" '),
     (262_145, "\x1b[200~{path}\x1b[201~"),

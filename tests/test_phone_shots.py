@@ -1,4 +1,4 @@
-# ABOUTME: A phone's Enter alone must still reach a Claude prompt after the route has answered 200.
+# ABOUTME: A phone's Enter alone reaches a Claude prompt only while the pane, read again, takes it; else a 409 says why.
 # ABOUTME: The pane may disagree with the last idle frame. Replies, tiles, the page and other agents skip the read.
 import asyncio
 import json
@@ -25,8 +25,9 @@ def log_lines():
     return [line.split(" ", 2)[2] for line in log.read_text().splitlines()] if log.exists() else []
 
 
-async def phone_prompt(env, session, text="\n"):
-    """Keep the dispatched task so the assertions run after typing or refusal, even when the reply comes first."""
+async def phone_prompt(env, session, text="\n", refusal=None):
+    """Keep the dispatched task so the assertions run after typing or refusal, even when the reply comes first. The reply
+    is 200, or with `refusal` the 409 that says why the session takes no prompt now and that nothing was typed."""
     actions = []
 
     def dispatch(session_id, verb, value, asker):
@@ -36,7 +37,9 @@ async def phone_prompt(env, session, text="\n"):
 
     env.app.action_fn = dispatch
     body = json.dumps({"session_id": session, "verb": "prompt", "text": text}).encode()
-    assert await exchange(env, body=body, headers=JSON) == json_answer(200, {"ok": True}, compact=False)
+    answer = (200, {"ok": True}) if refusal is None else (
+        409, {"error": refusal, "code": "takes_no_prompt", "typed": 0})
+    assert await exchange(env, body=body, headers=JSON) == json_answer(*answer, compact=False)
     action, = actions
     await asyncio.wait_for(action, 5)
 
@@ -44,7 +47,7 @@ async def phone_prompt(env, session, text="\n"):
 @pytest.mark.parametrize("text", ["\n", "\r"], ids=["newline", "return"])
 async def test_a_dialog_opened_since_the_idle_frame_gets_no_enter(photo_ports, capsys, text):
     async with photo_ports() as env:
-        await phone_prompt(env, ASKING, text)
+        await phone_prompt(env, ASKING, text, refusal="it is waiting on you")
         assert env.typed == []
         assert log_lines() == ["prompt refused w0t0p6:a it is waiting on you"]
         assert capsys.readouterr() == ("sidebar: prompt refused w0t0p6:a it is waiting on you\n", "")
@@ -55,7 +58,7 @@ async def test_a_program_now_in_front_gets_no_enter(photo_ports, capsys):
         async with photo_ports() as env:
             env.bridge.latest = sidebar.snapshot([agent(0, "claude", tty=tty)], here="this-mac")
             env.bridge.app.panes[CLAUDE] = Pane(CLAUDE, env.typed, "idle", pid)
-            await phone_prompt(env, CLAUDE)
+            await phone_prompt(env, CLAUDE, refusal="sleep is in front")
             assert env.typed == []
             assert log_lines() == ["prompt refused w0t0p0:c sleep is in front"]
             assert capsys.readouterr() == ("sidebar: prompt refused w0t0p0:c sleep is in front\n", "")
@@ -63,7 +66,7 @@ async def test_a_program_now_in_front_gets_no_enter(photo_ports, capsys):
 
 async def test_normal_mode_since_the_idle_frame_gets_no_enter(photo_ports, capsys):
     async with photo_ports() as env:
-        await phone_prompt(env, "w0t0p7:vim-now")
+        await phone_prompt(env, "w0t0p7:vim-now", refusal="its prompt is in vim NORMAL mode; press i there first")
         assert env.typed == []
         assert log_lines() == ["prompt refused w0t0p7:v its prompt is in vim NORMAL mode; press i there first"]
         assert capsys.readouterr() == (
@@ -74,7 +77,7 @@ async def test_vim_without_a_reported_mode_gets_no_enter(photo_ports, capsys):
     async with photo_ports() as env:
         env.claude_settings.write_text('{"editorMode": "vim"}')
         Path(sidebar.STATUS_DIR, f"{env.pid}.json").write_text('{"model": {"display_name": "Claude"}}')
-        await phone_prompt(env, CLAUDE)
+        await phone_prompt(env, CLAUDE, refusal="vim mode is on and its prompt's mode is unknown")
         assert env.typed == []
         assert log_lines() == ["prompt refused w0t0p0:c vim mode is on and its prompt's mode is unknown"]
         assert capsys.readouterr() == (
@@ -99,7 +102,7 @@ async def test_one_enter_reaches_the_prompt_after_one_read(photo_ports, capsys):
 async def test_enter_logs_a_failed_state_read(photo_ports, capsys, status, reason):
     async with photo_ports() as env:
         env.bridge.app.panes[CLAUDE] = ClosedPane(CLAUDE, env.typed, status)
-        await phone_prompt(env, CLAUDE)
+        await phone_prompt(env, CLAUDE, refusal=reason)
         assert env.typed == []
         assert log_lines() == [f"prompt refused w0t0p0:c {reason}"]
         assert capsys.readouterr() == (f"sidebar: prompt refused w0t0p0:c {reason}\n", "")
@@ -116,7 +119,7 @@ async def test_enter_logs_a_changed_terminal_without_photo_advice(photo_ports, c
                 return await super().async_get_variable(name)
 
         env.bridge.app.panes[CLAUDE] = MovingPane(CLAUDE, env.typed, "idle", env.pid)
-        await phone_prompt(env, CLAUDE)
+        await phone_prompt(env, CLAUDE, refusal="its terminal changed")
         assert env.typed == []
         assert log_lines() == ["prompt refused w0t0p0:c its terminal changed"]
         assert capsys.readouterr() == ("sidebar: prompt refused w0t0p0:c its terminal changed\n", "")

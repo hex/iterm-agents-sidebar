@@ -24,7 +24,7 @@ def test_a_project_without_a_claude_folder_offers_nothing(tmp_path):
 
 def test_a_command_file_is_offered_by_its_file_name_with_its_description(tmp_path):
     project(tmp_path, {".claude/commands/deploy-preview.md": "---\ndescription: Deploy a preview build\n---\nDeploy it.\n"})
-    assert scan(tmp_path) == [Command("deploy-preview", "Deploy a preview build", False)]
+    assert scan(tmp_path) == [Command("deploy-preview", "Deploy a preview build")]
 
 
 def test_a_command_in_a_subfolder_is_named_with_a_colon_per_folder_as_claude_code_names_it(tmp_path):
@@ -32,22 +32,13 @@ def test_a_command_in_a_subfolder_is_named_with_a_colon_per_folder_as_claude_cod
     is /deep:er:gamma, and a name: field in the file changes neither."""
     project(tmp_path, {".claude/commands/db/migrate.md": "---\ndescription: Run migrations\n---\n",
                        ".claude/commands/deep/er/gamma.md": "---\nname: other\ndescription: Deep\n---\n"})
-    assert scan(tmp_path) == [Command("db:migrate", "Run migrations", False), Command("deep:er:gamma", "Deep", False)]
+    assert scan(tmp_path) == [Command("db:migrate", "Run migrations"), Command("deep:er:gamma", "Deep")]
 
 
 def test_a_command_more_than_three_folders_down_is_not_read(tmp_path):
     project(tmp_path, {".claude/commands/a/b/c/kept.md": "---\ndescription: Kept\n---\n",
                        ".claude/commands/a/b/c/d/lost.md": "---\ndescription: Lost\n---\n"})
-    assert scan(tmp_path) == [Command("a:b:c:kept", "Kept", False)]
-
-
-def test_a_command_with_an_argument_hint_or_arguments_in_its_body_takes_an_argument(tmp_path):
-    project(tmp_path, {".claude/commands/hinted.md": "---\ndescription: Hinted\nargument-hint: [name]\n---\nGo.\n",
-                       ".claude/commands/placeholder.md": "---\ndescription: Placeholder\n---\nMigrate $ARGUMENTS now.\n",
-                       ".claude/commands/positional.md": "---\ndescription: Positional\n---\nFix issue $1.\n",
-                       ".claude/commands/plain.md": "---\ndescription: Plain\n---\nCosts nothing.\n"})
-    assert scan(tmp_path) == [Command("hinted", "Hinted", True), Command("placeholder", "Placeholder", True),
-                              Command("plain", "Plain", False), Command("positional", "Positional", True)]
+    assert scan(tmp_path) == [Command("a:b:c:kept", "Kept")]
 
 
 def test_a_description_is_read_as_yaml_writes_it_and_clipped_to_eighty_printable_characters(tmp_path):
@@ -58,9 +49,9 @@ def test_a_description_is_read_as_yaml_writes_it_and_clipped_to_eighty_printable
         ".claude/commands/control.md": "---\ndescription: bell\x07 here\n---\n",
         ".claude/commands/bare.md": "Body only, no front matter.\n",
     })
-    assert scan(tmp_path) == [Command("bare", None, False), Command("control", "bell here", False),
-                              Command("folded", "Two lines folded into one", False),
-                              Command("long", "x" * 80, False), Command("quoted", "Ship it: now", False)]
+    assert scan(tmp_path) == [Command("bare", None), Command("control", "bell here"),
+                              Command("folded", "Two lines folded into one"),
+                              Command("long", "x" * 80), Command("quoted", "Ship it: now")]
 
 
 def test_a_skill_is_offered_by_its_folder_name_unless_it_is_not_user_invocable(tmp_path):
@@ -86,14 +77,14 @@ def test_a_skill_is_offered_by_its_folder_name_unless_it_is_not_user_invocable(t
                        ".claude/skills/nested/deeper/SKILL.md": "---\ndescription: Too deep\n---\n"})
     os.symlink("looped", tmp_path / ".claude" / "skills" / "looped")
     os.symlink("folder-x/SKILL.md/child", tmp_path / ".claude" / "skills" / "odd")
-    assert scan(tmp_path) == [Command("folder-x", "Shown", True), Command("on", "On", False), Command("one", "One", False),
-                              Command("tracked", "Fix issue #12", False), Command("yes", "Yes", False)]
+    assert scan(tmp_path) == [Command("folder-x", "Shown"), Command("on", "On"), Command("one", "One"),
+                              Command("tracked", "Fix issue #12"), Command("yes", "Yes")]
 
 
-def test_a_skill_and_a_command_of_one_name_are_offered_once_taking_an_argument_if_either_does(tmp_path):
+def test_a_skill_and_a_command_of_one_name_are_offered_once(tmp_path):
     project(tmp_path, {".claude/skills/triage/SKILL.md": "---\ndescription: The skill\n---\n",
                        ".claude/commands/triage.md": "---\ndescription: The command\nargument-hint: [pr]\n---\n"})
-    assert scan(tmp_path) == [Command("triage", "The skill", True)]
+    assert scan(tmp_path) == [Command("triage", "The skill")]
 
 
 def test_a_name_the_cards_menu_already_types_is_not_offered_again(tmp_path):
@@ -103,10 +94,10 @@ def test_a_name_the_cards_menu_already_types_is_not_offered_again(tmp_path):
                        ".claude/commands/compact.md": "---\ndescription: Compact\n---\n",
                        ".claude/skills/rotate/SKILL.md": "---\ndescription: Rotate logs\n---\n",
                        ".claude/commands/db/clear.md": "---\ndescription: Clear the database\n---\n"})
-    assert scan(tmp_path) == [Command("db:clear", "Clear the database", False)]
+    assert scan(tmp_path) == [Command("db:clear", "Clear the database")]
     cased = project(tmp_path / "cased", {".claude/commands/Compact.md": "---\ndescription: Compact\n---\n",
                                          ".claude/commands/Deploy.md": "---\ndescription: Deploy it\n---\n"})
-    assert scan(cased) == [Command("Deploy", "Deploy it", False)]
+    assert scan(cased) == [Command("Deploy", "Deploy it")]
 
 
 def test_a_name_claude_code_runs_its_own_under_is_not_offered(tmp_path):
@@ -131,9 +122,9 @@ def test_a_name_claude_code_runs_its_own_under_is_not_offered(tmp_path):
                        ".claude/skills/anthropic-skills/SKILL.md": "---\ndescription: Reserved\n---\n",
                        ".claude/commands/anthropic-skills/pdf.md": "---\ndescription: Reserved\n---\n",
                        ".claude/commands/app/exit.md": "---\ndescription: Exit the app\n---\n"})
-    assert scan(tmp_path) == [Command("app:exit", "Exit the app", False), Command("doctor", "Check the setup", False),
-                              Command("exit", "Exit the app", False), Command("model", "Train the model", False),
-                              Command("synced", "Synced command", False)]
+    assert scan(tmp_path) == [Command("app:exit", "Exit the app"), Command("doctor", "Check the setup"),
+                              Command("exit", "Exit the app"), Command("model", "Train the model"),
+                              Command("synced", "Synced command")]
     cased = project(tmp_path / "cased", {".claude/commands/Ship.md": "---\ndescription: Ship\n---\n",
                                          ".claude/skills/Quit/SKILL.md": "---\ndescription: Quit\n---\n",
                                          ".claude/commands/Anthropic-Skills.md": "---\ndescription: Reserved\n---\n",
@@ -168,7 +159,7 @@ def test_a_link_is_followed_only_when_it_ends_inside_the_project(tmp_path):
     os.symlink(outside / "lone.md", commands / "linked-file.md")
     os.symlink(root / "docs" / "shared.md", commands / "inside.md")
     os.symlink(outside / "skills", root / ".claude" / "skills")
-    assert scan(root) == [Command("here", "Here", False), Command("inside", "Shared", False)]
+    assert scan(root) == [Command("here", "Here"), Command("inside", "Shared")]
 
 
 def test_a_claude_folder_that_links_out_of_the_project_offers_nothing(tmp_path):
@@ -188,7 +179,7 @@ def test_the_home_folder_offers_nothing_since_its_claude_folder_holds_the_users_
     monkeypatch.setenv("HOME", str(tmp_path / "home-link"))
     assert scan(home) == []
     assert scan(tmp_path / "home-link") == []
-    assert scan(home / "work") == [Command("build", "Build", False)]
+    assert scan(home / "work") == [Command("build", "Build")]
 
 
 def test_only_a_small_regular_utf8_file_is_read(tmp_path):
@@ -211,8 +202,8 @@ def test_only_a_small_regular_utf8_file_is_read(tmp_path):
                                                          ".claude/skills/unread/SKILL.md": "---\ndescription: x\n---\n"})
     (locked_skills / ".claude" / "skills").chmod(0)
     try:
-        assert scan(root) == [Command("small", "Small", False)]
-        assert scan(locked_skills) == [Command("kept", "Kept", False)]
+        assert scan(root) == [Command("small", "Small")]
+        assert scan(locked_skills) == [Command("kept", "Kept")]
     finally:
         locked.chmod(0o755)
         (locked_skills / ".claude" / "skills").chmod(0o755)
@@ -232,10 +223,10 @@ def test_a_folder_that_links_to_itself_or_a_link_too_long_to_follow_is_passed_ov
     os.symlink("x" * 300, too_long / ".claude" / "commands" / "long.md")
     os.symlink("y" * 300, too_long / ".claude" / "commands" / "long-folder")
     os.symlink("z" * 300, too_long / ".claude" / "skills" / "long-skill")
-    assert scan(looped_commands) == [Command("kept", "Kept", False)]
-    assert scan(looped_skills) == [Command("kept", "Kept", False)]
+    assert scan(looped_commands) == [Command("kept", "Kept")]
+    assert scan(looped_skills) == [Command("kept", "Kept")]
     assert scan(tmp_path / "claude") == []
-    assert scan(too_long) == [Command("kept", "Kept", False), Command("kept-skill", "Kept skill", False)]
+    assert scan(too_long) == [Command("kept", "Kept"), Command("kept-skill", "Kept skill")]
 
 
 def test_past_sixty_four_commands_the_first_sixty_four_by_name_are_offered(tmp_path):

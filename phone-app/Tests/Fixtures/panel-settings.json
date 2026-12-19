@@ -45,6 +45,14 @@
     "sheet_folds"
   ],
   "numbers" : {
+    "disk_threshold" : [
+      1,
+      50
+    ],
+    "low_disk_threshold" : [
+      10,
+      200
+    ],
     "memory_threshold" : [
       0.5,
       32

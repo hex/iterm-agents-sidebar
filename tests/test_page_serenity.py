@@ -210,7 +210,7 @@ def test_a_serenity_card_shows_only_what_changes_what_you_do(seen):
     question, and owed words stay. A plain terminal keeps its tab title and
     branch: they are the only line it has."""
     assert name_first(seen["first"]) == {
-        "a1": card(facts=["mchip host-mark", "mchip ctx", "mchip heavy"], notes=["helper · Long 1h"]),
+        "a1": card(facts=["mchip host-mark", "mchip ctx", "mchip heavy cpu"], notes=["helper · Long 1h"]),
         "a2": card(),
         "b1": card(bars=1),
         "c1": card(children=["c1m asks"], activity=["task-activity owed: Waiting for you to choose"]),
@@ -221,7 +221,7 @@ def test_a_serenity_card_shows_only_what_changes_what_you_do(seen):
 def test_the_same_frame_under_cards_keeps_every_fact_and_list(seen):
     assert name_first(seen["cardsName"]) == {
         "a1": card(facts=["mchip host-mark", "mchip branch", "mchip model-name", "effort high", "mchip kids",
-                          "mchip ctx", "mchip heavy"],
+                          "mchip ctx", "mchip heavy cpu"],
                    children=["a1m", "a1", "a1"], sums=["shell-sum tasks-sum", "shell-sum crons-sum", "shell-sum"],
                    marks=1, done=1),
         "a2": card(marks=1),

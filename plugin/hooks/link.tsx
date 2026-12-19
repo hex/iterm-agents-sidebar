@@ -2,6 +2,7 @@
 // ABOUTME: from the session's own folder, the five tools, replies filed, and the band above the prompt. One module per plugin.
 import type { EngineInterface, PromptSubmitInput, Register, SessionAppendInput, Timer, TurnCompleteInput, TurnStartInput } from 'claude-code'
 import { TURNS_MAX, TAIL_BYTES, firstWords, readText } from './partner-text'
+import { boxKind, checkSend, chordReachesQueueSubmit, type BoxKind, type SendCheck } from './photo-send'
 import { isGitRead } from './review-reads'
 import { changedShots, checkedMarks, completed, emptyShots, MARK_PHOTO, markCall, mentions, readShots, shotAnswer, shotFile,
   shotContext, shotMarker, started, submitted, type Change, type Mark, type ShotMemory, type ShotTools } from './shot'
@@ -129,7 +130,7 @@ async function readDrop($: EngineInterface, path: string): Promise<Drop | null> 
 // Whether the prompt box holds unsent text, for the panel: Claude Code holds a question or a permission prompt while
 // it does, and an answer typed from a card would go into that text. The last report put in a conversation's folder,
 // and the chain every report runs on, so a key typed and deleted at once leaves the later of the two on disk.
-let draftReported: { folder: string; draft: boolean } | null = null
+let draftReported: { folder: string; kind: BoxKind } | null = null
 let draftChain: Promise<unknown> = Promise.resolve()
 // Whether a failed report has been said since the last one landed: the panel reads the old report until the next
 // lands, so the first failure is said and the ones after it are not.
@@ -141,22 +142,32 @@ function sayDraftFailure($: EngineInterface, error: string): void {
   $.ui.toast(`The panel can't see this prompt's unsent text: ${error}`)
 }
 
-// Files draft.json, for a box with text or an empty one, when the box gains or loses its text and once for each
-// folder the conversation moves to. `text` is the box after an edit; without it the box is read when the report's
-// turn comes. No hook awaits it: typing does not wait on a file write and its two processes.
+// Files draft.json, for a box with text or an empty one, and photo-box.json, for a box of phone photos alone, which
+// the panel may type a prompt after, when the box's kind changes and once for each folder the conversation moves to.
+// photo-box.json goes first: a box that gains text never reads as photos alone beside a draft. `text` is the box after
+// an edit; without it the box is read when the report's turn comes. The edit and change hooks do not await it, so typing
+// never waits on its four processes, a chmod and a mv for each file; a checked submit awaits draftChain before it files
+// its verdict (fileTaken, fileDropped).
 function reportDraft($: EngineInterface, text?: string): void {
   const report = async () => {
     try {
       const path = await folderFor($)
-      if (!path) return
-      const draft = (text ?? (await $.prompt.read()).text) !== ''
-      if (draftReported?.folder === path && draftReported.draft === draft) return
-      const placed = await replaceFile($, `${path}/draft.json`, JSON.stringify({ draft }), true)
-      // A report that did not land is not remembered, so the next edit files it.
-      if (!placed.ok) return sayDraftFailure($, placed.error)
+      if (!path || !home) return
+      const kind = boxKind(home, text ?? (await $.prompt.read()).text)
+      if (draftReported?.folder === path && draftReported.kind === kind) return
+      for (const [name, value] of [['photo-box.json', { photos: kind === 'photos' }], ['draft.json', { draft: kind !== 'empty' }]] as const) {
+        const placed = await replaceFile($, `${path}/${name}`, JSON.stringify(value), true)
+        // A report that did not land whole forgets the one before it, since a file of it may have landed: the next
+        // report files both, whatever the box holds then.
+        if (!placed.ok) {
+          draftReported = null
+          return sayDraftFailure($, placed.error)
+        }
+      }
       draftFailureSaid = false
-      draftReported = { folder: path, draft }
+      draftReported = { folder: path, kind }
     } catch (error) {
+      draftReported = null
       sayDraftFailure($, String(error))
     }
   }
@@ -164,10 +175,107 @@ function reportDraft($: EngineInterface, text?: string): void {
   draftChain = draftChain.then(report, report)
 }
 
+// The panel's prompt after phone photos: before its daemon types one, it files send.json, the text it types before the
+// Enter and when that expectation ends, types the Enter as ctrl+x enter (chat:queueSubmit), whose submit alone says
+// wait, then waits for the verdict on the submit in sent-<nonce>.json. Only a composer submit that says wait is checked,
+// so your own Enter goes in as it would with nothing expected. A submit that passes the check and that the hooks beneath
+// take takes the nonce for good; one that fails the check, or that the hand-off or a hook beneath drops, leaves it live
+// for the next such submit.
+const SEND_NONCE = /^[0-9a-f]{16,64}$/
+const TOO_LATE = "Not sent: the panel's prompt came too late"
+// How long past its expiry a send.json still refuses a submit as too late; an older one is left from a prompt long done.
+const LATE_SECONDS = 30
+let sendTaken: string | null = null
+type Expected = { path: string; nonce: string; check: SendCheck }
+
+// The live expectation for this submit and whether the submit matches it, or null when none is live: a submit that
+// does not say wait or comes from elsewhere, no send.json, one not whole, one a checked submit already went in on, or
+// more than LATE_SECONDS past its expiry. Past its expiry the panel has answered whoever sent the prompt, so every
+// submit that finds it comes too late and fails its check, with nothing remembered here: your own ctrl+x enter never
+// uses up the refusal the panel's late Enter needs. send.json is the daemon's to remove: a removal here could take one
+// it had just written. Every engine call that can throw comes before send.json is read: once a live one is read nothing
+// here throws, so the hook's catch, which lets the prompt go in, never skips a check that has begun. A throw before
+// that read lets the submit in unchecked with no verdict, which the daemon answers as unanswered.
+async function expectedSend($: EngineInterface, e: PromptSubmitInput): Promise<Expected | null> {
+  if (e.origin.kind !== 'composer' || !e.wait) return null
+  const path = await folderFor($)
+  if (!path || !home) return null
+  const now = await $.clock.now()
+  const send = await readJson($, `${path}/send.json`)
+  if (!send || typeof send.nonce !== 'string' || !SEND_NONCE.test(send.nonce) || typeof send.typed !== 'string'
+    || typeof send.expires !== 'number' || send.nonce === sendTaken) return null
+  const nonce: string = send.nonce
+  // A verdict that says sent was filed by a load before this one, which took the nonce. One that cannot be read counts
+  // as none, so the submit is checked rather than let through.
+  if ((await readJson($, `${path}/sent-${nonce}.json`))?.sent === true) return null
+  if (send.expires * 1000 < now) {
+    if ((send.expires + LATE_SECONDS) * 1000 < now) return null
+    return { path, nonce, check: { sent: false, reason: TOO_LATE } }
+  }
+  return { path, nonce, check: checkSend(home, send.typed, e.text, e.attachments ?? []) }
+}
+
+// Puts the verdict in place whole for the daemon. Never throws: a refused prompt must still be dropped, and a verdict
+// that does not land leaves the daemon to say it heard none.
+async function fileSent($: EngineInterface, expected: Expected, verdict: SendCheck): Promise<void> {
+  const path = `${expected.path}/sent-${expected.nonce}.json`
+  let failure: string | null = null
+  try {
+    const placed = await replaceFile($, path, JSON.stringify({ nonce: expected.nonce, ...verdict }), true)
+    if (!placed.ok) failure = placed.error
+  } catch (error) {
+    failure = String(error)
+  }
+  if (failure !== null) $.ui.log(`Could not file ${path}: ${failure}`)
+}
+
+// A checked submit taken: it takes the nonce before anything is awaited, so a queued submit after it goes in as it would
+// with nothing expected and never files a verdict over this one. Claude Code empties the box just before the submit
+// reaches the hooks, so the report of that box goes in place before the verdict, and the prompt the daemon types after
+// the verdict reads an empty box, not the photos.
+async function fileTaken($: EngineInterface, expected: Expected): Promise<void> {
+  sendTaken = expected.nonce
+  await draftChain
+  await fileSent($, expected, { sent: true })
+}
+
+// A checked submit dropped: the box gets its text back, so the report of that box goes in place before the verdict,
+// and the prompt the daemon types after the verdict reads the box this one left.
+async function fileDropped($: EngineInterface, expected: Expected, text: string, reason: string): Promise<void> {
+  reportDraft($, text)
+  await draftChain
+  await fileSent($, expected, { sent: false, reason })
+}
+
+// A submit dropped, its box report and verdict filed first when the panel expected it.
+async function dropSent($: EngineInterface, expected: Expected | null, text: string, reason: string): Promise<{ drop: string }> {
+  if (expected) await fileDropped($, expected, text, reason)
+  return { drop: reason }
+}
+
+// Whether ctrl+x enter reaches chat:queueSubmit in this session: not in vim mode, whose NORMAL mode takes keys, and
+// not where ~/.claude/keybindings.json may take the chord (chordReachesQueueSubmit). What cannot be read counts as may not.
+async function queueSubmitReaches($: EngineInterface): Promise<boolean> {
+  if (!home) return false
+  try {
+    if ((await $.settings.read({ key: 'editorMode' })) === 'vim') return false
+    const path = `${home}/.claude/keybindings.json`
+    return chordReachesQueueSubmit((await $.fs.exists(path)) ? await $.fs.read(path) : null)
+  } catch {
+    return false
+  }
+}
+
 async function tick($: EngineInterface): Promise<void> {
   const path = await folderFor($)
   if (!path) return
-  await $.fs.write(`${path}/ready`, await $.session.id())
+  const id = await $.session.id()
+  await $.fs.write(`${path}/ready`, id)
+  // That this mod checks the prompts the panel types after phone photos against send.json, and that their Enter,
+  // ctrl+x enter, reaches chat:queueSubmit here: a daemon goes by it, not by a photo-box.json that a load without the
+  // check leaves behind. Written in place, as ready is, with no process each second: a read that finds it empty or part
+  // written names no session, which the daemon reads as a mod that cannot check.
+  if (await queueSubmitReaches($)) await $.fs.write(`${path}/checks-sends`, id)
   await stampTools($, path)
   const now = await $.clock.now()
   if (band && band.until !== null && now >= band.until) {
@@ -900,13 +1008,19 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A prompt you type during the hand-off would join its reply; it goes back to the box instead.
+  // A prompt you type during the hand-off would join its reply; it goes back to the box instead. While the panel expects
+  // its prompt, a queued submit (the panel's Enter, or your ctrl+x enter) goes in only as the panel typed it, and its
+  // verdict says whether it went in.
   on('prompt.submit', async ($, e, next) => {
     const yours = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
+    const expected = await expectedSend($, e)
+    if (expected && !expected.check.sent) return dropSent($, expected, e.text, expected.check.reason)
     if (!yours || !asked?.turnId || running !== asked.turnId) {
       const held = await partnerHeldPrompt($, e)
-      if (held !== null) return { drop: held }
+      if (held !== null) return dropSent($, expected, e.text, held)
       const result = await next(e)
+      if (expected && result.drop === undefined) await fileTaken($, expected)
+      if (expected && result.drop !== undefined) await fileDropped($, expected, e.text, result.drop)
       if (result.drop !== undefined) return result
       const images = (e.attachments ?? []).flatMap(item => item.type === 'image' && item.filename ? [item.filename] : [])
       await shots($, (memory, base) => submitted(memory, base, e.text, images, yours, e.turnId ?? null))
@@ -922,7 +1036,7 @@ export const register: Register = on => {
     const attached = e.attachments?.[0]
     const extra = attached ? `, and add the ${attached.type} again` : ''
     $.ui.toast(`the hand-off is running; send this when it ends${extra}`)
-    return { drop: 'the hand-off is running' }
+    return dropSent($, expected, e.text, 'the hand-off is running')
   }).catch(($, e, next) => next(e))
 
   // On the right: each session as a chip, joined by a link that flows while A writes and locks once sent, then the state.

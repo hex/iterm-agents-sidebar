@@ -36,8 +36,6 @@ NAMES_CLAUDE_CODE_KEEPS = frozenset({
 SYNCED_NAMESPACE = "anthropic-skills"
 #: The skill folder Claude Code keeps for skills synced from claude.ai, in any letter case (the skills reference).
 SYNCED_FOLDER = "synced"
-#: Where a command's body takes what is typed after its name: all of it, or one word by position.
-ARGUMENT_PLACE = re.compile(r"\$(ARGUMENTS|[0-9])")
 #: A YAML comment after a plain value: a # with white space before it, to the end of the line.
 TRAILING_COMMENT = re.compile(r"[ \t]+#.*")
 #: What the system answers for a path through a link it cannot follow: one that loops, or one whose target has a name
@@ -50,11 +48,9 @@ FALSE_WORDS = frozenset({"false", "no", "off", "0"})
 
 @dataclass(frozen=True)
 class Command:
-    """One slash command a project defines: typed as "/" + name. A command that takes an argument
-    is typed without Return, so the argument can be added in the pane."""
+    """One slash command a project defines: typed as "/" + name."""
     name: str
     description: str | None
-    takes_argument: bool
 
 
 def has_command_shape(parts):
@@ -184,11 +180,10 @@ def _read(name, path, skill):
     text = _text(path)
     if text is None:
         return None
-    fields, written, body = front_matter(text)
+    fields, written, _ = front_matter(text)
     if skill and _is_false(written.get("user-invocable", "")):
         return None
-    takes_argument = bool(fields.get("argument-hint")) or bool(ARGUMENT_PLACE.search(body))
-    return Command(name, _shown(fields.get("description", "")), takes_argument)
+    return Command(name, _shown(fields.get("description", "")))
 
 
 def _skill_files(folder, project):
@@ -229,6 +224,5 @@ def scan(project):
         if command is None:
             continue
         known = found.get(name)
-        found[name] = command if known is None else Command(
-            name, known.description or command.description, known.takes_argument or command.takes_argument)
+        found[name] = command if known is None else Command(name, known.description or command.description)
     return sorted(found.values(), key=lambda command: command.name)[:COUNT_LIMIT]

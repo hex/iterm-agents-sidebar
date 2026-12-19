@@ -580,7 +580,7 @@
   /* The tooltip: the card's slab at a label's size, opaque and with no
      backdrop blur, since each blur in the page needs a measured reading. */
   #tip {
-    position: fixed; left: 0; top: 0; z-index: 61; pointer-events: none;
+    position: fixed; inset: 0 auto auto 0; z-index: 61; margin: 0; overflow: visible; overflow-wrap: anywhere; pointer-events: none;
     max-width: min(240px, calc(100vw / var(--scale) - 8px)); padding: 4px 8px;
     border-radius: 7px; font-size: 11px; line-height: 1.35; color: var(--fg);
     background: var(--bg);
@@ -886,8 +886,7 @@
     background: color-mix(in srgb, var(--fg) 13%, transparent);
   }
   /* A project's own commands: a quiet head over their names in the mono
-     face, an ellipsis on one that waits for its argument, and the list a
-     count opens in the menu's place. */
+     face, and the list a count opens in the menu's place. */
   .menu .cmd-head {
     font: 500 10px/normal -apple-system, sans-serif; color: var(--dim);
     padding: 4px 9px 2px; letter-spacing: .01em;
@@ -1425,7 +1424,6 @@
     border: 0; border-radius: 6px; padding: 3px 7px;
   }
   li.line.card > .cmd-chips > .cmd-chip:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
-  li.line.card > .cmd-chips > .cmd-chip .cmd-go { color: var(--dim); margin-left: 1px; }
   li.line.card > .cmd-chips > .cmd-chip.more { flex: none; color: var(--dim); font-family: -apple-system, sans-serif; }
   li.line.card > .resume:disabled { opacity: .5; }
   /* Why a command from the menu was not typed, under the card it was meant
@@ -1992,12 +1990,12 @@
   /* The queue: who is waiting, oldest first, in the panel's foot where the
      eye lands after the list. Type only. The cards already carry the amber,
      so a second slab here would be the exception shouting twice. */
-  #queue {
+  #queue, #disk {
     margin: 0 8px; padding: 8px 0 4px;
     background: var(--bg);
     border-top: .5px solid color-mix(in srgb, var(--fg) 14%, transparent);
   }
-  body.stale #queue { opacity: .55; }
+  body.stale :is(#queue, #disk) { opacity: .55; }
   /* What the panel asks of its own setup, above the meters: bare, since it
      is about the panel and not a session. */
   .offer {
@@ -2025,7 +2023,17 @@
     align-self: center; padding: 1px 5px; border-radius: 4px;
     font-size: 10px; font-weight: 600; color: var(--badge-ink); background: var(--blocked-border);
   }
-  #queue ul { padding: 0; }
+  :is(#queue, #disk) ul { padding: 0; }
+  /* The disk running low: how much is free, in the alert ink of the Disk
+     chip, over the sessions that wrote the most, each a click to its pane. */
+  #disk .free { display: flex; align-items: center; gap: 6px; padding: 0 2px 4px;
+    font: 600 12px/1.3 -apple-system, sans-serif; color: var(--fg); }
+  #disk .free .mi { width: 14px; height: 14px; flex: none; color: var(--alert); }
+  #disk .free b { font-weight: 600; color: var(--alert); font-variant-numeric: tabular-nums; }
+  #disk .free .words { flex: 1; min-width: 0; }
+  #disk .free .span { flex: none; font: 400 10px/1 ui-monospace, Menlo, monospace; color: var(--dim); }
+  #disk .qrow { gap: 6px; }
+  #disk .qrow .swatch { margin: 0 3px 0 2px; }
   .qrow {
     display: flex; align-items: center; gap: var(--row-gap); width: 100%;
     min-height: 24px; padding: 3px 2px; border: 0; border-radius: 5px;
@@ -2923,7 +2931,7 @@
      one: a transparent copy of them sits in the line and keeps its words
      clear of them, and the button lies over the copy by anchor positioning.
      Every pill is the panel's 16px badge, tinted, with no outline. */
-  li.line.card { anchor-scope: --port-slot, --port-chip; }
+  li.line.card { anchor-scope: --port-slot, --port-chip, --disk-slot, --disk-chip; }
   /* Transparent, never hidden: WebKit and Chrome skip drawing a button
      anchored to a hidden box. The negative margins keep the line as tall as
      it was without the pills. */
@@ -2956,7 +2964,14 @@
     color: var(--kind); background: color-mix(in srgb, var(--kind) 14%, transparent); }
   .port-chip:is(:hover, [aria-expanded="true"]) .port-pill:is(.kind-js, .kind-python, .kind-ruby) {
     background: color-mix(in srgb, var(--kind) 24%, transparent); }
-  .port-chip:focus-visible, .port-pop .port-act:focus-visible {
+  /* The Disk chip's button lies over its icon and word in the facts line, which show through it. */
+  .mchip.disk > .mi { anchor-name: --disk-slot; }
+  .mchip.disk { anchor-name: --disk-chip; }
+  .disk-chip { position: absolute; z-index: 2; left: calc(anchor(--disk-slot left) - 3px); right: calc(anchor(--disk-chip right) - 4px);
+    top: calc(anchor(--disk-chip top) - 2px); bottom: calc(anchor(--disk-chip bottom) - 2px);
+    margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; cursor: default; position-visibility: always; }
+  .disk-chip:hover, .disk-chip[aria-expanded="true"] { background: color-mix(in srgb, var(--alert) 12%, transparent); }
+  :is(.port-chip, .disk-chip):focus-visible, .port-pop .port-act:focus-visible, .disk-pop .disk-act:focus-visible {
     outline: 1px solid var(--hot); outline-offset: 0;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--hot) 22%, transparent); }
   /* The card's listeners in the menu's slab, hung under the pill and lined up
@@ -2976,36 +2991,66 @@
     right: min(anchor(right), calc(var(--panel) - min(300px, var(--panel) - 24px) - 6px));
     width: 300px; max-width: calc(var(--panel) - 24px); box-sizing: border-box; gap: 2px; padding: 4px;
     position-try-fallbacks: flip-block; transform-origin: top right; }
-  .port-entry { display: flex; flex-direction: column; gap: 3px; padding: 6px 6px 7px; border-radius: 6px; }
-  .port-entry + .port-entry { border-top: .5px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  /* What the Disk chip opens: the same slab, as tall as the taller side of its
+     chip allows, and scrolled past that. */
+  .menu.disk-pop { --panel: calc(100vw / var(--scale));
+    position: fixed; inset: auto; margin: 0; color: var(--fg); position-anchor: --disk-chip;
+    top: calc(anchor(bottom) + 4px); bottom: 6px; height: fit-content; max-height: 100%; align-self: start;
+    overflow-y: auto; overscroll-behavior: contain;
+    right: min(anchor(right), calc(var(--panel) - min(300px, var(--panel) - 24px) - 6px));
+    width: 300px; max-width: calc(var(--panel) - 24px); box-sizing: border-box; gap: 2px; padding: 4px;
+    position-try: most-height flip-block; }
+  :is(.port-entry, .disk-entry) { display: flex; flex-direction: column; gap: 3px; padding: 6px 6px 7px; border-radius: 6px; }
+  .port-entry + .port-entry, .disk-entry, .disk-rest { border-top: .5px solid color-mix(in srgb, var(--fg) 10%, transparent);
     border-top-left-radius: 0; border-top-right-radius: 0; }
-  .port-head, .port-foot { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; }
+  :is(.port-head, .port-foot, .disk-head, .disk-foot) { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; }
+  .disk-total { display: flex; align-items: baseline; gap: 6px; padding: 5px 6px 4px; }
+  .disk-size { flex: none; font: 600 11px/16px -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+  .disk-total > .disk-size { font-size: 12px; color: var(--alert); }
+  .disk-span, .disk-rest { font: 400 11px/16px -apple-system, sans-serif; color: var(--dim); }
+  .disk-rest { padding: 5px 6px 4px; }
+  /* Each path's share of the total, in its swatch's shade of the alarm's ink,
+     and the rest in grey, parted by the slab's ground. */
+  .disk-bar { flex: none; width: calc(100% - 12px); height: 8px; margin: 0 6px 6px; border-radius: 3px; overflow: hidden; }
+  .disk-bar > rect { fill: var(--share); stroke: var(--bg); stroke-width: 1px; }
+  .disk-swatch { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--share); }
+  .disk-pop [data-rank="0"] { --share: color-mix(in srgb, var(--alert) 85%, var(--bg)); }
+  .disk-pop [data-rank="1"] { --share: color-mix(in srgb, var(--alert) 60%, var(--bg)); }
+  .disk-pop [data-rank="2"] { --share: color-mix(in srgb, var(--alert) 42%, var(--bg)); }
+  .disk-pop [data-rank="3"] { --share: color-mix(in srgb, var(--alert) 29%, var(--bg)); }
+  .disk-pop [data-rank="4"] { --share: color-mix(in srgb, var(--alert) 20%, var(--bg)); }
+  .disk-pop [data-rank="rest"] { --share: color-mix(in srgb, var(--fg) 16%, var(--bg)); }
+  .disk-foot { padding-left: 14px; }
+  /* Cut in the middle: the folder the path sits in keeps its name. */
+  .disk-foot > .disk-where { display: flex; }
+  .disk-where.split > .mleaf { flex: none; max-width: 70%; }
   .port-head .port-pill { flex: none; width: 42px; text-align: center; }
   /* What it runs, then how long it has run; where it listens sits under the
      program, so the pill's column stays clear. */
-  .port-prog { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  :is(.port-prog, .disk-name) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: 500 12px/16px -apple-system, sans-serif; letter-spacing: -.01em; color: var(--fg); }
-  .port-age { flex: none; font: 400 10px/16px ui-monospace, Menlo, monospace; color: var(--dim);
+  :is(.port-age, .disk-age) { flex: none; font: 400 10px/16px ui-monospace, Menlo, monospace; color: var(--dim);
     font-variant-numeric: tabular-nums; }
   .port-foot { padding-left: 48px; }
-  .port-where { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  :is(.port-where, .disk-where) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: 400 10px/16px ui-monospace, Menlo, monospace; color: var(--dim); }
   /* Outside the address, so a cut address never cuts the globe. */
   .port-foot > .port-globe { width: 10px; height: 10px; margin-right: -3px; opacity: 1; color: var(--exposed-ink); }
   .port-ask { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: 600 11px/16px -apple-system, sans-serif; color: var(--alert); }
-  .port-refusal { padding: 1px 0 0 48px; font: 400 11px/14px -apple-system, sans-serif; color: var(--warn); }
-  /* The menu's own buttons are rows to pick; these act on one listener, so
+  :is(.port-refusal, .disk-refusal) { padding: 1px 0 0 48px; font: 400 11px/14px -apple-system, sans-serif; color: var(--warn); }
+  .disk-refusal { padding-left: 14px; overflow-wrap: anywhere; }
+  /* The menu's own buttons are rows to pick; these act on one entry, so
      they are small outlined buttons that say which act they are, with a plain
      tint under the pointer. Stop, once asked, is the alert's solid button. */
-  .menu.port-pop .port-act { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px;
+  .menu:is(.port-pop, .disk-pop) :is(.port-act, .disk-act) { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px;
     min-height: 0; padding: 0 7px; border-radius: 4px;
     border: .5px solid color-mix(in srgb, var(--fg) 22%, transparent); background: none;
     font: 500 11px/1 -apple-system, sans-serif; letter-spacing: 0; color: var(--fg); cursor: default; }
   /* Its icon before its word, in the button's own ink; the word stays its name. */
-  .menu.port-pop .port-act .mi { width: 10px; height: 10px; opacity: 1; }
-  .menu.port-pop .port-act.bare { width: 18px; padding: 0; justify-content: center; }
-  .menu.port-pop .port-act:hover:not(:disabled) { color: var(--fg); background: var(--tint-ctl); }
+  .menu:is(.port-pop, .disk-pop) :is(.port-act, .disk-act) .mi { width: 10px; height: 10px; opacity: 1; }
+  .menu:is(.port-pop, .disk-pop) :is(.port-act, .disk-act).bare { width: 18px; padding: 0; justify-content: center; }
+  .menu:is(.port-pop, .disk-pop) :is(.port-act, .disk-act):hover:not(:disabled) { color: var(--fg); background: var(--tint-ctl); }
   .menu.port-pop .port-act:disabled { opacity: .5; }
   .menu.port-pop .port-act.stop-now { color: var(--accent-ink); background: var(--alert); border-color: var(--alert); }
   .menu.port-pop .port-act.stop-now:hover { color: var(--accent-ink); background: color-mix(in srgb, var(--alert) 88%, var(--fg)); }
@@ -3031,6 +3076,7 @@
   <section id="ts-offer" class="offer" aria-label="Tab status" hidden></section>
   <section id="cw-offer" class="offer" aria-label="Closed windows" hidden></section>
   <section id="queue" aria-label="Sessions waiting on you" hidden></section>
+  <section id="disk" aria-label="Disk space" hidden></section>
   <div id="budget" hidden></div>
 </div>
 <div id="scrim" hidden></div>
@@ -3072,6 +3118,7 @@ const owedActivity = (task, resting) => resting && !!task && !task.done && WAITI
 // Phosphor Icons (MIT), regular weight, path data read out of the
 // phosphor-svelte package on this machine rather than transcribed.
 const META_ICONS = {
+  disk: '<path d="M224,64H32A16,16,0,0,0,16,80v96a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64Zm0,112H32V80H224v96Zm-24-48a12,12,0,1,1-12-12A12,12,0,0,1,200,128Z"/>',
   breakdown: '<path d="M100,116.43a8,8,0,0,0,4-6.93v-72A8,8,0,0,0,93.34,30,104.06,104.06,0,0,0,25.73,147a8,8,0,0,0,4.52,5.81,7.86,7.86,0,0,0,3.35.74,8,8,0,0,0,4-1.07ZM88,49.62v55.26L40.12,132.51C40,131,40,129.48,40,128A88.12,88.12,0,0,1,88,49.62ZM128,24a8,8,0,0,0-8,8v91.82L41.19,169.73a8,8,0,0,0-2.87,11A104,104,0,1,0,128,24Zm0,192a88.47,88.47,0,0,1-71.49-36.68l75.52-44a8,8,0,0,0,4-6.92V40.36A88,88,0,0,1,128,216Z"/>',
   conversation: '<path d="M168,112a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,112Zm-8,24H96a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16Zm72-8A104,104,0,0,1,79.12,219.82L45.07,231.17a16,16,0,0,1-20.24-20.24l11.35-34.05A104,104,0,1,1,232,128Zm-16,0A88,88,0,1,0,51.81,172.06a8,8,0,0,1,.66,6.54L40,216,77.4,203.53a7.85,7.85,0,0,1,2.53-.42,8,8,0,0,1,4,1.08A88,88,0,0,0,216,128Z"/>',
   toolbox: '<path d="M224,64H176V56a24,24,0,0,0-24-24H104A24,24,0,0,0,80,56v8H32A16,16,0,0,0,16,80V192a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64ZM96,56a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96ZM224,80v32H192v-8a8,8,0,0,0-16,0v8H80v-8a8,8,0,0,0-16,0v8H32V80Zm0,112H32V128H64v8a8,8,0,0,0,16,0v-8h96v8a8,8,0,0,0,16,0v-8h32v64Z"/>',
@@ -3487,7 +3534,7 @@ function markFresh() {
 // prompt's. One answer per card is in flight: `click`, the count the card keeps once it lands
 // ({question, pick, steps, count}), waits in `answering` until its reply, its card's buttons disabled meanwhile, and
 // the reply settles it (settleAnswer). A click on a card whose answer is still in flight posts nothing. Keys sent
-// to a card (Cmd+Enter) have no click: a refusal (409) says why none was typed, and settles nothing.
+// to a card (Cmd+Enter) have no click: their reply says the same and settles nothing.
 function act(sessionId, verb, text, click) {
   if (verb === "answer" && answering.has(sessionId)) return;
   if (verb === "answer") answering.set(sessionId, click);
@@ -3506,13 +3553,12 @@ function act(sessionId, verb, text, click) {
     method: "POST",
     body: JSON.stringify({session_id: sessionId, verb, text}),
   }).then(r => {
-    if (verb === "send" && r.status === 409) {
-      return r.json().catch(() => ({})).then(reply => say(`not answered: ${reply.error || "the daemon answered 409"}`));
-    }
-    if (verb !== "answer") return;
+    if (verb !== "answer" && verb !== "send") return;
     return r.json().catch(() => ({})).then(reply => {
-      if (!own()) return;
-      settleAnswer(sessionId, click, r.status === 409 ? reply : null);
+      if (verb === "answer") {
+        if (!own()) return;
+        settleAnswer(sessionId, click, r.status === 409 ? reply : null);
+      }
       if (r.ok) return;
       const why = reply.error || `the daemon answered ${r.status}`;
       say(r.status === 409 ? `not answered: ${why}` : `answer unconfirmed: ${why}`);
@@ -3576,8 +3622,9 @@ const REFUSAL_SHOWN_MS = 4000;
 // Text meant as the agent's next input. The daemon refuses a missing or
 // remote session, a plain shell, a waiting or exited agent, another program
 // in front, vim NORMAL mode or unsent text in Claude Code's prompt box.
-// The card shows the reason for a 409. A timeout or failure can arrive
-// after typing has started, so the error alone cannot say what landed.
+// The card shows the reason for a 409. A timeout (504), a failure (500) or a
+// 409 unanswered can come after typing has started, so the card says the
+// prompt is unconfirmed.
 // Resolves true only when the daemon took the text.
 function prompt(sessionId, text) {
   // Now: the daemon refuses while the session waits on you, which is when the pointer holds its card.
@@ -3594,7 +3641,8 @@ function prompt(sessionId, text) {
       // In the daemon's words, or its status when it gives none; then logged.
       return r.json().catch(() => ({})).then(reply => {
         const why = reply.error || `the daemon answered ${r.status}`;
-        refusedPrompts.set(sessionId, {text: `not sent: ${why}`, until: Date.now() + REFUSAL_SHOWN_MS});
+        const outcome = r.status === 500 || r.status === 504 ? "prompt unconfirmed" : "not sent";
+        refusedPrompts.set(sessionId, {text: `${outcome}: ${why}`, until: Date.now() + REFUSAL_SHOWN_MS});
         shown();
         throw new Error(why);
       });
@@ -3602,6 +3650,11 @@ function prompt(sessionId, text) {
     .then(r => r.status === 409 ? r.json() : null)
     .then(reply => {
       if (!reply?.error) return true;
+      if (reply.code === "unanswered") {
+        // Typed whole, with no word on whether the agent took it.
+        refusedPrompts.set(sessionId, {text: `prompt unconfirmed: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
+        return shown();
+      }
       refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
       return shown();
     })
@@ -3657,9 +3710,6 @@ function commandChips(row, group) {
   for (const command of shown) {
     const chip = Object.assign(document.createElement("button"),
                                {type: "button", className: "cmd-chip", textContent: `/${command.name}`});
-    if (command.takes_argument) {
-      chip.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
-    }
     chip.dataset.tip = commandTip(row, command);
     on(chip, "click", event => {
       event.stopPropagation();
@@ -3694,11 +3744,9 @@ const HOUSEKEEPING = [
   {label: "/clear", hint: "discard the conversation", destructive: true,
    agents: ["claude", "omp"], run: typed("/clear")},
 ];
-// A project's own slash command, typed into its session: with Return, or, when it takes an argument, without
-// one and with the pane brought forward to add it, once the daemon has taken the text.
+// A project's own slash command, typed into its session with Return, as the menu's own commands are.
 function sendCommand(row, command) {
-  if (!command.takes_argument) return prompt(row.session_id, `/${command.name}\n`);
-  return prompt(row.session_id, `/${command.name} `).then(sent => sent && act(row.session_id, "focus"));
+  return prompt(row.session_id, `/${command.name}\n`);
 }
 
 // The project commands a card offers in `place`, "menu" or "card": the setting names the places, and only a
@@ -3711,9 +3759,7 @@ function projectCommands(row, group, place) {
 
 // What a project command's tip says: the project's description, then what a click does.
 function commandTip(row, command) {
-  const does = command.takes_argument
-    ? `Types /${command.name} into ${row.label} and takes you there, to add the rest and press Return.`
-    : `Runs /${command.name} in ${row.label}.`;
+  const does = `Runs /${command.name} in ${row.label}.`;
   return command.description ? `${command.description}. ${does}` : does;
 }
 
@@ -3810,6 +3856,8 @@ card.addEventListener("pointerdown", e => e.stopPropagation());
 const TIP_WAIT_MS = 500;
 const tip = Object.assign(document.createElement("div"), {id: "tip"});
 tip.setAttribute("role", "tooltip");
+// A popover, since an element in a card's popover is in the top layer, which covers everything outside it.
+tip.setAttribute("popover", "manual");
 tip.hidden = true;
 document.body.append(tip);
 let tipFor = null;
@@ -3820,6 +3868,7 @@ function hideTip() {
   clearTimeout(tipTimer);
   tipFor?.removeAttribute("aria-describedby");
   tipFor = tipWaiting = null;
+  if (!tip.hidden) tip.hidePopover();
   tip.hidden = true;
 }
 
@@ -3831,6 +3880,7 @@ function showTip(element) {
   tip.textContent = element.dataset.tip;
   tip.style.left = tip.style.top = "0px";
   tip.hidden = false;
+  if (!tip.matches(":popover-open")) tip.showPopover();
   const size = tip.getBoundingClientRect();
   const scale = size.height / tip.offsetHeight || 1;
   const box = element.getBoundingClientRect();
@@ -3890,9 +3940,9 @@ const until = epoch =>
 function fieldsFor(row) {
   const d = row.details || {};
   const pairs = [];
-  const add = (icon, label, value, title) => {
+  const add = (icon, label, value, title, tip) => {
     if (value === undefined || value === null) return;
-    pairs.push({icon, label, value, title});
+    pairs.push({icon, label, value, title, tip});
   };
   const gauge = (value, at) => value == null ? null : {
     percent: value,
@@ -3917,6 +3967,8 @@ function fieldsFor(row) {
                  `Its processes are using ${u.cpu.percent}% CPU${hog(u.cpu.top)}`);
   if (u.memory) add("memory", "Memory", {percent: 100, text: u.memory.gb.toFixed(1) + " GB", note: u.memory.top, alarm: true},
                     `Its processes hold ${u.memory.gb.toFixed(1)} GB of memory${hog(u.memory.top)}`);
+  if (u.disk) add("disk", "Disk", {percent: 100, text: u.disk.gb.toFixed(1) + " GB", note: u.disk.top, alarm: true},
+                  null, HEAVY.disk.reached(row) + (u.disk.top ? `, the most in ${u.disk.top}` : ""));
   add("uptime", "Up", row.started_at == null ? null : forHumans(Date.now() / 1000 - row.started_at),
       `Its process started ${forHumans(Date.now() / 1000 - row.started_at)} ago`);
   add("model", "Agents", row.agents, `${row.agents} subagent${row.agents === 1 ? "" : "s"} running now`);
@@ -4010,7 +4062,8 @@ function detailLists(row) {
 }
 
 function showCard(row) {
-  const d = row.details || {};
+  // Codex and omp publish the model and effort on the row alone.
+  const d = {model: row.model, effort: row.effort, ...row.details};
   const pairs = fieldsFor(row);
   // A Serenity card's Details carries what the card leaves off its face, on
   // buildGroups's own terms: full width, and a row the daemon sent as an agent.
@@ -4056,7 +4109,7 @@ function showCard(row) {
   const counts = pairs.filter(({value}) => !(value && typeof value === "object"));
   if (gauges.length) {
     const grid = Object.assign(document.createElement("dl"), {className: "grid"});
-    for (const {icon, label, value, title} of gauges) {
+    for (const {icon, label, value, title, tip} of gauges) {
       const dt = document.createElement("dt");
       if (icon) dt.append(metaIcon(icon));
       dt.append(document.createTextNode(label));
@@ -4086,6 +4139,11 @@ function showCard(row) {
         dd.textContent = value;
       }
       if (title) dt.title = dd.title = title;
+      if (tip) {
+        dt.dataset.tip = dd.dataset.tip = tip;
+        // The tip names the note in full, so the note gives no second hover text.
+        dt.querySelector(".note")?.removeAttribute("title");
+      }
       grid.append(dt, dd);
     }
     card.append(grid);
@@ -4475,17 +4533,13 @@ function menuFor(row, group, listOpen = false) {
   menu.className = "menu";
   menu.setAttribute("role", "menu");
 
-  // A project command's item: its name, an ellipsis when it takes an argument, and its description as the tip.
-  // A click types it and closes the menu.
+  // A project command's item: its name, and its description as the tip. A click types it and closes the menu.
   const commandItem = command => {
     const item = document.createElement("button");
     item.type = "button";
     item.setAttribute("role", "menuitem");
     item.className = "cmd-item";
     item.append(Object.assign(document.createElement("span"), {className: "cmd-m", textContent: `/${command.name}`}));
-    if (command.takes_argument) {
-      item.append(Object.assign(document.createElement("span"), {className: "cmd-go", textContent: "\u2026"}));
-    }
     item.dataset.tip = commandTip(row, command);
     item.addEventListener("click", event => {
       event.stopPropagation();
@@ -5885,6 +5939,7 @@ function paintAll(snapshot) {
   applyTerminalBackground(snapshot);
   paint(snapshot);
   paintQueue(snapshot);
+  paintDisk(snapshot);
   paintBudget(snapshot);
   fitMeta();
   paintStems();
@@ -6290,6 +6345,7 @@ function buildQueue(snapshot) {
     // The row names a card that may sit off the list's edge; show it too.
     on(b, "click", () => { revealAfterPaint(row.session_id); act(row.session_id, "focus"); });
     const li = document.createElement("li");
+    li.dataset.key = row.session_id;
     li.append(b);
     ul.append(li);
   }
@@ -6299,6 +6355,48 @@ function buildQueue(snapshot) {
     box.append(Object.assign(document.createElement("div"),
                              {className: "more", textContent: `+${rest} more`}));
   }
+  return box;
+}
+
+function paintDisk(snapshot) {
+  const box = document.getElementById("disk");
+  const built = buildDisk(snapshot);
+  box.hidden = !built;
+  morph(box, built ?? document.createElement("div"));
+}
+
+// The low-disk warning as the frame says it should read, detached; null while there is room. The daemon names the
+// sessions whose folders took the most in the last day; one whose card has gone since is left out.
+function buildDisk(snapshot) {
+  const low = snapshot.disk;
+  if (!low) return null;
+  const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), {className, textContent});
+  const box = document.createElement("div");
+  const head = el("div", "free"), words = el("span", "words");
+  words.append(el("b", "", `${low.free_gb} GB free`));
+  head.append(metaIcon("disk"), words);
+  box.append(head);
+  if (compact) return box;
+  words.append(" on this Mac");
+  const cards = new Map(snapshot.groups.flatMap(g => g.rows).map(row => [row.session_id, row]));
+  const wrote = low.by.filter(one => cards.has(one.session_id));
+  if (!wrote.length) return box;
+  head.append(el("span", "span", "last 24 h"));
+  const ul = document.createElement("ul");
+  for (const {session_id, gb} of wrote) {
+    const row = cards.get(session_id);
+    const b = el("button", "qrow"), mark = el("span", "swatch");
+    b.type = "button";
+    if (SESSION_COLOURS[row.colour]) mark.dataset.colour = row.colour;
+    b.append(mark, el("span", "label", row.label), el("span", "ago", `${gb.toFixed(1)} GB`));
+    b.setAttribute("aria-label", `${row.label}, ${gb.toFixed(1)} GB written in the last 24 hours`);
+    on(b, "click", () => { revealAfterPaint(session_id); act(session_id, "focus"); });
+    const li = document.createElement("li");
+    li.dataset.key = session_id;
+    li.append(b);
+    ul.append(li);
+  }
+  box.append(ul);
   return box;
 }
 
@@ -7706,10 +7804,15 @@ function shortCommand(label) {
 
 function fitMeta() {
   for (const line of document.querySelectorAll("#groups .model")) {
-    const branch = line.querySelector(".mchip.branch");
-    if (!branch) continue;
-    branch.hidden = false;
-    if (line.scrollWidth > line.clientWidth) branch.hidden = true;
+    // What gives its place up, in turn, while the line runs over: the branch, then beside an alarm the model with
+    // its effort letter, which Details keeps.
+    const alarmed = line.querySelector(".mchip.ctx, .mchip.heavy");
+    const giving = [line.querySelectorAll(".mchip.branch"), alarmed ? line.querySelectorAll(".model-name, .effort") : []];
+    for (const chip of giving.flatMap(chips => [...chips])) chip.hidden = false;
+    for (const chips of giving) {
+      if (!chips.length || line.scrollWidth <= line.clientWidth) continue;
+      for (const chip of chips) chip.hidden = true;
+    }
   }
   // A label only fades when it has more text than room; measured here, with
   // the rest of the layout reads, rather than per row as it is built.
@@ -8118,15 +8221,39 @@ function compactState(row, waits) {
   return null;
 }
 
-// One alarm, the worst first: a process alarm, then a context near its end.
+// What the daemon's verdict on a session says for each kind: the chip's word, a compact card's, what is read aloud,
+// and what it found. CPU and memory are its process tree's, disk its folders'.
+const HEAVY = {
+  cpu: {word: "CPU", compact: "cpu", spoken: "high CPU",
+        reached: () => `Its processes are using ${SETTINGS?.cpu_threshold ?? 100}% CPU or more`},
+  memory: {word: "Mem", compact: "mem", spoken: "high memory",
+           reached: () => `Its processes are using ${SETTINGS?.memory_threshold ?? 2} GB of memory or more`},
+  disk: {word: "Disk", compact: "disk", spoken: "a lot written to disk",
+         reached: row => `Its folders hold ${row.usage.disk.gb.toFixed(1)} GB written in the last 24 hours`},
+};
+
+function explainHeavy(element, kinds, row) {
+  const said = kinds.map(kind => HEAVY[kind].reached(row)).join(". ");
+  if (kinds.includes("disk")) element.dataset.tip = said;
+  else element.title = said;
+}
+
+function heavyChip(kind, row) {
+  const chip = document.createElement("span");
+  chip.className = "mchip heavy " + kind;
+  explainHeavy(chip, [kind], row);
+  chip.dataset.spoken = HEAVY[kind].spoken;
+  chip.append(metaIcon(kind), document.createTextNode(HEAVY[kind].word));
+  return chip;
+}
+
+// One alarm, the worst first: CPU, memory, disk, then a context near its end.
 function compactAlarm(row) {
   const el = text => Object.assign(document.createElement("span"), {className: "calarm", textContent: text});
   const heavy = row.heavy || [];
   if (heavy.length) {
-    const alarm = el(heavy.includes("cpu") ? "cpu" : "mem");
-    alarm.title = heavy.map(kind => kind === "cpu" ? `${SETTINGS?.cpu_threshold ?? 100}% CPU`
-                                                   : `${SETTINGS?.memory_threshold ?? 2} GB of memory`)
-      .join(" and ") + " or more in its processes";
+    const alarm = el(HEAVY[heavy[0]].compact);
+    explainHeavy(alarm, heavy, row);
     return alarm;
   }
   if (typeof row.context === "number" && row.context >= COMPACT_CONTEXT_ALARM) {
@@ -8510,8 +8637,10 @@ function focusIfPanelHasKeyboard(element, options) {
 function paint(snapshot) {
   const root = document.getElementById("groups");
   const keepId = document.activeElement?.dataset?.sessionId ?? null;
-  // A pill or a popover entry a frame takes away gives the focus to its card.
-  const portsCard = document.activeElement?.closest?.("li.line.card > :is(.port-chip, .port-pop)")?.parentElement.dataset.key;
+  // A chip or a popover entry a frame takes away gives the focus to its card.
+  const held = document.activeElement?.closest?.("li.line.card > :is(.port-chip, .port-pop, .disk-chip, .disk-pop)");
+  const heldCard = held?.parentElement.dataset.key;
+  const heldChip = held?.matches(".disk-chip, .disk-pop") ? ".disk-chip" : ".port-chip";
   const found = findCards(snapshot, findText, findState);
   paintFind(found.counts);
   if (found.snapshot !== snapshot && !found.snapshot.groups.length) {
@@ -8522,19 +8651,19 @@ function paint(snapshot) {
     morph(root, buildGroups(found.snapshot));
   }
   // A session that closed took its menu with it, and a card whose listeners
-  // all left took its popover.
+  // all left, or whose folders are no longer heavy, took its popover.
   if (openMenuKey && !root.querySelector(`[data-session-id="${CSS.escape(openMenuKey)}"]`)) closeMenu();
   if (!card.hidden && !root.querySelector(`[data-session-id="${CSS.escape(card.dataset.row)}"]`)) hideCard();
-  if (portsOpenFor && !root.querySelector(".port-pop")) portsOpenFor = null;
-  root.querySelector(".port-pop:not(:popover-open)")?.showPopover();
+  if (popOpen && !root.querySelector(".port-pop, .disk-pop")) popOpen = null;
+  root.querySelector(":is(.port-pop, .disk-pop):not(:popover-open)")?.showPopover();
   showOpenShell(root);
   // Keep the keyboard where it was: a moved row is blurred by its move.
   if (keepId && !root.contains(document.activeElement)) {
     focusIfPanelHasKeyboard(root.querySelector(`[data-session-id="${CSS.escape(keepId)}"]`));
   }
-  if (portsCard && !root.contains(document.activeElement)) {
-    const card = root.querySelector(`li.line.card[data-key="${CSS.escape(portsCard)}"]`);
-    focusIfPanelHasKeyboard(card?.querySelector(":scope > .port-chip") ?? card?.querySelector(":scope > button.row"));
+  if (heldCard && !root.contains(document.activeElement)) {
+    const card = root.querySelector(`li.line.card[data-key="${CSS.escape(heldCard)}"]`);
+    focusIfPanelHasKeyboard(card?.querySelector(`:scope > ${heldChip}`) ?? card?.querySelector(":scope > button.row"));
   }
 }
 
@@ -8581,10 +8710,12 @@ function cardPorts(rows) {
   for (const listed of cards.values()) listed.sort((a, b) => a.port - b.port || a.pid - b.pid);
   return cards;
 }
-// The card whose listeners are open under its pill, by session id, and the
-// listener whose Stop asks to be confirmed, by portKey. One of each at a time.
-let portsOpenFor = null;
+// The popover open under a card's chip, "ports" for its listeners or "disk"
+// for what it wrote, with the card's session id, and the listener whose Stop
+// asks to be confirmed, by portKey. One of each at a time.
+let popOpen = null;
 let portAsking = null;
+const popIsOpen = (kind, sessionId) => popOpen?.kind === kind && popOpen.sessionId === sessionId;
 // portKey -> when its Stop was sent, and -> the daemon's last refusal of a
 // Stop or an Open on it.
 const portStopSent = new Map();
@@ -8659,53 +8790,64 @@ function openPort(p) {
     render(LATEST, false, true);
   });
 }
-function portsFocus(sessionId, selector) {
+function popFocus(sessionId, selector) {
   document.querySelector(`#groups li.line.card[data-key="${CSS.escape(sessionId)}"] ${selector}`)?.focus();
 }
-function showPorts(sessionId) {
-  portsOpenFor = portsOpenFor === sessionId ? null : sessionId;
+function togglePop({kind, sessionId}) {
+  popOpen = popIsOpen(kind, sessionId) ? null : {kind, sessionId};
   portAsking = null;
   render(LATEST, false, true);
 }
-// The pill over its copy, and under it, while it is open, the card's
-// listeners: a button beside the card's row, since a button cannot hold one.
-function portControls(row, listed) {
-  const open = portsOpenFor === row.session_id;
-  const chip = Object.assign(document.createElement("button"), {type: "button", className: "port-chip"});
-  chip.append(...portPills(listed));
+// What opens a popover: a click opens or closes it and puts the focus on its
+// first button, and Escape closes it.
+function popChip(kind, row, className, firstButton) {
+  const open = popIsOpen(kind, row.session_id);
+  const chip = Object.assign(document.createElement("button"), {type: "button", className});
   chip.setAttribute("aria-haspopup", "dialog");
   chip.setAttribute("aria-expanded", String(open));
-  if (open) chip.setAttribute("aria-controls", "ports-" + row.session_id);
-  chip.setAttribute("aria-label", "listening: " + listed.map(p => `${p.program} on port ${p.port}`).join(", "));
+  if (open) chip.setAttribute("aria-controls", `${kind}-${row.session_id}`);
   on(chip, "click", () => {
-    showPorts(row.session_id);
-    if (portsOpenFor === row.session_id) portsFocus(row.session_id, ".port-pop .port-act");
+    togglePop({kind, sessionId: row.session_id});
+    if (popIsOpen(kind, row.session_id)) popFocus(row.session_id, firstButton);
   });
   on(chip, "keydown", e => {
-    if (e.key !== "Escape" || !open) return;
+    if (e.key !== "Escape" || !popIsOpen(kind, row.session_id)) return;
     e.preventDefault();
-    showPorts(row.session_id);
+    togglePop({kind, sessionId: row.session_id});
   });
-  return open ? [chip, portsPopover(row, listed)] : [chip];
+  return chip;
 }
-// The card's listeners in the menu's slab: one entry each, with its port,
-// program, uptime and where it listens, then Open and Stop. Escape closes it
-// and gives the focus back to the pill.
-function portsPopover(row, listed) {
-  const pop = Object.assign(document.createElement("div"), {className: "menu port-pop", id: "ports-" + row.session_id});
+// The popover itself, in the menu's slab. Escape closes it and gives the
+// focus back to its chip.
+function popBox(kind, row, className, label, chipSelector) {
+  const pop = Object.assign(document.createElement("div"), {className: `menu ${className}`, id: `${kind}-${row.session_id}`});
   // Shown by paint once it is live: a popover opens only from the document.
   pop.setAttribute("popover", "manual");
   pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", `ports ${row.label} listens on`);
-  const now = Date.now() / 1000;
-  pop.append(...listed.map(p => portEntry(p, now)));
+  pop.setAttribute("aria-label", label);
   on(pop, "pointerdown", e => e.stopPropagation());
   on(pop, "keydown", e => {
     if (e.key !== "Escape") return;
     e.preventDefault();
-    showPorts(row.session_id);
-    portsFocus(row.session_id, ":scope > .port-chip");
+    togglePop({kind, sessionId: row.session_id});
+    popFocus(row.session_id, chipSelector);
   });
+  return pop;
+}
+// The pill over its copy, and under it, while it is open, the card's
+// listeners: a button beside the card's row, since a button cannot hold one.
+function portControls(row, listed) {
+  const chip = popChip("ports", row, "port-chip", ".port-pop .port-act");
+  chip.append(...portPills(listed));
+  chip.setAttribute("aria-label", "listening: " + listed.map(p => `${p.program} on port ${p.port}`).join(", "));
+  return popIsOpen("ports", row.session_id) ? [chip, portsPopover(row, listed)] : [chip];
+}
+// The card's listeners: one entry each, with its port, program, uptime and
+// where it listens, then Open and Stop.
+function portsPopover(row, listed) {
+  const pop = popBox("ports", row, "port-pop", `ports ${row.label} listens on`, ":scope > .port-chip");
+  const now = Date.now() / 1000;
+  pop.append(...listed.map(p => portEntry(p, now)));
   return pop;
 }
 // Stop asks once, in the entry it was pressed in, and a refusal stays under
@@ -8775,24 +8917,115 @@ function portEntry(p, now) {
   }
   return entry;
 }
-// A press anywhere but an open popover or a pill closes the popover.
+// path -> the daemon's last refusal to show it in Finder.
+const diskRefusals = new Map();
+// The daemon shows only a path the card names in its last frame, and says why when it will not.
+function showPath(row, path) {
+  diskRefusals.delete(path);
+  fetch(`/show-path?token=${encodeURIComponent(TOKEN)}`, {method: "POST", body: JSON.stringify({session_id: row.session_id, path})})
+    .then(async r => r.ok ? null : (await r.json().catch(() => ({}))).error || `refused (${r.status})`)
+    .catch(err => String(err))
+    .then(refusal => {
+      if (refusal) diskRefusals.set(path, refusal);
+      render(LATEST, false, true);
+    });
+}
+// The Disk chip opens the list of what the card wrote. The card's row is a
+// button and cannot hold another, so this one lies over the chip in the facts
+// line, which keeps the words and their colour.
+function diskControls(row) {
+  const chip = popChip("disk", row, "disk-chip", ".disk-pop .disk-act");
+  chip.setAttribute("aria-label", `${HEAVY.disk.reached(row)}: show where`);
+  if (popIsOpen("disk", row.session_id)) return [chip, diskList(row)];
+  explainHeavy(chip, ["disk"], row);
+  return [chip];
+}
+// The total, a bar of each path's share of it, then a path per entry, the
+// largest first as the daemon ranks them, and what is spread too thin to name.
+function diskList(row) {
+  const disk = row.usage.disk;
+  const el = (cls, text) => Object.assign(document.createElement("span"), {className: cls, textContent: text ?? ""});
+  const pop = popBox("disk", row, "disk-pop", `what ${row.label} wrote to disk`, ":scope > .disk-chip");
+  const total = el("disk-total");
+  total.append(el("disk-size", `${disk.gb.toFixed(1)} GB`), el("disk-span", "written in the last 24 hours"));
+  pop.append(total, diskBar(disk), ...disk.paths.map((entry, rank) => diskEntry(row, entry, rank)));
+  if (disk.rest_gb > 0) pop.append(el("disk-rest", `${disk.rest_gb.toFixed(1)} GB more in smaller folders and files`));
+  return pop;
+}
+// Its parts are placed by attribute, since nothing built per frame writes a style.
+function diskBar(disk) {
+  const make = tag => document.createElementNS("http://www.w3.org/2000/svg", tag);
+  const bar = make("svg");
+  bar.setAttribute("class", "disk-bar");
+  bar.setAttribute("aria-hidden", "true");
+  const parts = [...disk.paths.map((entry, rank) => [rank, entry.gb]), ...(disk.rest_gb > 0 ? [["rest", disk.rest_gb]] : [])];
+  const whole = parts.reduce((sum, [, gb]) => sum + gb, 0);
+  let from = 0;
+  for (const [rank, gb] of parts) {
+    const part = make("rect");
+    part.setAttribute("data-rank", String(rank));
+    part.setAttribute("x", (from / whole * 100).toFixed(1) + "%");
+    part.setAttribute("width", (gb / whole * 100).toFixed(1) + "%");
+    part.setAttribute("height", "100%");
+    bar.append(part);
+    from += gb;
+  }
+  return bar;
+}
+// A path by its name, when it last grew and its size, then where it is, cut in
+// the middle so both ends show, and Finder. A refusal stays under its entry
+// until the next try.
+function diskEntry(row, entry, rank) {
+  const el = (cls, text) => Object.assign(document.createElement("span"), {className: cls, textContent: text ?? ""});
+  const box = el("disk-entry");
+  // Keyed, so a list in a new order hands no entry's focus to another.
+  box.id = `disk-${row.session_id}-${entry.path}`;
+  const name = entry.path.slice(entry.path.lastIndexOf("/") + 1);
+  // Its largest unit alone: at the narrowest panel the minutes would take the name's room.
+  const ago = `${forHumans(Date.now() / 1000 - entry.at).split(" ")[0]} ago`;
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", `${name}, ${entry.gb.toFixed(1)} GB, last written ${ago}, in ${entry.where}`);
+  const head = el("disk-head");
+  const swatch = el("disk-swatch"), title = el("disk-name", name);
+  swatch.dataset.rank = rank;
+  head.append(swatch, title, el("disk-age", ago), el("disk-size", `${entry.gb.toFixed(1)} GB`));
+  const foot = el("disk-foot"), where = el("disk-where mtext split");
+  const cut = entry.where.lastIndexOf("/");
+  where.append(el("mpre", entry.where.slice(0, Math.max(cut, 0))), el("mleaf", entry.where.slice(Math.max(cut, 0))));
+  title.dataset.tip = where.dataset.tip = entry.path;
+  const show = Object.assign(document.createElement("button"), {type: "button", className: bareActs ? "disk-act bare" : "disk-act"});
+  show.append(metaIcon("open"), ...(bareActs ? [] : ["Finder"]));
+  if (bareActs) show.dataset.tip = "Show in Finder";
+  show.setAttribute("aria-label", `show ${name} in Finder`);
+  on(show, "click", () => showPath(row, entry.path));
+  foot.append(where, show);
+  box.append(head, foot);
+  const refusal = diskRefusals.get(entry.path);
+  if (refusal) {
+    const said = el("disk-refusal", refusal);
+    said.setAttribute("role", "status");
+    box.append(said);
+  }
+  return box;
+}
+// A press anywhere but an open popover or its chip closes the popover.
 document.addEventListener("pointerdown", event => {
-  if (!portsOpenFor || event.target.closest?.(".port-pop, .port-chip")) return;
-  showPorts(portsOpenFor);
+  if (!popOpen || event.target.closest?.(".port-pop, .port-chip, .disk-pop, .disk-chip")) return;
+  togglePop(popOpen);
 });
-// A scroll that takes the pill out of the list's view closes its popover, as
+// A scroll that takes the chip out of the list's view closes its popover, as
 // a scroll closes a floating menu: WebKit keeps a top-layer box on screen
 // after its anchor has gone, over the panel's foot. The focus goes back to
-// the pill without scrolling it back into view, while the panel has the
+// the chip without scrolling it back into view, while the panel has the
 // keyboard: a list scrolled under the pointer, or to show a card that asks,
 // while you type in a pane leaves the keys there.
 document.getElementById("groups").addEventListener("scroll", event => {
-  const chip = portsOpenFor ? document.querySelector(".port-pop")?.previousElementSibling : null;
+  const chip = popOpen ? document.querySelector(".port-pop, .disk-pop")?.previousElementSibling : null;
   if (!chip) return;
   const at = chip.getBoundingClientRect(), list = event.currentTarget.getBoundingClientRect();
   if (at.top >= list.top && at.bottom <= list.bottom) return;
   if (chip.nextElementSibling.contains(document.activeElement)) focusIfPanelHasKeyboard(chip, {preventScroll: true});
-  showPorts(portsOpenFor);
+  togglePop(popOpen);
 }, {passive: true});
 
 // The card list as the frame says it should read, detached.
@@ -9091,17 +9324,9 @@ function buildGroups(snapshot) {
         meta.append(chip);
       }
       // Heavy is the daemon's verdict on the session's whole process tree,
-      // so a busy MCP server or build lights the session that started it.
-      for (const kind of row.heavy || []) {
-        const chip = document.createElement("span");
-        chip.className = "mchip heavy";
-        const limit = kind === "cpu" ? `${SETTINGS?.cpu_threshold ?? 100}% CPU`
-                                     : `${SETTINGS?.memory_threshold ?? 2} GB of memory`;
-        chip.title = `Its processes are using ${limit} or more`;
-        chip.dataset.spoken = kind === "cpu" ? "high CPU" : "high memory";
-        chip.append(metaIcon(kind), document.createTextNode(kind === "cpu" ? "CPU" : "Mem"));
-        meta.append(chip);
-      }
+      // so a busy MCP server or build lights the session that started it, and
+      // on what its folders took in the last day.
+      for (const kind of row.heavy || []) meta.append(heavyChip(kind, row));
       // A teammate's row has no corner for a badge: its long turn is a warm
       // chip at the end of the facts line, as a subagent's row shows its age.
       if (longTurn && row.depth) {
@@ -9244,6 +9469,8 @@ function buildGroups(snapshot) {
         placePortSlot(stack, listed);
         b.after(...portControls(row, listed));
       }
+      // Before the port pill, as the facts line is above the report line.
+      if (stack.querySelector(".mchip.disk") && !li.classList.contains("asking")) b.after(...diskControls(row));
       // Outside the row, since a button cannot hold one. The daemon decides
       // what is typed and refuses anything it no longer finds safe.
       if (row.resumable) {
@@ -9626,6 +9853,8 @@ const SETTING_ROWS = [
   {k: "context_threshold", label: "Warn above", range: [0, 100, 5], pct: true},
   {k: "cpu_threshold", label: "CPU heavy at", range: [25, 400, 25], pct: true},
   {k: "memory_threshold", label: "Memory heavy at", range: [0.5, 8, 0.5], unit: " GB"},
+  {k: "disk_threshold", label: "Disk heavy at", range: [1, 50, 1], unit: " GB"},
+  {k: "low_disk_threshold", label: "Low disk under", range: [10, 200, 10], unit: " GB"},
   {k: "order", label: "Order",
    choices: [["terminal", "Follow the terminals"], ["name", "By name"], ["attention", "By attention"], ["hand", "By hand"]]},
   {action: "offers", label: "Show the foot's offers again"},
@@ -9639,7 +9868,7 @@ const SETTING_ROWS = [
   {k: "phone_access", label: "Mobile access", phone: true},
   {k: "project_commands", label: "Project commands",
    choices: [["off", "Off"], ["menu", "In the card's menu"], ["card", "On the card"], ["both", "Menu and card"]],
-   note: "A Claude Code card offers the slash commands its project defines in .claude/commands and .claude/skills, read from those folders once a minute. A click types the command into that session; one that takes an argument is typed without Return and its pane brought forward."},
+   note: "A Claude Code card offers the slash commands its project defines in .claude/commands and .claude/skills, read from those folders once a minute. A click types the command into that session and presses Return."},
 ];
 
 // Whether a setting another row needs is on: a switch that is, or a pick that is not "off".

@@ -29,6 +29,7 @@ import phone_runtime
 import phone_tailnet
 import sidebar
 from gateway_peer import StandInLaunchd
+from gateway_process import free_port
 from test_integration import server_message
 from test_phone import pairing_certificate, request_head, status_data
 from test_phone_qr import read_back
@@ -63,7 +64,7 @@ def mac_status(address="127.0.0.1"):
 
 
 @asynccontextmanager
-async def switch_at(tmp_path, monkeypatch, status=None, tailscale=True, panel_port=0, pairing_port=0, start=True,
+async def switch_at(tmp_path, monkeypatch, status=None, tailscale=True, panel_port=None, pairing_port=None, start=True,
                     local=NO_LOCAL_NETWORK):
     env = SimpleNamespace(root=tmp_path, logs=[], revs=[], writers=[])
     # The local network as recorded output answers it, never this Mac's scutil: no Wi-Fi or Ethernet router unless
@@ -109,7 +110,8 @@ async def switch_at(tmp_path, monkeypatch, status=None, tailscale=True, panel_po
 
     env.link.changed = changed
     env.switch = phone_runtime.PhoneRuntime(env.link, env.logs.append, env.app.settings_path, "2026.11.10",
-                                            panel_port=panel_port, pairing_port=pairing_port)
+                                            panel_port=free_port() if panel_port is None else panel_port,
+                                            pairing_port=free_port() if pairing_port is None else pairing_port)
     present = asyncio.ensure_future(env.link.presence(env.switch.state))
     await settled(lambda: env.presence.current() is not None)
     # gateway.sock, as the gateway serves it, and the daemon's proxy to it: a saved setting reaches the runtime
@@ -575,7 +577,7 @@ def unbindable(address, port):
 async def test_a_panel_bind_refused_for_another_reason_reads_bind_failed_with_the_os_words(tmp_path, monkeypatch):
     """192.0.2.1 is TEST-NET-1 (RFC 5737), never an address of this Mac."""
     words = unbindable("192.0.2.1", 0)
-    async with switch_at(tmp_path, monkeypatch, status=mac_status("192.0.2.1")) as env:
+    async with switch_at(tmp_path, monkeypatch, status=mac_status("192.0.2.1"), panel_port=0) as env:
         assert await turned_on(env, "bind_failed") == {
             **OFF, "status": "bind_failed", "detail": {"port": 0, "address": "192.0.2.1", "reason": words}}
         assert env.switch.access is not None and env.switch.ports is None
@@ -1185,7 +1187,8 @@ async def test_an_open_whose_listen_raises_after_a_bind_leaves_nothing_bound(tmp
             raise RuntimeError("listen broke")
         return real(self)
     monkeypatch.setattr(phone_ports.PhonePorts, "_end_window_bound_nowhere", broken)
-    async with switch_at(tmp_path, monkeypatch) as env:
+    # A port the system gives each open, so the one that failed and the next are told apart.
+    async with switch_at(tmp_path, monkeypatch, panel_port=0) as env:
         await turned_on(env)
         (failed,) = built
         assert failed is not env.switch.ports and failed.panel_port != 0

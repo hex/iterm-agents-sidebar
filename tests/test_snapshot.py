@@ -588,7 +588,7 @@ def test_a_card_carries_its_projects_commits_and_a_nested_row_does_not():
 
 
 def test_a_card_carries_its_projects_commands_and_a_nested_row_does_not():
-    commands = [{"name": "db:migrate", "description": "Run migrations", "takes_argument": True}]
+    commands = [{"name": "db:migrate", "description": "Run migrations"}]
     lead, teammate = (dict(row, commands=commands, provider="claude") for row in TEAM)
     rows = snapshot([lead, teammate])["groups"][0]["rows"]
     assert [(r["label"], r.get("commands")) for r in rows] == [("fignity", commands), ("review-351", None)]

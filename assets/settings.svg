@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 1530" width="880" role="img" aria-label="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository, then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, the button that shows the foot's offers again among them">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 1592" width="880" role="img" aria-label="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository, then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, the button that shows the foot's offers again among them">
   <title>Settings</title>
   <defs>
     <pattern id="tickmask" width="6" height="4" patternUnits="userSpaceOnUse">
       <rect width="3" height="4" fill="#ffffff"/>
     </pattern>
-    <mask id="tick"><rect width="880" height="1530" fill="url(#tickmask)"/></mask>
+    <mask id="tick"><rect width="880" height="1592" fill="url(#tickmask)"/></mask>
   </defs>
-  <rect width="880" height="1530" rx="16" fill="#252527"/>
+  <rect width="880" height="1592" rx="16" fill="#252527"/>
   <text x="26" y="30" fill="#f2f2f7" font-size="11.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Settings</text>
   <rect x="24" y="44" width="404" height="122" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
   <text x="34" y="65" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Alerts</text>
@@ -166,7 +166,7 @@
   <text x="46" y="1148.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Start expanded</text>
   <rect x="390" y="1136.0" width="28" height="17" rx="8.5" fill="#f2f2f7" opacity="0.18"/>
   <circle cx="398.5" cy="1144.5" r="6.5" fill="#ffffff"/>
-  <rect x="24" y="1175" width="404" height="188" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
+  <rect x="24" y="1175" width="404" height="250" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
   <text x="34" y="1196" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Rows</text>
   <line x1="24" y1="1208" x2="428" y2="1208" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
   <text x="34" y="1227.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Warn above</text>
@@ -181,25 +181,33 @@
   <text x="418" y="1289.0" fill="#98989d" font-size="10" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="end">2 GB</text>
   <g mask="url(#tick)"><rect x="276" y="1283.5" width="108" height="4" fill="#f2f2f7" opacity="0.16"/><rect x="276" y="1283.5" width="21.6" height="4" fill="#8ec07c"/></g>
   <line x1="24" y1="1301" x2="428" y2="1301" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1320.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Order</text>
-  <rect x="264.58" y="1304.5" width="153.4" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
-  <rect x="264.58" y="1304.5" width="153.4" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
-  <text x="272.58" y="1320.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Follow the terminals</text>
-  <path d="M404 1313.5 l3 3 l3 -3 M404 1317.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
+  <text x="34" y="1320.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Disk heavy at</text>
+  <text x="418" y="1320.0" fill="#98989d" font-size="10" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="end">5 GB</text>
+  <g mask="url(#tick)"><rect x="276" y="1314.5" width="108" height="4" fill="#f2f2f7" opacity="0.16"/><rect x="276" y="1314.5" width="8.8" height="4" fill="#8ec07c"/></g>
   <line x1="24" y1="1332" x2="428" y2="1332" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1351.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Low disk under</text>
+  <text x="418" y="1351.0" fill="#98989d" font-size="10" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="end">50 GB</text>
+  <g mask="url(#tick)"><rect x="276" y="1345.5" width="108" height="4" fill="#f2f2f7" opacity="0.16"/><rect x="276" y="1345.5" width="22.7" height="4" fill="#8ec07c"/></g>
+  <line x1="24" y1="1363" x2="428" y2="1363" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1382.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Order</text>
+  <rect x="264.58" y="1366.5" width="153.4" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
+  <rect x="264.58" y="1366.5" width="153.4" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
+  <text x="272.58" y="1382.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Follow the terminals</text>
+  <path d="M404 1375.5 l3 3 l3 -3 M404 1379.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
+  <line x1="24" y1="1394" x2="428" y2="1394" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
   <g opacity="0.4">
-  <text x="34" y="1351.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Show the foot's offers again</text>
+  <text x="34" y="1413.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Show the foot's offers again</text>
   </g>
-  <rect x="24" y="1372" width="404" height="95" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
-  <text x="34" y="1393" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Repository</text>
-  <line x1="24" y1="1405" x2="428" y2="1405" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1424.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">github.com/hex/iterm-agents-sidebar</text>
-  <path transform="translate(406 1414.5) scale(0.046875)" fill="#98989d" d="M200,64V168a8,8,0,0,1-16,0V83.31L69.66,197.66a8,8,0,0,1-11.32-11.32L172.69,72H88a8,8,0,0,1,0-16H192A8,8,0,0,1,200,64Z"/>
-  <line x1="24" y1="1436" x2="428" y2="1436" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1455.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Release notes</text>
-  <path transform="translate(406 1445.5) scale(0.046875)" fill="#98989d" d="M200,64V168a8,8,0,0,1-16,0V83.31L69.66,197.66a8,8,0,0,1-11.32-11.32L172.69,72H88a8,8,0,0,1,0-16H192A8,8,0,0,1,200,64Z"/>
-  <text x="35" y="1492.0" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Uninstall the panel…</text>
-  <rect x="452" y="44" width="404" height="448" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
+  <rect x="24" y="1434" width="404" height="95" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
+  <text x="34" y="1455" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Repository</text>
+  <line x1="24" y1="1467" x2="428" y2="1467" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1486.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">github.com/hex/iterm-agents-sidebar</text>
+  <path transform="translate(406 1476.5) scale(0.046875)" fill="#98989d" d="M200,64V168a8,8,0,0,1-16,0V83.31L69.66,197.66a8,8,0,0,1-11.32-11.32L172.69,72H88a8,8,0,0,1,0-16H192A8,8,0,0,1,200,64Z"/>
+  <line x1="24" y1="1498" x2="428" y2="1498" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1517.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Release notes</text>
+  <path transform="translate(406 1507.5) scale(0.046875)" fill="#98989d" d="M200,64V168a8,8,0,0,1-16,0V83.31L69.66,197.66a8,8,0,0,1-11.32-11.32L172.69,72H88a8,8,0,0,1,0-16H192A8,8,0,0,1,200,64Z"/>
+  <text x="35" y="1554.0" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Uninstall the panel…</text>
+  <rect x="452" y="44" width="404" height="433" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
   <text x="462" y="65" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Experimental</text>
   <line x1="452" y1="77" x2="856" y2="77" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
   <text x="462" y="96.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Link cards</text>
@@ -237,6 +245,5 @@
   <text x="462" y="420" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">A Claude Code card offers the slash commands its project</text>
   <text x="462" y="435" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">defines in .claude/commands and .claude/skills, read from those</text>
   <text x="462" y="450" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">folders once a minute. A click types the command into that</text>
-  <text x="462" y="465" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">session; one that takes an argument is typed without Return and</text>
-  <text x="462" y="480" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">its pane brought forward.</text>
+  <text x="462" y="465" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">session and presses Return.</text>
 </svg>

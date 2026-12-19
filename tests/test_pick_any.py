@@ -1,10 +1,12 @@
 # ABOUTME: Answering a pick-any (multiSelect) AskUserQuestion from its card's checkboxes.
-# ABOUTME: One Submit types the ticked digits, Tab, and on a lone question the review's Submit.
-"""Measured on Claude Code 2.1.296: a digit toggles its box and the cursor
-stays; Tab moves to the next question, or from the last to the review step,
-where 1 submits and 2 cancels the whole set; the digit after the last option
-ticks an empty "Type something" box. The card cannot see the pane, so its
-ticks are its own and go in one burst at Submit.
+# ABOUTME: One Submit types the ticked digits, Tab, and on a lone question Enter.
+"""Measured on Claude Code 2.1.348 and 2.1.353: a digit toggles its box
+wherever the cursor is, and the cursor stays. In a set Tab moves to the next
+question, or from the last to the review step, where 1 submits and 2 cancels
+the whole set. A lone question has no review step: Tab moves to the Submit line
+under its options, Enter submits there, and Left goes back to the first option.
+The digit after the last option ticks an empty "Type something" box. The card
+cannot see the pane, so its ticks are its own and go in one burst at Submit.
 
 Ways this can go wrong, and the test for each:
 - a pick list that names the free-text box, zero, a duplicate (which would
@@ -32,13 +34,13 @@ def click(pick, question=ASKED["question"], **extra):
     return json.dumps({"pick": pick, "question": question, **extra})
 
 
-def test_submit_on_a_lone_question_types_the_ticks_then_tab_then_the_reviews_submit():
-    """Left first: a pane already on the review step goes back to the question."""
-    assert answer_keys(click([1, 3]), ASKED, None) == [LEFT, "1", "3", "\t", "1"]
+def test_submit_on_a_lone_question_types_the_ticks_then_tab_then_enter():
+    """Left first: a pane whose cursor is already on Submit goes back to the options."""
+    assert answer_keys(click([1, 3]), ASKED, None) == [LEFT, "1", "3", "\t", "\r"]
 
 
 def test_ticks_are_typed_in_order_whatever_order_they_were_clicked():
-    assert answer_keys(click([3, 1]), ASKED, None) == [LEFT, "1", "3", "\t", "1"]
+    assert answer_keys(click([3, 1]), ASKED, None) == [LEFT, "1", "3", "\t", "\r"]
 
 
 def test_a_pick_list_naming_the_free_text_box_or_zero_types_nothing():
@@ -75,7 +77,7 @@ def test_a_second_submit_on_the_same_question_types_nothing():
 
 def test_a_codex_card_is_not_answered_from_its_checkboxes():
     assert answer_keys(click([1]), ASKED, None, "openai") is None
-    assert answer_keys(click([1]), ASKED, None, "claude") == [LEFT, "1", "\t", "1"]
+    assert answer_keys(click([1]), ASKED, None, "claude") == [LEFT, "1", "\t", "\r"]
 
 
 SET = [{"header": "Size", "question": "Which size?", "options": ["Small", "Large"], "multi": False},

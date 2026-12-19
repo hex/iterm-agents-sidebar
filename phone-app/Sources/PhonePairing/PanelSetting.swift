@@ -55,12 +55,16 @@ public enum PanelWholeNumber: String, CaseIterable, Sendable {
 public enum PanelNumber: String, CaseIterable, Sendable {
     case volume
     case memoryThreshold = "memory_threshold"
+    case diskThreshold = "disk_threshold"
+    case lowDiskThreshold = "low_disk_threshold"
     case uiScale = "ui_scale"
 
     public var range: ClosedRange<Double> {
         switch self {
         case .volume: 0...1
         case .memoryThreshold: 0.5...32
+        case .diskThreshold: 1...50
+        case .lowDiskThreshold: 10...200
         case .uiScale: 0.8...1.6
         }
     }

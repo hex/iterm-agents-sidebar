@@ -129,11 +129,12 @@ people; a client acts on `code` alone, one of `sidebar.ANSWER_REFUSALS`:
 | `remote_pane` | a remote pane's rule from `typing_refusal` |
 | `tmux_synchronized` | tmux would copy the keys to every pane of the pane's window: its `synchronize-panes` is on |
 | `tmux_unread` | the pane is in tmux and no tmux server answered what its `synchronize-panes` is |
-| `draft` | the Claude Code session's prompt box holds unsent text, as its mod reports |
+| `draft` | the Claude Code session's prompt box holds unsent text, as its mod reports, or its mod dropped a checked prompt; or the box of any session may hold the text of an earlier prompt cut off before its Enter (`Bridge.left_hold`) |
 | `session_gone` | the session has gone |
 | `access_changed` | the phone that asked lost its admission |
 | `iterm2_refused` | iTerm2 answered a key with a status other than OK, such as `SESSION_NOT_FOUND`, or refused it |
-| `unanswered` | iTerm2 did not answer a key within `ANSWER_KEY_SECONDS` |
+| `unanswered` | iTerm2 did not answer a key within `ANSWER_KEY_SECONDS`, or a Claude Code session's mod gave no verdict on a checked prompt within `SEND_SECONDS` of its Enter |
+| `takes_no_prompt` | a `prompt` the session does not take when the daemon comes to type it: the row's rules (`prompt_refusal`), asked again once the prompt holds the pane's lock, so the daemon judges a prompt queued behind another by what that one left, or for the phone's lone Enter the pane, read then |
 
 Claude Code holds a question or a permission prompt while its prompt box has
 unsent text, and keys typed then go into that text. Only the session can see
@@ -141,8 +142,12 @@ its box, so the mod in `plugin/hooks/link.tsx` reports it: its `prompt.edit`
 and `prompt.change` hooks file `draft.json`, `{"draft": true}` or
 `{"draft": false}`, in the conversation's folder under
 `~/.claude/agents-sidebar-links/`, beside the `ready` file the mod rewrites
-each second. It writes when the box gains or loses its text, never per key,
-and no hook waits for the write. It also reads the box and files what it
+each second. It writes when the box changes between empty, unsent text and
+phone photos alone, never per key,
+and a report runs four processes, a `chmod` and a `mv` for each of its two
+files. The `prompt.edit` and `prompt.change` hooks do not wait for it, so
+typing never does; a checked submit waits for every report before it files its
+verdict (`fileTaken`, `fileDropped`). It also reads the box and files what it
 holds, an empty box too, at `session.start` and when `/clear` or resuming
 moves the conversation to another folder, so each folder with a fresh
 `ready` gets a report.
@@ -152,19 +157,149 @@ remembers the click, so a refused click is not spent. `draft` refuses with the c
 is not exactly one of those two objects, nothing says what the box holds: the
 daemon lets the keys through and logs `answer <session>: no draft report`
 for answers and raw sends. The daemon checks Claude rows only.
-`Bridge.draft_refusal` is the one check. `Bridge.act` asks it for a card's
-answer and for keys that reach such a row as `send`, from Cmd+Enter on its
-card, a phone's keys or a banner's button. While the report says `draft`, the
-daemon types nothing. The reply to a `send` to such a row waits for its typing, as
+`Bridge.draft_hold` is the one check. `Bridge.act` asks it, through
+`Bridge.draft_refusal`, for a card's answer and for keys that reach such a row
+as `send`, from Cmd+Enter on its card, a phone's keys or a banner's button, and
+through `Bridge.type_prompt` for a `prompt`. While the report says `draft`, the
+daemon types nothing. The reply to a `send` waits for its typing, as
 an answer's does, so `/action` answers a refused one 409 with
 the code `draft`, and `Bridge.answer` posts a plain notice, `not answered:`
 and the refusal's words, in the banner's place. A banner's Reply to a finished
 turn, Mac card commands and phone replies and commands go as `prompt`.
 After the other prompt checks pass, the draft check applies even to a
 Claude row that has finished its turn. When the refused request came from the
-Mac, `draft_refusal` also brings the pane forward (`Handoff.DRAFT`). A phone's
+Mac, `draft_hold` also brings the pane forward (`Handoff.DRAFT`). A phone's
 refusal leaves the Mac's focus alone, and the app opens the card's tmux
 terminal instead (`openDraftTerminal` in `phone-app/App/PanelTray.swift`).
+
+Each report also files `photo-box.json`, `{"photos": true}` or
+`{"photos": false}`: true while the box holds at least one phone photo, a
+mention of a file with a 20-letter `.jpg` name in `phone-photos` or
+`phone-shots` under `~/Library/Application Support/agents-sidebar`, or an
+`[Image #N]` token, and nothing else but whitespace (`boxKind` in
+`plugin/hooks/photo-send.ts`). `draft.json` says true for such a box, so a
+daemon that reads only `draft.json` holds every key there. The mod puts
+`photo-box.json` in place before `draft.json`, so a box that gains text never
+reads as photos beside a draft. Each tick the mod also writes `checks-sends`
+in place beside `ready`, as it writes `ready`, holding the session id, to say it checks
+prompts, but only while ctrl+x enter, the Enter of a checked prompt, reaches
+`chat:queueSubmit` there: `editorMode` is not `vim`, and
+`~/.claude/keybindings.json` is absent or parses with no binding of
+`ctrl+x enter` or `ctrl+x` alone and no mention of `chat:queueSubmit` at all,
+not even one that binds it to ctrl+x enter as Claude Code does by default
+(`chordReachesQueueSubmit` in `plugin/hooks/photo-send.ts`).
+`links.checks_sends` counts it while it names the session and is at most
+`CHECKS_SECONDS` (3) old (`links.marker_fresh`), so a mod that stops
+writing it stops counting within seconds. A read that finds it empty or part
+written names no session, so it counts as a mod that cannot check. A mod without the check never writes
+it, so once a session runs such a mod the marker goes stale while the
+`photo-box.json` an earlier load left stays. The daemon reads the marker once
+per prompt and passes that reading on. `links.draft_state` answers `photos`
+when both reports say true and the marker is fresh, and otherwise reads
+`draft.json` alone. `Bridge.draft_hold` refuses every key into such a
+box with the code `draft` but a `prompt` that is not a slash command.
+
+A `prompt` that ends in Enter and does not start with `/`, nor with `!` into
+a box read `empty`, into a Claude row whose `checks-sends` is fresh
+(`links.checks_sends`) and whose box reads `photos` or `empty`, is a checked
+prompt (`Bridge.checked_prompt`). A lone
+Enter into an empty box submits nothing, so the daemon types it with no check,
+as it types any prompt into a session whose mod cannot check. A slash command
+is never checked: one that runs as a fork raises no `prompt.submit`, so no
+verdict would come. Into an empty box it goes in with no check, and a box of
+photos holds it with the code `draft`, since after the photos it reads as
+text, not a command. A prompt that starts with `!` into an empty box is a
+shell command in Claude Code, which raises no `prompt.submit` either, so it
+goes in with a plain Enter and no check; after phone photos it reads as text
+and the daemon checks it as any prompt. Into a Claude row the daemon types each
+carriage return of a prompt, alone or before a newline, as a newline, a line
+break in the same prompt, and each tab as a space (`prompt_keystrokes`), since
+Claude Code takes a typed carriage return for Enter, which would submit the text
+before it with no check, and drops a typed tab. The text so ends in one Enter,
+and `send.json` holds what the pane gets. The daemon first removes every `sent-*.json` in the
+folder, so a verdict that landed past its prompt's bound does not stay, then
+writes `send.json`, `{"nonce", "typed", "expires"}`: 32 hex digits, the text
+it types before the Enter, and the epoch second `ANSWER_SECONDS` (5) after the
+write, when the route has answered; a write that fails types nothing. It types the text in one write and the
+Enter as ctrl+x enter, `QUEUED_ENTER` (`"\x18\r"`), in another, so Claude
+Code submits by `chat:queueSubmit` and the submit says `wait`. It then reads
+`sent-<nonce>.json` every `SEND_POLL_SECONDS`, for up to `SEND_SECONDS`
+after the Enter. The mod's `prompt.submit` hook checks only a composer submit
+that says `wait` while a live `send.json` holds a nonce no checked submit has
+gone in on (`expectedSend`), so your own Enter and a bridge submit go in untouched and
+leave it for the panel's Enter. It runs `checkSend`: with each phone photo
+mention and `[Image #N]` taken out of both, the submit's trimmed text must
+equal `typed` trimmed, and every attachment must be an image with a phone
+photo's name. The hook drops a submit that fails, which leaves it in the box,
+files the report of that box, then the verdict
+`{"nonce", "sent": false, "reason"}`, and leaves the nonce live for the next
+such submit. One that passes and that the hooks beneath it take takes the
+nonce then, and files `{"nonce", "sent": true}` once the report of the box
+Claude Code emptied for it has landed, so a prompt the daemon types after the
+200 reads an empty box, not the photos. A drop beneath it or by the hand-off
+files `sent: false` with that drop's reason and leaves the nonce live, as a
+failed check does. The hook drops
+every submit that says `wait` and finds `send.json` past `expires` by at
+most `LATE_SECONDS` (30), with `sent: false` and the reason
+`Not sent: the panel's prompt came too late`, and remembers nothing of it, so
+your own ctrl+x enter cannot use up the refusal before the panel's late Enter;
+an older one counts as none. The mod never removes `send.json`. `sent: true`
+answers 200 and `sent: false` 409 `draft`, its `typed` counting the
+strokes in the pane, bringing the pane forward for the Mac and logging
+`prompt dropped`. With no verdict within `SEND_SECONDS` of iTerm2's reply to the
+Enter the route answers 409 `unanswered`; when iTerm2 gives none, that wait
+starts `ANSWER_KEY_SECONDS` after the Enter. A verdict that comes after the
+route's 504 goes unreported. The daemon removes `send.json`, then the
+verdict, only where no Enter of the prompt can reach the mod unchecked: a
+refusal by the pane's rules or tmux, which answers its own 409, a key iTerm2
+turned away or did not answer before the Enter, a phone that
+lost admission before the Enter, which answers 503, and a verdict that says
+sent. Every other way out leaves both, so an Enter of the prompt that comes
+later is still checked: a verdict that says not sent, which may be on your own
+ctrl+x enter while the panel's is still on its way, no verdict in time, typing
+that raises, which answers 500, and a cancel. Your own ctrl+x enter while the
+panel types can also make the panel answer held although its prompt then goes
+in: it files `sent: false` on the live nonce, the panel's Enter then passes and
+files `sent: true` over it, and the daemon, which may read the first verdict
+before the second lands, answers 409 `draft` and brings the pane forward.
+Until the next checked prompt replaces it, a `send.json` left so checks each
+submit that says `wait` until one passes and goes in or `expires` comes, then refuses as
+too late every such submit within `LATE_SECONDS` after. A pane takes one
+prompt, answer, keys sent or phone photo at a time (`Bridge.answer_locks`),
+each holding the lock through its last key, a checked prompt through its
+verdict. Under the lock a prompt asks whether the session takes a prompt
+(`Bridge.prompt_refusal_now`: the row's rules, and for the phone's lone Enter
+the pane, read only then) and reads its box, an answer checks its question and
+reads the box, keys sent read the box, and a photo reads the pane. Each then
+reads what the one before it left, and a prompt queued behind another is never
+typed into a session that one left waiting on you. After a wait on that lock the
+route may answer 504 while the typing and the wait go on.
+
+The check has four known gaps, left open:
+
+- The box check reads Claude Code's `[Image #N]` tokens as photos even when no
+  image came with them, so a literal `[Image #1]` typed at the Mac reads as
+  phone photos, and a reply after it passes with no attachment. Only those
+  tokens and white space can go in with the reply: any other text makes the box
+  a draft. Nobody has measured what Claude Code does with a typed literal token.
+- A `send.json` that an unanswered prompt left lasts only until the panel's
+  next checked prompt into that session replaces it. If that prompt then stops
+  before its Enter, as when the phone loses access, its clean-up removes
+  `send.json`, and the first prompt's Enter, if it reaches the mod after that,
+  goes in unchecked. That takes Claude Code stalling past the `SEND_SECONDS`
+  (3) wait and keys of yours racing the panel's typing.
+- When the report of the box Claude Code emptied for a passing submit fails,
+  the mod still files `sent: true`, so the folder keeps the box from before
+  the submit, and the panel may refuse its next prompt or slash command into
+  that session as unsent text until a report lands; the failed report shows a
+  toast. That gap errs toward refusing.
+- A throw in the mod's `prompt.submit` hook after a submit passed the check,
+  from the prompt fill or the toast that hold it back while a hand-off or a
+  partner's task runs, falls to the hook's catch, which lets the submit in with
+  no verdict and the nonce live. The daemon answers that prompt unanswered, and
+  until `send.json` is more than `LATE_SECONDS` past its expiry, the mod checks
+  each Ctrl+X Enter of yours in that session against it and drops it back into
+  the box.
 
 A `wrong_step` 409 also carries `"step": k`, the step the set waits on, the
 set's length for its Submit step, since another client may have answered the
@@ -189,21 +324,43 @@ so `/action` stays off the worker routes whose reply limits the phone app reads
 as the daemon wrote them; a Forget of the asking phone's own pairing cancels
 its connection, so it gets no answer, as on any route.
 
-A `send` to a waiting Claude row and a `prompt` to a Claude row also wait
-for typing. Both return 409 with the code `draft` for unsent text and use
-the same 503 as an answer if the phone loses admission before a refusal. A `send`
+A `send` and a `prompt` also wait for typing, whichever agent runs in the row.
+Both return 409 with the code and the words of what refused the keys: `draft`
+for unsent text, `type_keys`' own refusal, `remote_pane`, `tmux_synchronized`
+or `tmux_unread`, or `iterm2_refused` for a key iTerm2 turned away
+(`Bridge.type_all`). Either can also end in `session_gone`, and a `prompt` in
+`takes_no_prompt` or `unanswered`. The route first checks a `prompt` against the
+last rebuild (`prompt_refusal_in`), and that refusal is a 409 with `error` alone,
+no `code` and no `typed`. A key iTerm2 never answers outlasts the route's 5 s, so the
+reply is the 504 below; the typing ends `ANSWER_KEY_SECONDS` after that key, and
+what waits for the pane types next, after a checked prompt's Enter once the
+mod's verdict lands or `SEND_SECONDS` more pass. Text cut off before its Enter
+may stay in the box, so `Bridge.type_into_box` puts the session in
+`Bridge.cut_off`, and `Bridge.left_hold` refuses the next `prompt` there with the
+code `draft` and nothing typed, brings the pane forward when the Mac asked, and
+takes the session out, so the prompt sent again goes in. It refuses once because
+the daemon cannot see whether you looked, least of all from a phone. It asks no
+mod what the box holds, since a report comes a moment after the box changes. The
+session stays in when the phone that asked has lost its admission, or when the
+prompt waited for the pane until `HEARD_MARGIN_SECONDS` before the route's 504 or
+longer, since nobody may hear the refusal then. One known gap: a phone that drops
+its connection before the 409 reaches it keeps its admission, so it uses up the
+refusal unheard, and the next prompt joins the text; the phone then says the
+reply may have happened. A lone Enter passes, since it submits what the box holds,
+and a `prompt` that went in takes the session out. A `send` is never held, but
+one cut off counts, as its question may have closed. The set lives in memory, so after a daemon restart the next
+prompt joins the text. Both verbs use the same 503 as an answer if the phone loses admission before
+a refusal or between two keys. A `send`
 uses the same failure and timeout messages as an answer. For a `prompt`,
 504 carries `{"error": "the prompt was still being typed after 5 s"}`
 and 500 carries `{"error": "typing the prompt failed: ...; look at the pane"}`.
-The daemon logs `prompt failed: ...` on the 500. Both verbs can still
-return 200 when the pane's rules or tmux refuse the keys, since only
-`daemon.log` records those refusals. Other dispatched actions return 200
-without waiting for typing.
+The daemon logs `prompt failed: ...` on the 500. Other dispatched actions,
+`resume` among them, return 200 without waiting for typing.
 
 The server also takes `POST /accounts` (switch, add, rename, read), `/update`,
 `/statusline`, `/tab-status` (takes iTerm2's `cc-status` hook out of Claude Code's settings), `/context`, `/link`, `/untie`, `/github` (opens the repository
-or releases page the daemon builds), `/rebuild` (registers the panel again under a fresh URL, so iTerm2 builds its web view anew in every window: the reload button's right-click menu), `/stop-port` (`SIGTERM` to the holder of a port a card showed in the daemon's last reading, once a fresh `lsof` and `ps` show the same process still holds it), `/open-port` (opens `http://localhost:<port>` for a port a card showed in that reading), `/closed-windows/restore` (takes `closed-layout.json` when its `layout.identity`, a digest of its windows, is the `offer` the body names, rebuilds the windows iTerm2 closed and answers what it opened and resumed, the ids of the windows it made, and each pane it left a shell, with why), `/closed-windows/dismiss` (takes `closed-layout.json` the same way and opens nothing; the daemon answers either with a 400 when the body names no identity, and with a 409 once the file no longer exists, when another offer stands, or when it cannot take the windows out of `layout.json`, which keeps the offer), `/page-error` and `/page-focus` (see [Keyboard hand-offs](#keyboard-hand-offs)). No endpoint runs arbitrary code.
-Every effect of a POST route runs through `Sidebar._effect`, right before it happens, and a malformed body still gets its 400 first. `/accounts` (a switch, a read), `/update` and `/github` wait before their write, so they read the admission again right before it, and `/stop-port` right before the signal. A phone that loses its admission with its request in flight has the effect dropped. Another phone's Forget gets the request 503 `phone access changed`; a Forget of its own pairing or a suspension cancels its connection, so it gets no answer. A worker thread already past its last check finishes. An update that installed restarts the daemon whether or not the phone that asked is still admitted, and the daemon refuses `POST /uninstall` and `POST /page-focus` from a phone.
+or releases page the daemon builds), `/rebuild` (registers the panel again under a fresh URL, so iTerm2 builds its web view anew in every window: the reload button's right-click menu), `/stop-port` (`SIGTERM` to the holder of a port a card showed in the daemon's last reading, once a fresh `lsof` and `ps` show the same process still holds it), `/open-port` (opens `http://localhost:<port>` for a port a card showed in that reading), `/show-path` (shows a path in Finder when the card the body names lists it; refused to a phone), `/closed-windows/restore` (takes `closed-layout.json` when its `layout.identity`, a digest of its windows, is the `offer` the body names, rebuilds the windows iTerm2 closed and answers what it opened and resumed, the ids of the windows it made, and each pane it left a shell, with why), `/closed-windows/dismiss` (takes `closed-layout.json` the same way and opens nothing; the daemon answers either with a 400 when the body names no identity, and with a 409 once the file no longer exists, when another offer stands, or when it cannot take the windows out of `layout.json`, which keeps the offer), `/page-error` and `/page-focus` (see [Keyboard hand-offs](#keyboard-hand-offs)). No endpoint runs arbitrary code.
+Every effect of a POST route runs through `Sidebar._effect`, right before it happens, and a malformed body still gets its 400 first. `/accounts` (a switch, a read), `/update` and `/github` wait before their write, so they read the admission again right before it, and `/stop-port` right before the signal. A phone that loses its admission with its request in flight has the effect dropped. Another phone's Forget gets the request 503 `phone access changed`; a Forget of its own pairing or a suspension cancels its connection, so it gets no answer. A worker thread already past its last check finishes. An update that installed restarts the daemon whether or not the phone that asked is still admitted, and the daemon refuses `POST /uninstall`, `POST /page-focus` and `POST /show-path` from a phone.
 `GET /phone` answers the Settings row's object, and `POST /phone/pair`, `/phone/allow`, `/phone/deny`, `/phone/forget` and `/phone/reset` change it; `POST /phone/tailscale` opens `tailscale_cli.DOWNLOAD_URL` with `open`, a fixed address the body never names. `POST /phone/networks/on` and `/phone/networks/off` take `{"hardware", "router"}`, the router's hardware and IP address as the row showed them, and change `phone_networks` in the settings file; the daemon writes it, after the gateway answers Turn on with 200 only while that pair is still the network it reads (409 otherwise), and then posts `/switch` so the gateway reads it at once. Turn off of a pair not in the list is 409; Turn off writes the file alone, so it works with the gateway down. Each read-change-write of the settings file holds `sidebar.SETTINGS_LOCK`, which `save_settings` takes too, so a save never undoes a Turn off. While the gateway cannot read `phone_networks` in the file, Turn on and Turn off are 409 and a save of another setting writes it back as stored, so the row keeps saying so until the owner fixes it. All of them are refused to a phone, and so is a `POST /settings` that names `phone_access` or `phone_networks`; the Mac's own `POST /settings` naming `phone_networks` is 400. A save that fails, from `POST /settings` or either networks route, answers 500 and writes one `daemon.log` line naming the settings file and the OS error.
 `POST /uninstall` checks the token, then accepts an object containing only
 the optional boolean `keep_accounts`. An empty body or `{}` defaults to false.
@@ -264,12 +421,13 @@ cause it.
   caller of `Session.async_activate`. It writes `keyboard: <move> for <cause>`
   before each other move: `new window` or `new tab` for a reopen,
   `new window` for each window Restore rebuilds, `hotkey press` when a focus,
-  a bring or a draft refusal presses a hidden hotkey window's key, and `browser` before `open`
-  for a port's Open, a GitHub page or Tailscale's download page, and
+  a bring or a draft refusal presses a hidden hotkey window's key, `browser` before `open`
+  for a port's Open, a GitHub page or Tailscale's download page, `Finder` before
+  `open` for a path in a card's Disk list, and
   `close pane <session>` before a card's Close, after which iTerm2 gives the
   keyboard to a pane beside it. `<cause>` is a
   `Handoff` value: `focus`, `bring`, `return`, `resume`, `reopen`,
-  `restore`, `open port`, `github`, `tailscale download`, `draft` or `close`. A line for a
+  `restore`, `show path`, `open port`, `github`, `tailscale download`, `draft` or `close`. A line for a
   phone's request ends in `from a phone`. `bring` comes from two places:
   Bring it forward on a blocked session, or a click on a notice. The
   `alert bring <session>` or `notice answered <session>` line just before it
@@ -300,10 +458,13 @@ The camera's **Send** key sends a `prompt` with just a newline to the shot's
 original session through `POST /action`. Before typing a phone's `prompt`
 that sends Enter alone to a Claude Code row, `Bridge.act` calls
 `pane_refusal` just as it does before a photo's stroke. A refusal at that
-point goes only to `daemon.log`. The route returns 200 when `act` returns
-without a refusal object. After `pane_refusal`, `draft_refusal` applies as it
-does to any Claude prompt, and the shot's path counts as unsent text, so while
-the path is in the box the route answers 409 with the code `draft`.
+point types nothing and goes to `daemon.log`, and the route answers 409 with
+the code `takes_no_prompt` and the refusal's words. After `pane_refusal`, the Enter goes on as any
+Claude prompt does: into a box of phone photos alone the Enter makes a checked
+prompt whose `typed` is empty, so the route answers 200 once the mod says
+Claude Code took it, and 409 with the code `draft` while the box holds other
+unsent text, holds phone photos in a session whose `checks-sends` is not
+fresh, or when the mod dropped the submit.
 `type_photo` never asks `draft_refusal`, so a photo or shot goes into a box
 that holds unsent text.
 Reply, command tiles and prompts from the page skip this read.
@@ -369,8 +530,11 @@ Update there refuses with `no release is on offer`: it tests the failure
 path only. `./release.sh "summary" [notes.md]` bumps it, runs the tests
 on main and again on the public tree, pushes one squashed commit to the
 mirror, and makes a GitHub release page with the summary, the notes file's
-Markdown when one is given, and a compare link to the release before. The
-summary and the page, exactly as `gh` gets it, go through the same check as
+Markdown when one is given, and a compare link to the release before.
+The script puts the version before the summary in the public commit, so
+it refuses a summary that starts with a version number, such as `2026.12.2` or
+`v1.2`.
+The summary and the page, exactly as `gh` gets it, go through the same check as
 the public tree before the script signs or pushes anything, and the page's links come
 from the repository's owner and name, never from the remote's URL. It needs a
 local branch `public`, a remote named `github` with one URL, the same for
@@ -592,6 +756,7 @@ the export compliance question.
 - `omp.py`: what an omp session says about itself, read from its own files.
 - `context_usage.py`: a Claude session's `/context`, read from a fork of it.
 - `past.py`: the rows of the History fold's Sessions tab, read from Claude Code's transcripts.
+- `disk_use.py`: how much of each folder dates from the last day and what took the most, read in a child process of its own; which folders a session's are; and when the Mac's free space is low.
 - `project_commands.py`: a project's own Claude Code slash commands, read from its `.claude/commands` and `.claude/skills` folders for the cards of local Claude Code sessions, at most once a minute; a name becomes keystrokes, so only a strict pattern passes.
 - `command_use.py`: counts each slash command in Claude Code's prompt history by the folder its session ran in, reading the history as it grows, to order a card's project commands; it keeps counts only, and never logs or raises a line's text.
 - `ports.py`: the ports on each agent's card: `lsof`'s listening TCP sockets, each under the card whose agent's process tree holds it, or whose agent its environment's `CLAUDE_PID` names, with the language its process runs, read off the kernel's name for it.
@@ -635,8 +800,9 @@ the export compliance question.
   `task.py`; `plugin/omp/` holds omp's extension, which runs the
   same hook with `--agent omp`, and its `bun test` cases. `hooks/link.tsx` is
   the mod for linked cards, partners, camera shots and the task line's two tools, with its
-  helpers `partner-text.ts`, `task-line.ts`, `task-cases.ts` and
-  `review-reads.ts` (the git reads a review's turn may run), the test world
+  helpers `partner-text.ts`, `task-line.ts`, `task-cases.ts`, `photo-send.ts`
+  (which prompt boxes hold phone photos alone, and whether a submit is what the
+  panel typed) and `review-reads.ts` (the git reads a review's turn may run), the test world
   `test-world.tsx`, and its `*.test.tsx` kit tests.
 - `plugin/hooks/shot.ts` matches shots to turns, decides when to add camera
   context, checks `mark_photo` calls and builds the shot index and answers.
@@ -781,6 +947,24 @@ Inspect Element.
   repaints nothing. A chip holds for 15 seconds after its last high reading,
   because a busy process reads anywhere from a quarter to most of a core from
   one refresh to the next.
+- **Disk:** `disk_use.py` walks each agent's folders in a child process under
+  `taskpolicy -b`, every ten minutes at most, and only a folder with no reading, a project folder that
+  links to a repository, and those of a session that worked since or whose folders hold
+  1 GB or more together. A file
+  counts by its change time, which an unpacked archive cannot backdate as it can the
+  other two, so the daemon stores nothing and a restart loses no history. Each reading
+  carries its largest entries: from each entry of the folder, the deepest one that still
+  holds 80% of its bytes, at most six levels down and never inside `.git`. The child also
+  finds the repositories that symlinks directly in the project folder point at, and reads one
+  with no reading yet in the same pass. A walk took
+  0 to 25 seconds per project on one busy Mac, and 86 seconds once for 111,000 files.
+  The child has 300 seconds in all and 20 seconds of its own CPU time per folder. It
+  prints each folder's reading as it finishes, so a pass cut short keeps those. The
+  folders it did not reach keep their last figure and come first in the next pass. A card
+  shows no figure when the child could not read one of its folders or has not reached it
+  yet. The child ends when the daemon does. The
+  log names a folder past its 20 seconds once, and the daemon leaves that folder alone
+  until no open session uses it. Free space is one `statvfs` per rebuild.
 
 ## State and the permission badge
 
@@ -893,9 +1077,14 @@ of a guess.
   closed, while the panel offers them. The daemon renames either file it cannot
   read whole with a `.bad` suffix.
 - `~/.claude/agents-sidebar-links/<session id>/` holds each session's link,
-  partner and camera files. `shot-tools.json` records the tool registration
-  or its refusal. `shots.json` keeps the working shots and the newest eight
-  others, each with its name, turn, state, time and reason. A shot's
+  partner and camera files. The mod rewrites `ready` there each second, and
+  `checks-sends` while ctrl+x enter reaches `chat:queueSubmit`, each holding
+  the session id. `draft.json` and `photo-box.json` say whether the prompt box
+  holds unsent text or phone photos alone. `send.json` holds the checked prompt
+  the daemon is typing, and `sent-<nonce>.json` the mod's verdict on it.
+  `shot-tools.json` records the tool
+  registration or its refusal. `shots.json` keeps the working shots and the
+  newest eight others, each with its name, turn, state, time and reason. A shot's
   `shot-<stem>.json` holds its name, turn, marks, reply and whether the mod
   cut the text. The stem is the filename without `.jpg`. The mod cuts the
   reply at 16,000 code points or sooner to fit the file in 68,096 bytes.
@@ -1164,15 +1353,18 @@ under this Mac's name whose server is not the default one costs one
 and none for a socket outside the user's own tmux folder. It also runs the
 notifier in `~/.local/share/agents-sidebar/Agents.app` once per notice and once
 at start to sweep old notices, and `git ls-remote` once a day for updates.
+The disk reading is one `taskpolicy` that becomes one Python, at most every ten
+minutes, for all the folders due.
 `accounts.py` runs `/usr/bin/security` each time it reads or writes a login
 in the Keychain. The statusline bridge execs `mv` and `mkdir` on every tick,
 and on a tick that renders also `sh` for your own statusline, a second `mv`
 and `rmdir`: five, plus whatever your statusline runs. While a partner task
 is out, the mod execs `sleep` every two seconds, for up to ten minutes. The
 mod also execs `chmod` and `mv` for each file it writes whole in a session's
-link folder: a link or partner file, `draft.json` each time a prompt box gains
-or loses its text, and each shot file. A task tool call execs `mkdir` and `mv`. A
-rebuild also runs `lsof`, at most once every 5 s, for the ports on the cards.
+link folder: a link or partner file, `draft.json` and `photo-box.json` each
+time a prompt box changes between empty, unsent text and phone photos alone,
+the verdict on each checked prompt, and each shot file. A task tool call execs
+`mkdir` and `mv`. A rebuild also runs `lsof`, at most once every 5 s, for the ports on the cards.
 While Mobile access is on, the phone gateway runs `scutil` up to three times
 every 10 s for the local network and once more for this Mac's hostname when it
 finds one, and, where it finds Tailscale, `tailscale status --json` every 30 s.

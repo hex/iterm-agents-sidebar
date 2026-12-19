@@ -146,7 +146,7 @@ LAUNCHCTL_ANSWERS = {
                    "exit 113", None,
                    ["link: {launchctl} print gui/501/com.example.gateway exited 113: Bad request. Could not find "
                     "service in domain for user gui: 501"]),
-    "hung": ("exec sleep 60", None, ["link: {launchctl} print gui/501/com.example.gateway took over 0.5 s"]),
+    "hung": ("exec sleep 60", None, ["link: {launchctl} print gui/501/com.example.gateway took over 3 s"]),
 }
 
 
@@ -160,8 +160,9 @@ async def test_the_gateway_pid_is_the_one_launchctl_print_names_and_none_on_anyt
     launchctl.chmod(0o755)
     logged = []
     began = time.monotonic()
+    # Ten times what a script written a moment ago takes to start on a busy Mac, and under the 5 s asserted below.
     assert await sidebar.launchd_job_pid("gui/501/com.example.gateway", logged.append, launchctl=str(launchctl),
-                                         seconds=0.5) == pid
+                                         seconds=3) == pid
     assert time.monotonic() - began < 5
     assert asked.read_text() == "print\ngui/501/com.example.gateway\n"
     assert logged == [line.format(launchctl=launchctl) for line in logs]

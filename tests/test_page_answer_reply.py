@@ -65,7 +65,7 @@ const click = (row, label) => {
   button._on.click({}, button);
 };
 """
-FUNCTIONS = ("act", "settleAnswer", "questionOf", "forgetQuestionsGone", "cardQuestion", "answerParts", "on", "cardSettled",
+FUNCTIONS = ("act", "prompt", "settleAnswer", "questionOf", "forgetQuestionsGone", "cardQuestion", "answerParts", "on", "cardSettled",
              "answerRows", "tickRows", "gateRows")
 
 
@@ -234,10 +234,14 @@ def test_a_permission_prompt_answered_from_its_card_stays_spent_on_the_button_cl
 @pytest.mark.parametrize("settle, line", [
     ('reply(409, {error: "Claude Code holds this until its prompt\'s unsent text is sent", code: "draft", typed: 0})',
      "not answered: Claude Code holds this until its prompt's unsent text is sent"),
+    ('reply(504, {error: "the answer was still being typed after 5 s"})',
+     "answer unconfirmed: the answer was still being typed after 5 s"),
+    ('reply(500, {error: "typing the answer failed: iTerm2 closed the connection; look at the pane"})',
+     "answer unconfirmed: typing the answer failed: iTerm2 closed the connection; look at the pane"),
     ("reply(200, {ok: true})", None),
-], ids=["refused", "typed"])
-def test_keys_sent_from_a_card_say_why_the_daemon_typed_none(settle, line):
-    """Cmd+Enter on a card: its newline has no click, so a refusal settles no button and only says why."""
+], ids=["refused", "504", "500", "typed"])
+def test_keys_sent_from_a_card_say_why_the_daemon_typed_none_or_that_they_may_be_in_the_pane(settle, line):
+    """Cmd+Enter on a card: its newline has no click, so its reply settles no button and only says what went wrong."""
     assert run(f"""
         const row = {json.dumps(ONE)};
         act("s1", "send", "\\n");
@@ -245,6 +249,29 @@ def test_keys_sent_from_a_card_say_why_the_daemon_typed_none(settle, line):
         console.log(JSON.stringify([posted.map(([, , body]) => body), card(row)]));
     """) == [[{"session_id": "s1", "verb": "send", "text": "\n"}],
              {"asks": "Which icon?", "buttons": LIVE, "line": line}]
+
+
+@pytest.mark.parametrize("settle, line", [
+    ('reply(409, {error: "the agent has exited"})', "not sent: the agent has exited"),
+    ('reply(504, {error: "the prompt was still being typed after 5 s"})',
+     "prompt unconfirmed: the prompt was still being typed after 5 s"),
+    ('reply(500, {error: "typing the prompt failed: iTerm2 closed the connection; look at the pane"})',
+     "prompt unconfirmed: typing the prompt failed: iTerm2 closed the connection; look at the pane"),
+    ('reply(409, {error: "the session\'s mod did not say", code: "unanswered", typed: 2})',
+     "prompt unconfirmed: the session's mod did not say"),
+    ('reply(409, {error: "only 1 of 2 keys were typed", code: "iterm2_refused", typed: 1})',
+     "not sent: only 1 of 2 keys were typed"),
+], ids=["refused", "504", "500", "no verdict", "cut short"])
+def test_a_prompt_that_may_be_in_the_pane_never_reads_as_not_sent(settle, line):
+    """The daemon goes on typing past a 504, and a 500 may come after the first keys: a card that said "not sent" would
+    have you send the command twice."""
+    assert run(f"""
+        const row = {json.dumps(ONE)};
+        console.log = () => {{}};
+        const sent = prompt("s1", "/compact\\n");
+        await {settle};
+        process.stdout.write(JSON.stringify([await sent, card(row).line]));
+    """) == [False, line]
 
 
 @pytest.mark.parametrize("verb", ["focus", "close"])

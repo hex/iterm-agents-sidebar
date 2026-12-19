@@ -61,10 +61,12 @@ def test_focus_verb_dispatches(tmp_path):
     assert calls == [("D515C9B9-0424-4EAF-8F38-19C1957C266E", "focus", None)]
 
 
-def test_send_verb_carries_its_text(tmp_path):
-    server, calls = record(tmp_path)
-    server.handle("POST", f"/action?token={TOKEN}",
-                  b'{"session_id": "abc", "verb": "send", "text": "ls\\n"}')
+@pytest.mark.asyncio
+async def test_send_verb_carries_its_text(tmp_path):
+    server, calls = record_landed(tmp_path)
+    status, _, _ = await server.handle("POST", f"/action?token={TOKEN}",
+                                       b'{"session_id": "abc", "verb": "send", "text": "ls\\n"}')
+    assert status == 200
     assert calls == [("abc", "send", "ls\n")]
 
 

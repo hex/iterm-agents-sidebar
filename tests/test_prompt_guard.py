@@ -17,7 +17,8 @@ import phone_pairing
 from sidebar import prompt_refusal
 from test_phone_pairing import access_at, confirmed_phone
 from iterm_fakes import TakesKeys
-from test_answer_route import assert_draft_focus, claude_session, record_focus
+from test_answer_route import (KEPT_FRESH, PHOTO_BOX_DROPPED, QUEUED_ENTER, CheckingPane, assert_draft_focus,
+                               check_marker, claude_session, record_focus)
 
 
 def test_a_session_the_panel_no_longer_lists_is_refused():
@@ -284,7 +285,7 @@ def test_a_pick_any_submit_types_each_key_on_its_own(monkeypatch, tmp_path):
     b = bridge_over(monkeypatch, tmp_path, "blocked")
     b.latest["groups"][0]["rows"][0]["question"] = PICK_ANY
     asyncio.run(b.act("abc", "answer", json.dumps({"pick": [3, 1], "question": "Which ones?"}), sidebar.FROM_MAC))
-    assert b.app.pane.typed == ["\x1b[D", "1", "3", "\t", "1"]
+    assert b.app.pane.typed == ["\x1b[D", "1", "3", "\t", "\r"]
 
 
 def test_a_pick_any_submit_is_not_typed_into_a_remote_pane(monkeypatch, tmp_path):
@@ -548,6 +549,26 @@ async def test_a_finished_turns_reply_leaves_a_draft_alone_and_posts_why(monkeyp
     posted = recording_notifier()
     await answered_by_button(b, '{"action": "reply", "text": "continue"}', "done")
     assert b.app.pane.typed == []
+    assert_draft_focus(b, "abc")
+    assert posted.read_text().splitlines() == [
+        "post", "--id", "abc", "--title", "atlas", "--body",
+        "not answered: Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)"]
+
+
+async def test_a_finished_turns_reply_the_mod_drops_after_phone_photos_posts_why(monkeypatch, tmp_path):
+    """After phone photos alone the Reply is typed and its Enter checked; when the session's mod drops it, the prompt
+    holding more than the Reply, the banner says why as it does for a draft."""
+    b = bridge_over(monkeypatch, tmp_path, "idle")
+    b.latest["groups"][0]["rows"][0]["label"] = "atlas"
+    folder = claude_session(b, "abc", report='{"draft": true}')
+    check_marker(folder, KEPT_FRESH)
+    (folder / "photo-box.json").write_text('{"photos": true}')
+    typed = []
+    b.app.pane = CheckingPane("abc", typed, folder, PHOTO_BOX_DROPPED)
+    record_focus(b)
+    posted = recording_notifier()
+    await answered_by_button(b, '{"action": "reply", "text": "continue"}', "done")
+    assert typed == [("abc", "continue"), ("abc", QUEUED_ENTER)]
     assert_draft_focus(b, "abc")
     assert posted.read_text().splitlines() == [
         "post", "--id", "abc", "--title", "atlas", "--body",

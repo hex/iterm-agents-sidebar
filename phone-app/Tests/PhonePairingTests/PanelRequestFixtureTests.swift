@@ -73,7 +73,8 @@ private let everySetting: [PanelSetting] = {
     let offByDefault: Set<PanelToggle> = [.focusBlocked, .autoSwitch, .expandShells, .limitsFolded, .activityCache,
                                           .links, .commitHeatmap, .codexMemoryNote]
     let wholeNumbers: [PanelWholeNumber: Int] = [.contextThreshold: 55, .cpuThreshold: 250]
-    let numbers: [PanelNumber: Double] = [.volume: 0.7, .memoryThreshold: 4.5, .uiScale: 1.3]
+    let numbers: [PanelNumber: Double] = [.volume: 0.7, .memoryThreshold: 4.5, .diskThreshold: 8,
+                                          .lowDiskThreshold: 60, .uiScale: 1.3]
     let lists: [PanelNameList: [String]] = [.handOrder: ["api", "web"], .sheetFolds: ["limits"]]
     return PanelToggle.allCases.map { .toggle($0, offByDefault.contains($0)) }
         + PanelWholeNumber.allCases.map { .wholeNumber($0, wholeNumbers[$0]!) }

@@ -14,6 +14,7 @@ LINKS_DIR = Path(os.path.expanduser("~/.claude/agents-sidebar-links"))
 EXPIRE_SECONDS = 30 * 60
 CLEAR_SECONDS = 10
 READY_SECONDS = 60
+CHECKS_SECONDS = 3
 READY_MAX = 256
 RESULT_MAX = 16_000
 LABEL_MAX = 60
@@ -21,6 +22,7 @@ PROVIDERS = ("claude", "openai", "omp")
 FINAL = ("delivered", "refused", "expired")
 SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 MARKER_MAX = 4 * RESULT_MAX + 4096
+SEND_NONCE = re.compile(r"^[0-9a-f]{16,64}$")
 
 
 class Refused(Exception):
@@ -183,11 +185,16 @@ def oversized(root, agent, kind, link_id):
 
 
 def is_ready(root, agent, now):
-    """A Claude mod rewrites `ready` each second while it runs; older Claude Code never writes it. Read as
-    read_json reads a file: without following a link or waiting on a pipe, and only a plain file of at most
-    READY_MAX bytes."""
+    """A Claude mod rewrites `ready` each second while it runs; older Claude Code never writes it."""
+    return marker_fresh(root, agent, "ready", now, READY_SECONDS)
+
+
+def marker_fresh(root, agent, name, now, seconds):
+    """Whether a marker the mod rewrites each second with the session id, `ready` or `checks-sends`, names the agent
+    and is at most `seconds` old. Read as read_json reads a file: without following a link or waiting on a pipe,
+    and only a plain file of at most READY_MAX bytes."""
     try:
-        descriptor = os.open(session_dir(root, agent) / "ready", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(session_dir(root, agent) / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except (Refused, OSError):
         return False
     info = os.fstat(descriptor)
@@ -199,20 +206,76 @@ def is_ready(root, agent, now):
             value = f.read(READY_MAX).decode("utf-8").strip()
         except (OSError, UnicodeDecodeError):
             return False
-    return now - info.st_mtime <= READY_SECONDS and value == agent
+    return now - info.st_mtime <= seconds and value == agent
 
 
-def draft_state(root, agent, now):
+def draft_state(root, agent, now, checks):
     """What a Claude session's mod last said of its prompt box in draft.json -> "draft" while it holds unsent text,
-    "empty" when it holds none, or "unknown": no mod runs there (`ready` is not fresh), the mod has written no
-    report, or the report is not exactly {"draft": true} or {"draft": false}."""
+    "photos" while that text is phone photos alone (photo-box.json says so too, and `checks`, the mod's word that it
+    checks the panel's prompts as the caller read it once with checks_sends, holds), "empty" when it holds none, or
+    "unknown": no mod runs there (`ready` is not fresh), the mod has written no report, or the report is not exactly
+    {"draft": true} or {"draft": false}."""
     if not is_ready(root, agent, now):
         return "unknown"
     report = read_json(root, agent, "draft.json")
     # A bool by type: 1 and 0 equal True and False.
     if report is None or set(report) != {"draft"} or not isinstance(report["draft"], bool):
         return "unknown"
-    return "draft" if report["draft"] else "empty"
+    if not report["draft"]:
+        return "empty"
+    return "photos" if checks and photo_box(root, agent) is True else "draft"
+
+
+def photo_box(root, agent):
+    """What photo-box.json says -> True while the prompt box holds phone photos alone, False, or None: the mod has
+    written none, as a mod that cannot check the panel's prompts never does, or it is not exactly {"photos": true} or
+    {"photos": false}."""
+    report = read_json(root, agent, "photo-box.json")
+    if report is None or set(report) != {"photos"} or not isinstance(report["photos"], bool):
+        return None
+    return report["photos"]
+
+
+def checks_sends(root, agent, now):
+    """Whether the session's mod checks the submit of a prompt the panel types against send.json: it rewrites
+    `checks-sends` beside `ready` each second while that prompt's Enter reaches its check, which a mod without the
+    check never does, so once the session runs such a mod the marker goes stale within CHECKS_SECONDS, though the
+    photo-box.json it left stays. The mod writes it in place, so a read may find it empty or part written: that names
+    no session, and counts as a mod that cannot check."""
+    return marker_fresh(root, agent, "checks-sends", now, CHECKS_SECONDS)
+
+
+def write_send(root, agent, nonce, typed, expires):
+    """Writes send.json, what the panel is about to type into the agent's prompt box before its Enter, for the mod to
+    check the submit against until `expires` (epoch seconds). The nonce names the verdict's file, so it is hex alone.
+    The verdicts on earlier prompts go first, since one that says not sent, or landed past its prompt's bound, is never
+    taken back."""
+    if not SEND_NONCE.match(nonce):
+        raise ValueError(f"send.json nonce {nonce!r} is not 16 to 64 hex digits")
+    for verdict in session_dir(root, agent).glob("sent-*.json"):
+        verdict.unlink(missing_ok=True)
+    write_file(root, agent, "send.json", {"nonce": nonce, "typed": typed, "expires": expires})
+
+
+def send_verdict(root, agent, nonce):
+    """The mod's verdict on that prompt's submit, sent-‹nonce›.json -> {"sent": True} or
+    {"sent": False, "reason": str}, or None while there is none: a file not exactly one of those, for this nonce, is
+    none."""
+    report = read_json(root, agent, f"sent-{nonce}.json")
+    if report is None or report.get("nonce") != nonce:
+        return None
+    if set(report) == {"nonce", "sent"} and report["sent"] is True:
+        return {"sent": True}
+    if set(report) == {"nonce", "sent", "reason"} and report["sent"] is False and isinstance(report["reason"], str):
+        return {"sent": False, "reason": report["reason"]}
+    return None
+
+
+def clear_send(root, agent, nonce):
+    """Takes send.json back, then the verdict on it, so send.json is never left live once its verdict is gone."""
+    folder = session_dir(root, agent)
+    (folder / "send.json").unlink(missing_ok=True)
+    (folder / f"sent-{nonce}.json").unlink(missing_ok=True)
 
 
 def clear(root, agent, link_id):

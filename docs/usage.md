@@ -374,14 +374,14 @@ none does. Return types the first command it keeps; in an empty field it types
 nothing. ArrowDown moves to that first command. Escape empties the field, and
 Escape in an empty field closes the menu.
 
-A click types `/<name>` and Return at once. A command whose front matter has an
-`argument-hint`, or whose text uses `$ARGUMENTS` or `$0` to `$9`, ends in an
-ellipsis: the click types `/<name> ` without Return and brings its pane
-forward, for you to add the rest and press Return.
+A click types `/<name>` and Return at once, also for a command that takes
+arguments. To give it some, type the command in its pane.
 
 The daemon refuses a command as it refuses `/compact`: while the session waits on you, after
-its agent has exited, while another program is in front of the agent or its
-prompt is in vim NORMAL mode. The card says why for a few seconds, as it does
+its agent has exited, while another program is in front of the agent, and while its
+prompt is in vim NORMAL mode or holds text or phone photos you have not sent. It
+also refuses one while tmux would copy the keys to other panes, and once after an
+earlier prompt stopped short of its Enter. The card says why for a few seconds, as it does
 when the daemon answers that it did not take a command for any other reason. A
 command that gets no answer at all, as when the daemon has stopped, is only
 logged, and the card shows nothing.
@@ -471,8 +471,8 @@ Each device keeps its own search. Relaunching starts with an empty field and All
 
 A paired device may ask the panel for what the app's screens offer, such as a
 card's actions and answers, a settings save, an account change, an update, and
-the History and activity readings. Uninstall stays on this Mac, and so does
-Mobile access itself: the panel refuses a settings save from a device that names
+the History and activity readings. Uninstall and showing a path in Finder stay
+on this Mac, and so does Mobile access itself: the panel refuses a settings save from a device that names
 `phone_access` or `phone_networks`.
 
 A paired device can open a terminal on a card whose session runs in a pane of
@@ -775,8 +775,9 @@ Mac takes them, and leave one only when they fail:
 | The note reads | What happened |
 |---|---|
 | `sending Close` | The request is on its way |
-| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before most actions run, so look at the Mac for the result. It confirms an answer, such as Yes or an option, and a reply or slash command to a Claude Code card only once their keys are in the pane. The note goes after 4 seconds |
+| `Close sent to the Mac`, `/compact sent to the Mac`, `Yes sent to the Mac` | The Mac took the request. It answers before most actions run, so look at the Mac for the result. It confirms an answer, such as Yes or an option, a reply and a slash command only once their keys are in the pane. Where the session's plugin checks prompts, it confirms a reply or the camera's **Send** only once Claude Code has taken it. The note goes after 4 seconds |
 | `/compact not sent: it is waiting on you`, `Yes not sent: another permission prompt stands now` | The Mac declined, in the words the panel uses for it |
+| `Reply not sent: the session's mod did not say within 3 s whether Claude Code took the prompt; look at the pane` | The Mac typed the reply and its Enter, and the session's plugin did not say whether Claude Code took it. The reply may have gone in, so look at the Mac before you send it again |
 | `Yes may have happened: the phone can't read the Mac's answer (HTTP 504, "the answer was still being typed after 5 s").` | The Mac was still typing the answer's keys after 5 seconds, and goes on typing them. For a reply or slash command the Mac's words are `the prompt was still being typed after 5 s`. Look at the Mac |
 | `Play sounds failed on the Mac: could not save settings to …` | The Mac tried to save a setting and could not |
 | `Rebuild not sent: The Mac's panel is not running.` | The request never reached the panel, so nothing happened. Retry sends it again |
@@ -812,9 +813,11 @@ login no stored account holds, Add stores it. Read every account now reads each
 account's figures again.
 
 Uninstall, Mobile access, **Restore** and **Dismiss** for the windows iTerm2
-closed, running a project command from a card's chips or menu, **Auto-switch**,
-dragging cards into order, and Activity's **Uncached** and **+ cache** toggle
-stay on the Mac, with no control in the app.
+closed, running a project command from a card's chips or menu, the **Disk** chip
+with its list, the low-disk warning, **Auto-switch**, dragging cards into order,
+and Activity's **Uncached** and **+ cache** toggle stay on the Mac, with no
+control in the app. The app's Settings still has Disk heavy at and Low disk
+under, which set the two limits for the Mac's panel.
 
 **A photo from the phone.** A paired device can send a photo to a Claude Code
 session on this Mac. **Send photo** in a card's tray, and the camera beside the
@@ -837,10 +840,21 @@ keeps the photo in
 most 256 KiB the daemon types `@"<path>"` and a space into the session's
 prompt, and Claude Code reads the image when you send the prompt. For a larger
 photo it pastes the path alone, as one bracketed paste, and Claude Code shows
-the image as `[Image #1]` as soon as it arrives. Neither presses Enter: add
-your words and send the prompt at the Mac, or in the card's terminal when the
-session runs in the Mac's tmux. The path counts as unsent text, so the Mac
-refuses the phone's **Reply** while the prompt holds it.
+the image as `[Image #1]` as soon as it arrives. Neither presses Enter: tap
+**Reply** on the phone, or add your words and send the prompt at the Mac, or in
+the card's terminal when the session runs in the Mac's tmux. While the prompt
+holds phone photos and nothing else, the Mac types the reply after them and
+presses Ctrl+X Enter, Claude Code's queued submit. The session's plugin lets
+Claude Code send the prompt only when it holds those photos and the reply
+alone; otherwise the prompt keeps it all and the phone shows the refusal. An image you pasted at the Mac yourself
+counts as a photo until that Enter, so a reply then stays in the prompt beside
+it. Words you type at the Mac count as unsent text, so the Mac refuses the
+phone's **Reply** once the prompt holds them. In a session whose plugin reports
+on the prompt but does not say it checks prompts, such as one still running the
+plugin of an earlier release or one where Ctrl+X Enter does not reach the queued
+submit (below), the path itself counts as unsent text. A session started before
+the install that has not run `/reload-plugins` files no report at all, so the Mac
+types the reply after the path with no check.
 The Mac takes only a baseline JPEG with no
 metadata but a colour profile of at most 64 KiB, up to 3 MiB and 2576 pixels a
 side, one at a time per device, and refuses a photo, in the words the note shows, for:
@@ -921,11 +935,13 @@ tmux pane. On other cards use the terminal on the Mac.
   `phone-shots` already holds 2,000 shots or the new shot would take them past 1 GiB.
   If the strip says the shot may be in the prompt, look in the terminal
   before trying again. **Send** stays dimmed while the Mac is unsure.
-- **In the prompt** means you still need to submit it. Add any words in
-  the terminal, then press Enter at the Mac or in the phone's terminal.
-  **Send** presses Enter once, but the Mac refuses it while the prompt
-  holds text you have not sent, and the shot's path is such text. The
-  camera then says `Send not sent:` and the Mac's reason.
+- **In the prompt** means you still need to submit it. Tap **Send**, or add
+  words with the card's **Reply**, or in the terminal and press Enter at the Mac
+  or in the phone's terminal.
+  **Send** presses Enter once, and Claude Code takes the prompt only while it
+  holds phone photos and nothing else. The Mac refuses **Send** once the prompt
+  holds words you have not sent, and the camera then says `Send not sent:`
+  and the Mac's reason.
 - **Send** dims while Claude works, waits on
   you or has another program in front. It also dims in vim NORMAL mode
   or when the Mac cannot tell whether Claude is working. It dims too once
@@ -947,15 +963,21 @@ tmux pane. On other cards use the terminal on the Mac.
   follow the turn in the terminal.
 
 The Mac accepts **Send** only when nothing says the prompt holds unsent
-text: the session's mod reports an empty box, or has filed no report, as in a
-session started before the install that has not run `/reload-plugins`.
-**Send** then submits whatever the prompt holds. Once the Mac accepts
+text: the session's mod reports an empty box, or phone photos alone while it
+says it checks prompts, or has no report on file because it could not write one,
+which a toast in Claude Code says. With phone photos alone, the
+mod lets the Enter through only while the prompt still holds just those
+photos, and reports to the Mac within 3 seconds of the Enter whether Claude Code took it. With no report, **Send** submits
+whatever the prompt holds. Once the Mac accepts
 **Send**, the key stays dimmed until the Mac reports
-the shot or 10 seconds pass. Before typing Enter the Mac reads the pane
-again, just as it does before typing a photo's path. A question may have
+the shot or 10 seconds pass. Before typing Enter, once any reply or **Send**
+still going into that pane has finished, the Mac reads the pane again, just as
+it does before typing a photo's path. A question may have
 opened, or the Mac may be unable to read the terminal or the prompt's vim
-mode. It can refuse even where Enter at the Mac would land. The Mac still
-answers the phone that it took the Enter, so that refusal appears only in `daemon.log`. If the
+mode. It can refuse even where Enter at the Mac would land. The phone then
+shows the refusal in the Mac's words, such as
+`Send not sent: it is waiting on you`, and **Send** works again once the
+session is idle. If the
 strip still says **In the prompt**, check the pane. **Reply** and the
 slash commands in **More** type without that extra read.
 
@@ -993,7 +1015,7 @@ would have to look up:
   card; the folder's name when the pane carries no such title
 - a question it is waiting on, with the same answer buttons a local card has
 
-Model, context, cost, the task line, tasks, the branch, CPU and memory, the
+Model, context, cost, the task line, tasks, the branch, CPU, memory and disk, the
 remote control glyph and links are missing on a remote card: they are read
 from files on the machine the session runs on. A Codex session on another
 machine shows no card in most cases: Codex runs its hooks without a
@@ -1080,7 +1102,7 @@ badge. Card style picks how a session stands on the panel's background:
 | Air | No card and no lines, and more room between sessions. A session that waits on you or finished unseen gets a rounded card of its own, with its ring |
 | Inset rules | No card. The line between two sessions starts where the names start, and a session that waits on you or finished unseen is a rounded wash with no ring |
 | Outlines | The card's outline only, a hairline, with the panel's background as its fill. A session that waits on you or finished unseen keeps its full card |
-| Serenity | No card, 10 px between sessions and a faint inset line between two of them. A session waiting for input or finished unseen keeps its full card. At full width, an agent card shows its name, state, task title and progress bar. Activity shows only when it asks for input. Its facts are a remote host, high CPU or memory, and context from 70%, or from Rows > Warn above if that is higher. A teammate on a long turn is one line on its card, and one waiting for input keeps its own line. The card leaves out the branch, model and effort, tab title, working-teammate count, provider badge, report age, `Complete`, `Updated` time, and the subagent, task, scheduled and shell lists, whatever On a card and Provider badge say. Details gives the model, effort, context, scheduled prompts and how many subagents run. At full width, Details also shows the provider and branch, report age, working-teammate count, and subagent, task and shell lists of up to four rows each. Compact Serenity uses the ordinary compact Details. A plain terminal under Sessions keeps its tab title, branch and host |
+| Serenity | No card, 10 px between sessions and a faint inset line between two of them. A session waiting for input or finished unseen keeps its full card. At full width, an agent card shows its name, state, task title and progress bar. Activity shows only when it asks for input. Its facts are a remote host, high CPU, memory or disk, and context from 70%, or from Rows > Warn above if that is higher. A teammate on a long turn is one line on its card, and one waiting for input keeps its own line. The card leaves out the branch, model and effort, tab title, working-teammate count, provider badge, report age, `Complete`, `Updated` time, and the subagent, task, scheduled and shell lists, whatever On a card and Provider badge say. Details gives the model, effort, context, scheduled prompts and how many subagents run. At full width, Details also shows the provider and branch, report age, working-teammate count, and subagent, task and shell lists of up to four rows each. Compact Serenity uses the ordinary compact Details. A plain terminal under Sessions keeps its tab title, branch and host |
 
 Hovering a session tints it in every style. In Hairlines, Air, Inset rules,
 Outlines and Serenity, a session at rest in the By attention order fades instead of
@@ -1349,6 +1371,35 @@ Cmd+Enter on the card. This also applies to the Mac card's `/compact`,
 `/rotate`, `/clear` and project slash commands, to a phone reply or command
 and to Reply on a finished turn's banner. None of them sends the draft.
 A phone's photo or camera shot still goes into that text.
+
+Phone photos alone in the prompt hold an answer, Cmd+Enter, a banner's button
+and a slash command the same way: after the photos a command would be plain
+text. A reply or a banner's Reply goes in after the photos instead. The daemon
+types its Enter as Ctrl+X Enter, Claude Code's queued submit, and the
+session's plugin lets Claude Code send such a submit only when the prompt
+holds those photos and what the daemon typed: a key of yours that lands first
+keeps it all in the prompt, refused as unsent text. Your own Enter goes in as
+it always does. In a session whose plugin says it checks prompts, every reply
+or Reply that ends in Enter waits for the plugin to say whether Claude Code
+took it, an empty prompt's too. A slash command never waits, nor does a reply
+that starts with `!` into an empty prompt, which Claude Code runs as a shell
+command; after phone photos it reads as text and waits like any reply. The
+daemon types a tab in a reply to Claude Code as a space and a carriage return
+as a line break, so the reply goes in whole as one prompt. With no answer
+within 3 seconds of the Enter the daemon calls the prompt unanswered: it may
+have gone in, so look at the pane. For 35 seconds after the daemon began
+typing a reply or the camera's Send that the plugin refused or left
+unanswered, each Ctrl+X Enter of yours in that session goes back to the
+prompt too, unless the plugin let the panel's prompt in, and only until the
+panel begins its next reply or the camera's Send into that session that waits
+for the plugin; press Enter instead.
+The plugin says it checks prompts only
+while Ctrl+X Enter reaches the queued submit: not in vim mode, and not while
+`~/.claude/keybindings.json` binds Ctrl+X Enter or Ctrl+X alone, names
+`chat:queueSubmit` at all, even to bind it to Ctrl+X Enter as Claude Code
+does by default, or the plugin cannot read it. In a session whose plugin does not say
+it checks prompts, phone photos count as unsent text like any other, so the
+Mac refuses a reply after them and the camera's **Send**.
 On the Mac, the pane comes forward when you answer from a card, press
 Cmd+Enter, choose a command or use a banner's button or Reply.
 On the phone, the card opens its terminal if the session runs in the Mac's
@@ -1389,9 +1440,33 @@ tmux integration (`tmux -CC`) and for a session with plain tmux in front. When
 tmux gives no answer for the pane, as for a server started with `-S` outside
 your own tmux folder, the daemon types nothing either, and the card says `not
 answered: tmux's synchronize-panes could not be read:` and why. The same holds
-for a photo from the phone, whose note shows the reason, and for a reply, a
-slash command and resuming an exited agent, which show nothing on the card: `daemon.log` gets
-`typing refused` and the reason.
+for a photo from the phone, whose note shows the reason, and for a reply or a
+slash command, where the card or the phone says `not sent:` and the reason. A
+Reply typed in a banner and resuming an exited agent type nothing and show
+nothing. Each time, `daemon.log` gets `typing refused` and the reason.
+
+When a slash command is still going into the pane after 5 seconds, or the daemon
+loses iTerm2 while it types, the card says `prompt unconfirmed:` and why instead
+of `not sent:`. For Cmd+Enter it says `answer unconfirmed:`. The text may be in
+the pane, so look there before you send it again. When the pane closes while the
+daemon types, the card says `not sent:` and how many keys went in.
+
+The phone says `may have happened:` for a reply or a slash command still going in
+after 5 seconds. When the session's plugin does not say whether Claude Code took
+a reply or the camera's **Send**, the phone says `not sent:` and that the mod did
+not say within 3 s, though the prompt may have gone in. A banner's Reply shows
+nothing then. Both times `daemon.log` gets `prompt unanswered`.
+
+A prompt cut off before its Enter can leave its text in the prompt box. The
+daemon refuses the next reply or command to that session once, so the two do not
+go in as one prompt, even when you have cleared the box since. The card or the phone says `not sent: an earlier prompt was cut
+off and may still be in the box: look at the pane, then send again`. On the Mac
+the pane also comes forward. Send or clear the text there, then send again: the
+second time, the daemon types it without asking. If the phone loses its
+connection before the refusal reaches it, it says the reply may have happened
+instead: look at the pane before you send anything else there. After a banner's
+Reply, a new banner says `not answered:` and the same words, unless you are
+looking at that session.
 
 A card that asks holds still under the pointer. An update that would move it,
 a card above it growing or the order changing, waits until the pointer leaves
@@ -1409,7 +1484,8 @@ No setting turns it on or off.
 
 A compact agent card is its name, then a line with its state badge, `+2`
 for two running subagents, and one alarm word at most: `cpu` or `mem` while
-its processes are heavy, else `ctx 87%` once the context reaches 85%. Under
+its processes are heavy, else `disk` while its folders are, else `ctx 87%` once the
+context reaches 85%. Under
 that line it shows only what the state needs:
 
 | State | Under the badge line |
@@ -1437,6 +1513,9 @@ chevron opens the whole Accounts. Clicking Accounts or the free space in the Acc
 and so does the panel narrowing again after it has widened. Without an active
 account, or when the account store fails, the foot keeps its full layout.
 
+The low-disk warning gives the free space alone. The word `disk` on a card opens
+no list; Details gives the figure and the folder or file that took the most.
+
 The Accounts head takes the hover tint and keyboard focus ring across the row
 on the same 24 px band as History's head, 3 px above and below its own 18 px
 head.
@@ -1457,7 +1536,7 @@ keeps reload and the gear; an update on offer still shows, its Update button
 on a line of its own above them.
 
 Details, from the right-click menu, works at every width and still shows the
-model, the context and the CPU or memory figure. The branch, the subagent
+model, the context and the CPU, memory or disk figure. The branch, the subagent
 rows, the task list and the background shells come back once the panel is
 wider. In Serenity, these return in Details rather than on the card.
 
@@ -1466,8 +1545,8 @@ wider. In Serenity, these return in Details rather than on the card.
 Pick Details from a Claude card's right-click menu: its details card opens
 and stays until Escape or a click elsewhere. Every row on it explains itself
 on hover: a gauge says what its figure measures and when the window resets,
-CPU and Memory name the program using the most, and each flag says what it
-stands for. Context breakdown then runs Claude Code's own
+CPU and Memory name the program using the most, Disk the folder or file that took
+the most, and each flag says what it stands for. Context breakdown then runs Claude Code's own
 `/context` on a throwaway fork of that conversation: hooks off, nothing saved,
 no model call. It takes a few seconds, and the result stays in the card until
 you read it again. It needs Claude Code 2.1.299 or newer: an older one prints
@@ -1492,6 +1571,60 @@ the same way, one row per server with its tool count, since that is where
 `/context` prints in a shape the panel cannot read still opens, and says why
 in its place; the rest of the breakdown stands. A row stays open through a
 fresh read, and a card grown taller than the panel scrolls inside.
+
+## Disk space
+
+A card wears a `Disk` chip while the session's folders hold 5 GB or more of files
+from the last 24 hours. Settings, Rows, Disk heavy at
+moves that limit. Details gives the figure and the folder or file that took the most.
+
+The chip is a button. A click or Enter opens what the session wrote: the total as a
+strip of shares, then up to five folders or files of 0.1 GB or more, the largest first. Each gives its
+colour in the strip, its last write, its size and the folder around it. A folder that
+holds most of another one's space stands in for it, so the list names `perf-stage0`
+rather than its scratchpad; everything in `.git` stays one entry. A long location
+loses its middle, and a hover gives the whole path. **Finder** selects the entry in Finder, and
+opens a folder such as `.build`, since Finder hides those. When Finder cannot show an
+entry, the reason stays under it, such as `no longer there`. In a panel under about
+300 px wide the button shows only its icon. The last line adds up the rest.
+
+Opening the list puts the focus on its first **Finder**, and Escape gives it back to
+the chip. A click elsewhere, a question on the card or scrolling the chip out of view
+closes the list too.
+
+What counts is every file changed in the last day in the session's project folder,
+and for Claude Code also in its scratchpad and in the temporary folder Claude Code
+keeps for that project, where earlier conversations may have left theirs. A repository
+counts too when a symlink directly in the project folder points at its top folder. A
+change to an old file counts the whole file. Two sessions in one folder share its figure
+and the project's temporary folder, with every scratchpad in it. A scratchpad kept
+elsewhere counts only for its own session.
+The chip goes out a day after the writing stops, or within about ten minutes of a
+cleanup: the daemon reads the folders at most every ten minutes.
+
+It does not count:
+
+- anything outside those folders, such as a checkout the project folder does not link to,
+  or Xcode's DerivedData
+- Claude Code's transcripts, and caches that projects share
+- a scratchpad from before a `/clear`, when Claude Code put it where nothing names
+  the project
+- the home folder itself, and folders on another disk
+- a folder so large that reading it takes more than 20 seconds of processor time,
+  such as one that holds all your projects: a session there, or one whose project folder
+  links to it, shows no disk figure, and the daemon does not read the folder again while
+  such a session is open
+- files and folders the daemon cannot read, which `daemon.log` reports once
+  ([troubleshooting](troubleshooting.md)); when it cannot read the project folder
+  itself, the card shows no disk figure
+- sessions on another machine
+
+When the Mac has less than 50 GB free, the panel's foot gives the free space and
+names up to three sessions whose folders took the most in the last 24 hours, from 1 GB
+up. It names one session per project folder, the first on the panel. Pick one to bring its pane forward. The warning goes once there is a tenth
+more than the limit again. Settings, Rows, Low disk under moves it. The figure is what
+`df` calls available, so space macOS would free by itself is not in it. Both figures
+are in GB of a billion bytes, as Finder shows them.
 
 ## Sounds
 
@@ -2134,8 +2267,8 @@ the kernel gives the listening process. For a script, that name is the
 interpreter's, so `python3 serve.py` is Python and `node server.js` is
 JavaScript. A compiled server's kernel name is its own name, so it stays grey.
 
-The pill is a button, the next stop for Tab after its card's row, with the
-panel's focus ring. A click or Enter opens the card's listeners under it, in
+The pill is a button, the next stop for Tab after its card's row, or after the
+`Disk` chip when the card has one, with the panel's focus ring. A click or Enter opens the card's listeners under it, in
 the menu's slab, and puts the focus on the first **Open**. Each entry is the
 port, the program, how long it has run and where it listens (`all interfaces`
 for `*`, or an address such as `127.0.0.1`), then **Open**, with an arrow out

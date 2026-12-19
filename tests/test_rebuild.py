@@ -2219,8 +2219,8 @@ def test_a_claude_card_carries_its_projects_own_commands(monkeypatch, tmp_path):
     rows = asyncio.run(b.read_sessions())
     [card] = sidebar.snapshot(rows)["groups"][0]["rows"]
     assert card["commands"] == [
-        {"name": "db:migrate", "description": "Run migrations", "takes_argument": True},
-        {"name": "draft-notes", "description": "Draft the release notes", "takes_argument": False}]
+        {"name": "db:migrate", "description": "Run migrations"},
+        {"name": "draft-notes", "description": "Draft the release notes"}]
 
 
 def test_with_project_commands_off_no_project_is_read_and_no_card_carries_any(monkeypatch, tmp_path):
@@ -2265,9 +2265,9 @@ def test_a_cards_commands_come_most_used_in_its_folder_first(monkeypatch, tmp_pa
                                           + prompted(session.path, "build the app"))
     [card] = sidebar.snapshot(asyncio.run(b.read_sessions()))["groups"][0]["rows"]
     assert card["commands"] == [
-        {"name": "draft-notes", "description": "Draft the release notes", "takes_argument": False},
-        {"name": "build", "description": "Build it", "takes_argument": False},
-        {"name": "db:migrate", "description": "Run migrations", "takes_argument": True}]
+        {"name": "draft-notes", "description": "Draft the release notes"},
+        {"name": "build", "description": "Build it"},
+        {"name": "db:migrate", "description": "Run migrations"}]
     with open(prompt_history_of_the_test, "a", encoding="utf-8") as history:
         history.write(prompted(session.path, "/db:migrate add-users") * 3)
     assert command_names(b) == ["db:migrate", "draft-notes", "build"]
