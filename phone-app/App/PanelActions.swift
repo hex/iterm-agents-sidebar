@@ -42,6 +42,13 @@ struct PanelOutcome: Equatable {
         }
     }
 
+    static func photo(_ answer: PhotoSendAnswer) -> PanelOutcome {
+        switch answer {
+        case .now, .turnEnd: PanelOutcome(kind: .accepted, text: answer.toast)
+        case .notSent: PanelOutcome(kind: .declined, text: answer.toast)
+        }
+    }
+
     /// Confirmed actions require another confirmation, never a one-tap Retry.
     func held(_ action: String) -> PanelOutcome {
         kind == .notSent ? PanelOutcome(kind: kind, text: "\(text) \(PanelTrayFacts.confirmAgain(action))") : self
@@ -180,10 +187,11 @@ final class PanelActions {
     /// after it however the request ended, so an `ended` can tell whether the Mac answered. With
     /// `quietWhenAccepted`, an answer shows no toast: the control that sent it already shows what the Mac answered.
     /// With `heldToConfirm`, an action that never reached the Mac offers no Retry and asks for confirmation
-    /// again. With `accepted`, an answer's toast says those words in place of "<action> sent to the Mac"; with
+    /// again. With `accepted`, an answer supplies the toast in place of "<action> sent to the Mac"; with
     /// `countsBytes`, the toast counts the share of the request written while it is out.
     func send<Answer: Sendable>(_ request: PanelRequest<Answer>, subject: String, action: String,
-                                quietWhenAccepted: Bool = false, heldToConfirm: Bool = false, accepted: String? = nil,
+                                quietWhenAccepted: Bool = false, heldToConfirm: Bool = false,
+                                accepted: ((Answer) -> PanelOutcome)? = nil,
                                 countsBytes: Bool = false, received: @escaping (PanelResult<Answer>) -> Void = { _ in },
                                 answered: @escaping (Answer) -> Void = { _ in }, ended: @escaping () -> Void = {}) {
         let id = toast(subject: subject, action: action, progress: countsBytes ? 0 : nil)
@@ -196,8 +204,8 @@ final class PanelActions {
     /// the card's prompt; its toast counts the bytes written, and one the phone could not read or encode says why.
     /// -> the toast's id, which the terminal's photo line follows.
     @discardableResult
-    func sendPhoto(_ picked: Result<Data, PhotoPickFailure>, size: PhotoSize, session: PanelSessionID,
-                   subject: String) -> Int {
+    func sendPhoto(_ picked: Result<Data, PhotoPickFailure>, size: PhotoSize, words: PhotoWords,
+                   session: PanelSessionID, subject: String) -> Int {
         let id = toast(subject: subject, action: Self.photoAction, progress: 0)
         guard !uploading else {
             settle(id, PanelOutcome(kind: .declined, text: "Photo not sent: this phone is already sending a photo"))
@@ -218,8 +226,8 @@ final class PanelActions {
             case let .failure(refused):
                 settle(id, PanelOutcome(kind: .declined, text: "\(Self.photoAction) not sent: \(refused.words)"))
             case let .success(photo):
-                deliver(.photo(session, photo), toast: id, subject: subject, action: Self.photoAction,
-                        quietWhenAccepted: false, heldToConfirm: false, accepted: Self.photoTyped, countsBytes: true,
+                deliver(.photo(session, photo, words: words), toast: id, subject: subject, action: Self.photoAction,
+                        quietWhenAccepted: false, heldToConfirm: false, accepted: PanelOutcome.photo, countsBytes: true,
                         answered: { _ in }, ended: {})
             }
         }
@@ -316,7 +324,7 @@ final class PanelActions {
         }
     }
 
-    /// A photo's toast action, and its words once the Mac typed the path (spec section 11).
+    /// The upload action and the camera’s confirmation for Put in prompt.
     static let photoAction = "Photo"
     static let photoTyped = "photo typed; add your words and send"
 
@@ -329,7 +337,7 @@ final class PanelActions {
     /// Sends `request` for the toast `id` and settles it with how the request ended.
     private func deliver<Answer: Sendable>(_ request: PanelRequest<Answer>, toast id: Int, subject: String,
                                            action: String, quietWhenAccepted: Bool, heldToConfirm: Bool,
-                                           accepted: String?, countsBytes: Bool,
+                                           accepted: ((Answer) -> PanelOutcome)?, countsBytes: Bool,
                                            answered: @escaping (Answer) -> Void, ended: @escaping () -> Void,
                                            received: @escaping (PanelResult<Answer>) -> Void = { _ in }) {
         if countsBytes { photoInFlight = id }
@@ -351,7 +359,7 @@ final class PanelActions {
             ended()
             let read = PanelOutcome.of(result, action: action)
             var outcome = heldToConfirm ? read.held(action) : read
-            if let accepted, outcome.kind == .accepted { outcome = PanelOutcome(kind: .accepted, text: accepted) }
+            if let accepted, case let .answered(answer) = result { outcome = accepted(answer) }
             if outcome.kind == .notSent && !heldToConfirm {
                 resends[id] = { [weak self] in
                     self?.send(request, subject: subject, action: action, quietWhenAccepted: quietWhenAccepted,

@@ -74,7 +74,7 @@ final class PanelActionUITests: XCTestCase {
         // A photo from the library, with a location the phone takes off: the Mac types its path into the prompt.
         try await tapTile("Send photo", in: app)
         try await chooseHostPhoto(in: app)
-        try await toast("api · photo typed; add your words and send", in: app, upTo: .seconds(60))
+        try await toast("api · Photo typed, not sent: the Mac could not check the prompt", in: app, upTo: .seconds(60))
         try await tapTile("/rotate", in: app)
         try await toast("api · /rotate sent to the Mac", in: app)
         try await confirm("/clear", in: app)

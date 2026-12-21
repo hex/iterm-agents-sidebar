@@ -1176,8 +1176,27 @@ change and its native counterpart land together):
    proof file (§1, 2026-11-05); the TLS behaviour of §1 (2026-11-08).
 2. Done (§1, 2026-11-08): `attach-session -t %<n>` lands on the pane's
    window but not the pane, and both moves show on the Mac's client of
-   that session. Open: how the attach reaches the pane without moving the
-   Mac's view.
+   that session. Settled: the attach makes a session of the phone's own,
+   grouped with the pane's, since the current window belongs to a session.
+   Since 2026-12-20 that session can outlive its terminal. Measured on tmux
+   3.8a: when a session ends, tmux writes `%window-close` for each of its
+   windows to every control client whose session still links that window,
+   and iTerm2 closes the tab though the window lives on. So the gateway
+   removes the phone's session only while no control client links its
+   windows, looks again every 5 s while one is kept, and gives a kept one
+   to the next terminal. It keeps one only in the ordinary setup. With
+   `destroy-unattached` at `keep-last` or `keep-group`, tmux would end the
+   pane's session on detach beside a kept one; with `detach-on-destroy` at
+   anything but `on`, it would move iTerm2 onto the kept one when that
+   session ends; and where a session outside the tmux group links one of the
+   windows, a kept one would go on running the programs of a session that was
+   ended. There the phone's session ends with its terminal and iTerm2's tabs
+   go, as they do when the look at the open takes over a second or fails,
+   since the gateway cannot tell then. The gateway tells its sessions by a
+   session option it sets, `@agents-sidebar-phone`, so a session renamed from
+   a pane stays its own, and only the other sessions' settings count. Ruled over attaching to the pane's own session, which moves the Mac's
+   view, over making iTerm2 open the windows again, which brings them back as
+   separate windows, and over drawing the pane without a tmux client.
 3. Done (§1, 2026-11-08): the daemon's process can run the Tailscale CLI
    and `/usr/bin/openssl`, and bind the tailnet IPv4 address, as long as
    `SHLVL` stays in the CLI's environment.

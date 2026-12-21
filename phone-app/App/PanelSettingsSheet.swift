@@ -141,6 +141,8 @@ struct PanelSettingSection: Identifiable {
             .whole(.contextThreshold, "Warn above", low: 0, high: 100, step: 5, unit: "%"),
             .whole(.cpuThreshold, "CPU heavy at", low: 25, high: 400, step: 25, unit: "%"),
             .fraction(.memoryThreshold, "Memory heavy at", step: 0.5, unit: " GB"),
+            .fraction(.diskThreshold, "Disk heavy at", step: 1, unit: " GB"),
+            .fraction(.lowDiskThreshold, "Low disk under", step: 10, unit: " GB"),
             .choice(.order, "Order"),
             .offersAgain,
         ]),
@@ -155,8 +157,7 @@ struct PanelSettingSection: Identifiable {
                     + "can read the rest of the file and the notes it lists."),
             .choice(.projectCommands, "Project commands", note: "A Claude Code card offers the slash commands its "
                     + "project defines in .claude/commands and .claude/skills, read from those folders once a minute. A "
-                    + "click types the command into that session; one that takes an argument is typed without Return and "
-                    + "its pane brought forward."),
+                    + "click types the command into that session and presses Return."),
         ]),
     ]
 }
@@ -167,6 +168,8 @@ extension PanelNumber {
         switch self {
         case .volume: 0...1
         case .memoryThreshold: 0.5...8
+        case .diskThreshold: 1...50
+        case .lowDiskThreshold: 10...200
         case .uiScale: 0.8...1.6
         }
     }

@@ -26,6 +26,11 @@ cd "$repo"
 source ./public-commit.sh
 summary="${1:-}"
 [ -n "$summary" ] || { echo "usage: ./release.sh \"one-line summary\" [notes.md]" >&2; exit 1; }
+version_prefix='^ *v?[0-9]+[.][0-9]+'
+if [[ $summary =~ $version_prefix ]]; then
+  echo "error: the summary starts with a version number; release.sh puts the version before it itself" >&2
+  exit 1
+fi
 notes_file="${2:-}"
 details=""
 if [ -n "$notes_file" ]; then

@@ -16,7 +16,7 @@ import http_wire
 from test_gateway_e2e import (JSON, LIVE, answered, forget, off, page_request, paired_phone, phone_asks, row_until,
                               stack, turned_on)
 from test_integration import client_frame, server_message
-from test_phone_terminal import CLEAN_ENV, TMUX, Server, process_gone, settle
+from test_phone_terminal import CLEAN_ENV, TMUX, Server, control_client, process_gone, settle
 
 #: Without a trailing blank, which tmux redraws as an erase rather than a space when the client attaches after the
 #: shell has drawn its prompt.
@@ -32,6 +32,7 @@ def scratch_tmux(monkeypatch, process_with_non_utf8_argv):
     tmux = Server([TMUX, "-S", os.path.join(folder, "scratch"), "-f", "/dev/null"])
     tmux.socket = os.path.join(folder, "scratch")
     tmux.run("new-session", "-d", "-s", "main", "-x", "120", "-y", "40", f"env PS1='{PROMPT.decode()}' /bin/sh -i")
+    tmux.start_no_login_shells()
     server_pid = int(tmux.run("display-message", "-p", "#{pid}"))
     started = gateway_process.Gateway
     monkeypatch.setattr(gateway_process, "Gateway", lambda home, argv, env=None, stdout=None: started(
@@ -101,7 +102,8 @@ async def test_a_paired_phone_opens_a_pane_reads_its_prompt_types_resizes_and_is
         assert (first, payload) == (0x80 | http_wire.LIVE_CLOSE, struct.pack("!H", 1008) + b"phone access changed")
         assert await asyncio.wait_for(reader.read(), 2) == b""
         await settle(lambda: process_gone(pid), 3)
-        assert scratch_tmux.sessions() == ["main"] and scratch_tmux.panes() == ["%0"]
+        await settle(lambda: scratch_tmux.sessions() == ["main"])
+        assert scratch_tmux.panes() == ["%0"]
 
 
 @pytest.mark.asyncio
@@ -140,7 +142,8 @@ async def test_off_and_a_reset_close_the_terminal_and_end_its_client_and_the_una
                     assert first == 0x80 | http_wire.LIVE_BINARY or stream is live
             assert ended.value.partial == b""
         await settle(lambda: process_gone(pid), 3)
-        assert scratch_tmux.sessions() == ["main"] and scratch_tmux.panes() == ["%0"]
+        await settle(lambda: scratch_tmux.sessions() == ["main"])
+        assert scratch_tmux.panes() == ["%0"]
         if how == "off":
             # On again, the phone has seen no frame since the ports opened, so it lists no pane, and neither
             # terminal is left.
@@ -150,3 +153,36 @@ async def test_off_and_a_reset_close_the_terminal_and_end_its_client_and_the_una
             assert await answered(reader) == (404, b'{"error":"no such pane"}')
             reader, _ = await phone_asks(env, identity, "GET", f"/term/{terminals[1]}/ws", headers=LIVE)
             assert await answered(reader) == (404, b'{"error":"no such terminal"}')
+
+
+async def opened_terminal(env, identity):
+    """A terminal on %0 over a fresh /live, read up to its prompt."""
+    live, _ = await phone_asks(env, identity, "GET", "/live", headers=LIVE)
+    assert (await asyncio.wait_for(live.readuntil(b"\r\n\r\n"), 5)).startswith(b"HTTP/1.1 101 ")
+    await server_message(live)
+    await server_message(live)
+    reader, _ = await phone_asks(env, identity, "POST", "/term", b'{"pane": "%0"}', JSON)
+    status, body = await answered(reader)
+    assert status == 200
+    reader, _ = await phone_asks(env, identity, "GET", f"/term/{json.loads(body)['id']}/ws", headers=LIVE)
+    assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)).startswith(b"HTTP/1.1 101 ")
+    await output_until(reader, PROMPT)
+
+
+@pytest.mark.asyncio
+async def test_phone_access_off_and_on_again_takes_up_the_session_kept_for_a_control_client(
+        monkeypatch, tmp_path, scratch_tmux):
+    async with stack(monkeypatch, tmp_path) as env, control_client(scratch_tmux) as closes:
+        env.bridge.latest = {"groups": [{"name": "AGENTS", "rows": [
+            {"session_id": "abc", "state": "idle", "tmux_pane": "%0", "tmux_socket": scratch_tmux.socket}]}]}
+        identity = await paired_phone(env)
+        kept = []
+        for _ in range(2):
+            await opened_terminal(env, identity)
+            await off(env)
+            await settle(lambda: len(scratch_tmux.clients()) == 1, 5)
+            kept.append(scratch_tmux.sessions())
+            await turned_on(env)
+            await row_until(env, lambda shown: shown["status"] == "ready")
+        assert len(kept[0]) == 2 and kept[1] == kept[0]
+        assert await closes() == []

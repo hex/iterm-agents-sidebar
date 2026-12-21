@@ -18,7 +18,7 @@ gateway has none. The README has the short version.
 | `~/.claude/settings.json` | The statusline bridge, below |
 | `~/.codex/hooks.json` and `~/.codex/config.toml` | The Codex hooks and the task tools' MCP server, below |
 | `~/.omp/agent/extensions/agents-sidebar.ts` | The omp extension, below. A profile or a moved agent directory puts it elsewhere |
-| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per Claude Code session: the files of linked cards, below, and in every session the mod's report of whether its prompt box holds unsent text, and the camera's shot files |
+| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per Claude Code session: the files of linked cards, below, and in every session the mod's reports of whether its prompt box holds unsent text or phone photos alone, its word that it checks prompts, the prompt the daemon is typing there with the mod's answer on it, and the camera's shot files |
 | `~/.local/share/agents-sidebar/python/<sha256>` | The phone gateway's Python, CPython 3.12.16 from python-build-standalone. When that Python is not there yet, the install downloads it, about 25 MB that unpack to 73 MB, from the address in `gateway-runtime.pin` and checks it against the sha256 there. A failed fetch or check stops the install before it changes anything else |
 | `~/.local/share/agents-sidebar/gateway/<digest>` | A copy of the gateway's files, and `current`, a link to the copy launchd runs |
 | `~/Library/LaunchAgents/com.hexul.agents-sidebar.gateway.plist` | The gateway's LaunchAgent, with `RunAtLoad` and `KeepAlive`: the install loads it, and launchd starts the gateway then, at each login, and again whenever it stops |
@@ -209,10 +209,11 @@ every open link and unties every partnership.
 Linking two cards (see `docs/usage.md`) goes through files, never through a
 terminal. Each agent session has its own folder,
 `~/.claude/agents-sidebar-links/<its session id>/`, open only to you. Every
-link file there is `0600`, except three the mod writes. `ready` holds only the
-session id. `task-tools.json` and `shot-tools.json` hold the session id and
-the names of the mod's tools, or the error that refused them. The panel
-writes a link's ask or delivery there as
+link file there is `0600`, except four the mod writes. `ready` and
+`checks-sends`, which says the mod checks the prompts the daemon types there,
+hold only the session id. `task-tools.json` and `shot-tools.json` hold the
+session id and the names of the mod's tools, or the error that refused them. The
+panel writes a link's ask or delivery there as
 `ask-<link>.json`. The agent's side takes it by renaming it to
 `taken-<link>.json`, so it runs once, and never after its `expires` time, 30
 minutes after the ask. The panel refuses a session id that is not a plain
@@ -222,9 +223,10 @@ In Claude Code, a mod does this: `plugin/hooks/link.tsx`, named under
 `modules` in the plugin's `hooks.json`, so every install has it with no
 setting changed. Claude Code takes one hooks module per plugin, so the same
 file also holds the partner side (below), with its text-only helpers in
-`plugin/hooks/partner-text.ts`. Each second it writes `ready`, holding the session id, in
-its folder. The panel counts a Claude card as linkable while `ready` names
-that session and is under a minute old, so it refuses a Claude Code without
+`plugin/hooks/partner-text.ts`. Each second it writes `ready`, and
+`checks-sends` while Ctrl+X Enter reaches Claude Code's queued submit, each
+holding the session id, in its folder. The panel counts a Claude card as
+linkable while `ready` names that session and is under a minute old, so it refuses a Claude Code without
 mods (older than 2.1.287, or with mods turned off) at once, never leaving it
 waiting. The mod
 sends a taken drop as a prompt from the agents-sidebar plugin. It finds the
@@ -506,6 +508,7 @@ written, with the extension or without it:
 | On the card | Read from |
 |---|---|
 | Uptime, CPU and memory | the pid the extension reports, or else the pane's foreground job, iTerm2's `jobPid`. `ps` calls omp `bun`, so no name match finds it |
+| Disk | the sizes of the files changed in the last day in the pane's folder, and in a repository a symlink directly in it points at |
 | Model and effort | the session log. `~/.omp/agent/terminal-sessions/<tty>` names the log the omp on that terminal is writing |
 | Context % | the last answer's `contextSnapshot.promptTokens` against the model's `contextWindow` in `~/.omp/agent/models.db`. A model with a dearer long-context tier counts against that tier's `inputThreshold`, as omp does. With omp's `extendedContext` on, omp's own window is larger and the card reads high |
 | The line under the topic | the `intent` of the tool omp last started, the line omp shows above its own status bar. Shown while omp is working or blocked |

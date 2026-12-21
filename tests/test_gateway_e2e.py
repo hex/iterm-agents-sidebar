@@ -20,6 +20,7 @@ import pytest
 import sidebar
 from gateway_peer import TOKEN, StandInLaunchd, until
 from gateway_process import free_port, launched_gateway, link_folder, spare_home
+from iterm_fakes import TakesKeys
 from test_integration import SAMPLE_KEY, server_message
 from test_phone import pairing_certificate, request_head
 from test_phone_forwarding import answer, page_request
@@ -36,12 +37,12 @@ LIVE = [("Sec-WebSocket-Key", SAMPLE_KEY), ("Upgrade", "websocket"), ("Connectio
 CHANGED = b'{"error": "phone access changed"}'
 
 
-class HeldPane:
+class HeldPane(TakesKeys):
     """An iTerm2 session that records each stroke typed into it, and holds the daemon after the first one until
     the test lets it go on, so a revocation can land between two strokes."""
 
     def __init__(self):
-        self.typed = []
+        self.session_id, self.typed = "abc", []
         self.first_typed, self.go_on = asyncio.Event(), asyncio.Event()
 
     async def async_send_text(self, text, suppress_broadcast=False):
@@ -85,6 +86,8 @@ async def stack(monkeypatch, tmp_path, records_write_seconds=0):
         env.settings = home / ".claude" / "agents-sidebar-settings.json"
         monkeypatch.setattr(sidebar, "SETTINGS_FILE", env.settings)
         monkeypatch.setattr(sidebar, "STATUS_DIR", str(tmp_path))
+        # Past any hold of the pane here: a stroke left unanswered that long ends the typing, whatever the phone lost.
+        monkeypatch.setattr(sidebar, "ANSWER_KEY_SECONDS", 120)
         env.address = ipaddress.IPv4Address("127.0.0.1")
         env.bin = home / "bin"
         env.bin.mkdir()
@@ -286,11 +289,12 @@ async def pairs_through_the_window(env, label):
 
 
 async def typing_held_after_its_first_stroke(env, identity):
-    """The phone asks for two strokes -> its connection, with the first typed and the daemon held before the second."""
-    reader, writer = await phone_asks(env, identity, "POST", "/action", TYPE, JSON)
-    assert await answered(reader) == (200, b'{"ok": true}')
+    """The phone asks for two strokes -> the reader its answer comes on, with the first typed and the daemon held before
+    the second."""
+    reader, _ = await phone_asks(env, identity, "POST", "/action", TYPE, JSON)
     await asyncio.wait_for(env.pane.first_typed.wait(), 10)
     assert env.pane.typed == ["ls"]
+    return reader
 
 
 async def worker_held_before_its_second_check(env, identity):
@@ -464,7 +468,7 @@ async def test_another_phones_forget_stops_this_phones_next_stroke_and_leaves_it
     async with stack(monkeypatch, tmp_path) as env:
         identity = await paired_phone(env)
         other = await another_paired_phone(env)
-        await typing_held_after_its_first_stroke(env, identity)
+        typing = await typing_held_after_its_first_stroke(env, identity)
         await worker_held_before_its_second_check(env, identity)
         # Nothing of this phone's is cancelled by the other's Forget: only the shut of its request leases, done
         # before the page's answer, can refuse what the daemon does next.
@@ -472,6 +476,7 @@ async def test_another_phones_forget_stops_this_phones_next_stroke_and_leaves_it
         async with gateway_frozen(env):
             await held_worker_is_refused(env)
             await no_second_stroke(env)
+        assert await answered(typing) == (503, CHANGED)
         shown = await row_until(env, lambda shown: len(shown["phones"]) == 1)
         assert [item["pairing"] for item in shown["phones"]] == [identity.pairing_id]
         env.pane.typed.clear()

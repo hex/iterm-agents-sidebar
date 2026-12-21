@@ -15,7 +15,7 @@ import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import phone
 import phone_bonjour
@@ -201,7 +201,7 @@ class _PhoneConnection(asyncio.Protocol):
 class PhonePorts:
     def __init__(self, link: phone_gateway.DaemonLink, access: phone_pairing.PhoneAccess, identity: phone_identity.Identity,
                  panel_port=PANEL_PORT, pairing_port=PAIRING_PORT, on_pairing_bound=lambda: None, live_addresses=None,
-                 on_advertised=lambda: None):
+                 on_advertised=lambda: None, *, tmux_servers=None):
         #: Where every admitted panel request and /live stream goes: the daemon, on a lease of its own.
         self.link = link
         self.access = access
@@ -234,7 +234,8 @@ class PhonePorts:
         self._shots = {}
         #: The tmux phone terminals run, looked for each time the ports open; None on a Mac with no tmux.
         tmux = phone_terminal.tmux_command()
-        self.terminals = None if tmux is None else phone_terminal.Terminals(tmux, phone_terminal.UNATTACHED_LIMIT)
+        self.terminals = None if tmux is None else phone_terminal.Terminals(
+            tmux, phone_terminal.UNATTACHED_LIMIT, servers=tmux_servers)
         #: Pairing id -> how many of that phone's forwarded requests are in flight; /live streams are not among
         #: them, being one a phone already.
         self._forwarding = collections.Counter()
@@ -711,6 +712,17 @@ class PhonePorts:
             refusal = self._error(503, "too many requests from this phone")
         else:
             self._forwarding[asker.pairing_id] += 1
+            if target.words is not None:
+                # The upload ends with the reply. A deferred submit keeps its pairing's
+                # lease and forward place until the daemon finishes or access ends.
+                ready = asyncio.get_running_loop().create_future()
+                forward = self.access.dispatch(asker, self._keep_and_type(
+                    target.session, body, asker, target.parts, target.words, ready))
+                forward.add_done_callback(lambda ended: self._forward_ended(ended, asker.pairing_id))
+                await asyncio.wait({ready, forward}, return_when=asyncio.FIRST_COMPLETED)
+                status, answer = ready.result() if ready.done() else forward.result()
+                await self._answered(self._reply(writer, status, answer))
+                return
             try:
                 status, answer = await self._keep_and_type(target.session, body, asker, target.parts)
                 if target.parts == phone_photo.SHOT_PARTS:
@@ -725,13 +737,15 @@ class PhonePorts:
             return
         await self._answered(self._reply(writer, refusal.status, refusal.body))
 
-    async def _keep_and_type(self, session, body, asker, parts) -> tuple[int, bytes]:
+    async def _keep_and_type(self, session, body, asker, parts, words=None, ready=None) -> tuple[int, bytes]:
         """Writes the photo into the folder and has the daemon type its path into `session` -> the phone's answer,
         (status, body). The folder's work runs on PHOTO_FOLDER_WORKER; a cancellation while it writes leaves the write
         to end there, and the file it made is deleted then."""
         if not asker.admits():
             return self._words(503, "phone access changed")
+        size = len(body)
         work = PHOTO_FOLDER_WORKER.submit(keep_photo, body, parts)
+        del body
         try:
             kept = await asyncio.wrap_future(work)
         except asyncio.CancelledError:
@@ -752,7 +766,7 @@ class PhonePorts:
         shot = name if parts == phone_photo.SHOT_PARTS else None
         sent = False
         try:
-            self.link.log(f"phone photo {name}: {len(body)} bytes for {session[:8]}")
+            self.link.log(f"phone photo {name}: {size} bytes for {session[:8]}")
             if not asker.admits():
                 await self._drop(name, parts)
                 return self._words(503, "phone access changed")
@@ -762,11 +776,17 @@ class PhonePorts:
                     return self._unanswered(lease, asker)
                 sent = True
                 fields = {"session_id": session, "photo": name}
+                target = "/type-photo"
+                if words is not None:
+                    target += "?" + urlencode({"pairing": asker.pairing_id})
+                    fields["send"] = True
+                    if words:
+                        fields["words"] = words
                 if shot:
                     fields["kind"] = "shot"
                 request = json.dumps(fields).encode()
                 try:
-                    reply = await asyncio.wait_for(lease.send("POST", "/type-photo", "application/json", request),
+                    reply = await asyncio.wait_for(lease.send("POST", target, "application/json", request),
                                                    PHOTO_TYPE_SECONDS)
                 except asyncio.TimeoutError:
                     self.link.log(f"phone photo {name}: no answer from the daemon within {PHOTO_TYPE_SECONDS} s; "
@@ -776,7 +796,11 @@ class PhonePorts:
                     self.link.log(f"phone photo {name}: the lease ended before the daemon answered; kept for the "
                                   "sweep")
                     return self._unanswered(reply, asker, shot)
-                return await self._typed_answer(name, reply, parts)
+                answer = await self._typed_answer(name, reply, parts, words is not None)
+                if ready is not None and answer[0] == 200 and json.loads(answer[1])["sent"] == "turn end":
+                    ready.set_result(answer)
+                    await lease.done()
+                return answer
         except BaseException:
             if not sent:
                 self._drop_later(name, asyncio.get_running_loop(), parts)
@@ -824,8 +848,8 @@ class PhonePorts:
         assert isinstance(why, phone_gateway.LeaseEnded), why
         return self._words(503, "the panel stopped answering", shot)
 
-    async def _typed_answer(self, name, reply, parts) -> tuple[int, bytes]:
-        """The daemon's answer to /type-photo -> the phone's. Typed only on exactly 200 {"typed": true}; a refusal
+    async def _typed_answer(self, name, reply, parts, sending=False) -> tuple[int, bytes]:
+        """The daemon's answer to /type-photo -> the phone's. Typed only on the requested shape; a refusal
         the daemon answered, which it gives only when the pane holds no path, deletes the file; its 504, a stroke
         iTerm2 did not answer, which may be in the prompt, keeps it, and so does anything else."""
         try:
@@ -833,14 +857,24 @@ class PhonePorts:
         except (ValueError, UnicodeError, RecursionError):
             said = None
         shot = name if parts == phone_photo.SHOT_PARTS else None
-        if reply.status == 200 and isinstance(said, dict) and set(said) == {"typed"} and said["typed"] is True:
-            if shot:
-                return 200, json.dumps({"ok": True, "photo": shot}, separators=(",", ":")).encode()
-            return 200, b'{"ok":true}'
+        if (sending and reply.status == 200 and isinstance(said, dict)
+                and said.get("typed") is False and said == {"typed": False, "sent": "turn end"}):
+            return 200, b'{"ok":true,"sent":"turn end"}'
+        if reply.status == 200 and isinstance(said, dict) and said.get("typed") is True:
+            del said["typed"]
+            if not sending and not said:
+                if shot:
+                    return 200, json.dumps({"ok": True, "photo": shot}, separators=(",", ":")).encode()
+                return 200, b'{"ok":true}'
+            if sending and (said in ({"sent": "now"}, {"sent": "turn end"})
+                            or (set(said) == {"sent", "reason"} and said["sent"] == "no"
+                                and isinstance(said["reason"], str))):
+                return 200, json.dumps({"ok": True, **said}, separators=(",", ":")).encode()
         words = said["error"] if isinstance(said, dict) and set(said) == {"error"} and isinstance(said["error"], str) \
             else None
         if reply.status == 504 and words is not None:
-            self.link.log(f"phone photo {name}: the daemon says {words}; kept for the sweep")
+            detail = "timed out" if sending else f"says {words}"
+            self.link.log(f"phone photo {name}: the daemon {detail}; kept for the sweep")
             return self._words(504, "the panel did not answer", shot)
         # An unfamiliar status cannot tell the phone that the shot's path stayed out of the pane.
         refused = reply.status in (400, 404, 409, 500, 503) if shot else reply.status >= 400
@@ -1324,6 +1358,7 @@ def photo_ceiling(method, target):
 class PhotoTarget(NamedTuple):
     session: str
     parts: tuple[str, ...]
+    words: str | None = None
 
 
 def valid_session(session):
@@ -1344,22 +1379,26 @@ def shot_query(target) -> tuple[str, str] | None:
 
 
 def photo_session(target) -> PhotoTarget | None:
-    """POST /photo's target -> the session and folder: exactly one `session`, percent-decoded, 1 to 256
-    printable ASCII characters, optionally with kind=shot in either order; None for any other query."""
+    """None for a bad query. A target's words are None for typing only, "" for sending the photo alone."""
     try:
-        fields = parse_qsl(urlsplit(target).query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
+        query = urlsplit(target).query
+        if re.search(r"%(?![0-9A-Fa-f]{2})", query):
+            return None
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True,
+                          errors="strict", max_num_fields=3)
     except ValueError:
         return None
-    parts = phone_photo.FOLDER_PARTS
-    if ("kind", "shot") in fields:
-        fields.remove(("kind", "shot"))
-        parts = phone_photo.SHOT_PARTS
-    if len(fields) != 1 or fields[0][0] != "session":
+    fields = dict(pairs)
+    if len(fields) != len(pairs) or not valid_session(fields.get("session", "")):
         return None
-    session = fields[0][1]
-    if not valid_session(session):
+    session = fields.pop("session")
+    if not fields or fields == {"kind": "shot"}:
+        return PhotoTarget(session, phone_photo.SHOT_PARTS if fields else phone_photo.FOLDER_PARTS)
+    if fields.pop("send", None) != "1" or set(fields) - {"words"}:
         return None
-    return PhotoTarget(session, parts)
+    if "words" in fields and phone_photo.check_words(fields["words"]):
+        return None
+    return PhotoTarget(session, phone_photo.FOLDER_PARTS, fields.get("words", ""))
 
 
 class Kept(NamedTuple):

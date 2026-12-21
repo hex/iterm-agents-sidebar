@@ -200,7 +200,7 @@ async def main(derived, logs, shots):
                               lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
                                                                                               asker)),
                               settings_path=env.settings,
-                              photo_fn=lambda session_id, name, asker: bridge.type_photo(session_id, name, asker))
+                              photo_fn=lambda session_id, name, asker, **options: bridge.type_photo(session_id, name, asker, **options))
         env.app, env.server = app, sidebar.Server(app)
         bridge = env.bridge = sidebar.Bridge(None, env.server)
         bridge.rows = []

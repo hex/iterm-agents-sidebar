@@ -65,7 +65,7 @@ final class TerminalUITests: XCTestCase {
         let line = app.staticTexts["terminal.photo"]
         try await until("the photo line to say the Mac typed it", upTo: .seconds(60),
                         showing: { [line.exists ? line.label : "no photo line"] }) {
-            line.exists && line.label == "photo typed; add your words and send"
+            line.exists && line.label == "Photo typed, not sent: the Mac could not check the prompt"
         }
         XCTAssertTrue(shiftTab.exists && shiftTab.isEnabled, "choosing a photo closed the terminal")
         try await step("photo", in: steps)

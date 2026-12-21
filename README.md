@@ -192,15 +192,23 @@ there the words do not show.
 
 The line below carries the branch, shortened from its front so the last part
 stays readable, the model with its effort letter (`[l]`,
-`[m]`, `[h]`, `[xh]`, `[mx]`), the context percentage, and a `CPU` or `Mem`
-chip when the session's process tree is using a lot of the machine. While a
-chip shows, the details card adds a `CPU` or `Memory` row with the figure and the
-name of the program using the most of it. Details in a Claude card's right-click
+`[m]`, `[h]`, `[xh]`, `[mx]`), the context percentage, a `CPU` or `Mem`
+chip when the session's process tree is using a lot of the machine, and a
+`Disk` chip when its folders took 5 GB or more in the last 24 hours. When the
+line runs out of room, the branch goes first. Beside the context percentage or
+one of those chips, the model and its effort letter go next, and Details keeps
+both. While a chip shows, the details card adds a `CPU`,
+`Memory` or `Disk` row with the figure and the program, folder or file behind
+most of it. A click on `Disk` lists what took the space, each with its path,
+its size and a button that shows it in Finder. When the Mac itself runs low on
+disk space, the panel's foot says how much is free and which sessions wrote the
+most: see [Disk space](docs/usage.md#disk-space). Details in a Claude card's right-click
 menu opens a card with the session's colour, name, state and model, its
 gauges, chips for effort, thinking, fast mode and `past 200k`, and one row of
 counts: Up, Agents, Cost and Lines. Every row says on hover what its figure
 means (Lines gives the exact counts past 1,000). It also offers Context breakdown, `/context` for that session
-drawn as a bar ([usage](docs/usage.md#what-fills-the-context)). A Codex
+drawn as a bar ([usage](docs/usage.md#what-fills-the-context)). Details on a
+Codex or omp card names the model and effort when the agent reports them. A Codex
 card wears the OpenAI mark instead of the Claude one, and has no teammates and
 no background-shell line. Codex opens its session at your first prompt, so
 until then its card shows the name, the branch and a `Codex` mark, and no
@@ -288,11 +296,13 @@ The banner can answer for you, so a session in another tab doesn't wait.
 | A question's option button | Sends that option's number into the prompt, and Enter after it when the options show previews. A question that takes more than one answer gets no buttons and no Other |
 | Other | Picks that option, then types your text. A question whose options show previews has no Other, so its banner has no reply field |
 | Allow, on a permission gate | Answers Yes. It shows the command's first line and approves the whole command, so No stays in the terminal |
-| Reply, on a finished turn | Your text becomes the session's next prompt. The panel types nothing if the session has closed or no agent runs in it, it has since started waiting on you, its agent has exited, another program is in front of its agent, its prompt is in vim `NORMAL` mode, it runs on another machine, its Claude Code prompt holds text you have not sent, or tmux would copy the keys to the other panes of its window (`synchronize-panes`) or the panel cannot read that option |
+| Reply, on a finished turn | Your text becomes the session's next prompt. The panel types nothing if the session has closed or no agent runs in it, it has since started waiting on you, its agent has exited, another program is in front of its agent, its prompt is in vim `NORMAL` mode, it runs on another machine, its Claude Code prompt holds text you have not sent, an earlier prompt was cut off before its Enter and may still be in its box (refused once), or tmux would copy the keys to the other panes of its window (`synchronize-panes`) or the panel cannot read that option |
 
 While a Claude Code prompt holds text you have not sent, an option button,
 Other, Allow and Reply type nothing. The pane comes forward, and a banner
-without buttons says why, unless you are looking at that session.
+without buttons says why, unless you are looking at that session. Phone photos
+alone in the prompt hold the buttons, Other and Allow too. A Reply goes in after
+them when the session's plugin checks prompts.
 
 ### Restoring closed windows
 
@@ -321,7 +331,7 @@ an offer stays dismissed.
 | When one finishes | Sound, Notification, Lift its card first, Green wash, Done as the pane's badge, Status under the tab title: see [The status under a tab](docs/usage.md#the-status-under-a-tab) |
 | Look | Card style, Card anatomy, Follow the terminal's background, Session colour on the tab, Text size, Shell names, Provider badge: see [Card style](docs/usage.md#card-style) and [The session's colour on its tab](docs/usage.md#the-sessions-colour-on-its-tab) |
 | On a card | Branch, Task (under it What it is doing, How old the report is (Name first), Progress bar, Task list), Model, Subagents, Background shells (under it Start expanded) |
-| Rows | Warn above, CPU heavy at, Memory heavy at, Order, Show the foot's offers again (while an offer stays dismissed) |
+| Rows | Warn above, CPU heavy at, Memory heavy at, Disk heavy at, Low disk under, Order, Show the foot's offers again (while an offer stays dismissed) |
 | Experimental | Link cards, Commit heatmap, Hand Codex Claude's memory index and Mobile access, each off until you turn it on; Project commands, Menu and card until you pick another place or Off: see [Linking two sessions](docs/usage.md#linking-two-sessions), [Commit heatmap](docs/usage.md#commit-heatmap), [Claude's memory index in Codex](docs/usage.md#claudes-memory-index-in-codex), [Mobile access](docs/usage.md#mobile-access) and [Project commands](docs/usage.md#project-commands) |
 | Repository | Nothing to set: the GitHub repository the install updates from, and Release notes, each opening its page in your browser |
 
@@ -332,13 +342,16 @@ Some have limits the picture doesn't show:
 | Warn above, the context figure a row starts to show | 0 to 100% |
 | CPU heavy at | 25 to 400%, of one core |
 | Memory heavy at | 0.5 to 8 GB |
+| Disk heavy at | 1 to 50 GB |
+| Low disk under, the free space the foot starts to warn at | 10 to 200 GB |
 | Text size | Minus and plus buttons over nine sizes, 0.8 to 1.6 times the size as designed |
 
 <img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/foot.svg" width="100%" alt="The panel's foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account's 5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, Codex's own limits, and the bar with the release, the Update button for a newer one, reload and the gear">
 
 The foot lists the sessions waiting on you, oldest first, each with what it
-asks: the question's header and text, or the tool and its command. Under them are
-the History fold, then your Claude account limits:
+asks: the question's header and text, or the tool and its command. While the Mac
+runs low on disk space, the free space and the sessions that wrote the most come
+next. Under them are the History fold, then your Claude account limits:
 5-hour, weekly, and per-model weekly, with the time left
 until each resets. The tick on a weekly bar marks where an even spend across
 the week would be right now; a percentage turns warm 15 points past it, and the
@@ -390,16 +403,17 @@ while another program (an editor, or the shell of a suspended agent) is in
 front of the agent, while its prompt is in vim `NORMAL` mode, while a Claude
 Code prompt holds text you have not sent, or when the session runs on another
 machine. The card says why for a few seconds, and for unsent text the pane
-comes forward. Nor is it typed
+comes forward. When an earlier prompt was cut off before its Enter, its text may
+still be in the box, so the panel refuses the next command once and brings the
+pane forward; click again once you have looked. Nor is a command typed
 while tmux would copy the keys to the other panes of its window
 (`synchronize-panes`), or when the panel cannot read that option; the card
-then says nothing, and `daemon.log` gets `typing refused` and the reason.
+says why as well, and `daemon.log` gets `typing refused` and the reason.
 
 A Claude Code card also offers the slash commands its own project defines in
 `.claude/commands` and `.claude/skills`, most used first: in its menu under
-`/rotate`, and as chips under an idle card. A click types the command; for one
-that takes an argument, the panel types it without Return and brings its pane
-forward. Project commands, under Experimental in settings, picks the
+`/rotate`, and as chips under an idle card. A click types the command and
+Return. Project commands, under Experimental in settings, picks the
 places or turns it off. See
 [docs/usage.md](docs/usage.md#project-commands).
 
@@ -424,9 +438,13 @@ there. See [docs/usage.md](docs/usage.md#linking-two-sessions).
 
 On a paired phone, open a local Claude Code card's tray and tap **Camera**.
 Take a shot, draw on it or add text, then tap **Put in prompt**. The camera
-stays open. Send the prompt at the Mac or in the phone's terminal. The panel
-refuses the camera's **Send** while the prompt holds the shot's path, which
-counts as unsent text.
+stays open. Tap **Send** to send the prompt, or add words with the card's
+**Reply**, at the Mac or in the phone's terminal. **Send** sends phone photos
+alone: the panel refuses it once the prompt holds words you have not sent, and
+in a session where it cannot check what Claude Code sends, such as one in vim
+mode. When the plugin cannot write its report on the prompt, Claude Code shows
+`The panel can't see this prompt's unsent text`. With no report to read, the
+panel refuses nothing, and **Send** submits whatever the prompt holds.
 The reply appears over the live view. Tap **Open photo** to see where
 Claude pointed. See [Mobile access](docs/usage.md#mobile-access).
 
@@ -466,14 +484,32 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
   When the phone asks for an answer, the daemon reads the reply and marks
   from that conversation's files under `~/.claude/agents-sidebar-links`.
 - Right before it types an answer, keys or a prompt into a local Claude Code
-  session, whether its prompt box holds text you have not sent: a true or false
-  that the plugin's mod files as `draft.json` in that conversation's folder
-  under `~/.claude/agents-sidebar-links` whenever the box gains or loses text,
-  never the text itself.
+  session, whether its prompt box holds text you have not sent, and whether
+  that text is phone photos alone: two true or false values that the plugin's
+  mod files as `draft.json` and `photo-box.json` in that conversation's folder
+  under `~/.claude/agents-sidebar-links` whenever the box changes between
+  empty, unsent text and photos alone, never the text itself. Before the daemon
+  types a prompt into a session whose mod says it checks prompts, in a
+  `checks-sends` file it rewrites beside `ready` each second while Ctrl+X
+  Enter reaches Claude Code's queued submit there, it writes the
+  text it types to `send.json` in that folder, except for a slash command or a
+  `!` command into an empty prompt, and the mod answers in
+  `sent-<nonce>.json` whether Claude Code took it. The daemon removes both once
+  the answer says Claude Code took it, or when it stopped before typing the
+  Enter; otherwise both stay until the next such prompt replaces `send.json`
+  and removes every earlier answer. To know whether Ctrl+X Enter gets there, the
+  mod reads Claude Code's `editorMode` setting and
+  `~/.claude/keybindings.json` each second.
 - The first 64 KB of each transcript under `~/.claude/projects`, for
   History's **Sessions** tab: the directory and the first prompt, nothing after.
 - `ps`, for each session's process tree, and each session's `.git/HEAD`, read
   as a file, for its branch.
+- For the `Disk` chip and its list, the names, sizes and change times of the
+  files in each local agent session's project folder, in any repository a symlink
+  directly in that folder points at, and for Claude Code in its scratchpad and the
+  temporary folder Claude Code keeps for the project, at most every ten minutes
+  and never what a file holds. At every refresh, the free space on the disk that
+  holds your home folder.
 - While Commit heatmap is on, `git log` in each local agent's folder, at most
   once a minute per folder, for the commits per day its card's Details shows.
 - While Project commands is on, each local Claude Code card's
@@ -512,7 +548,7 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
   `git rev-list` in each folder those sessions ran in, for the commits per
   day by that repository's `user.email`.
 
-The phone gateway, a process of its own beside the daemon, reads four things more:
+The phone gateway, a process of its own beside the daemon, reads five things more:
 
 - With Mobile access on, `tailscale status --json` every 30 seconds, of which it
   reads whether Tailscale is running and this Mac's Tailscale IPv4 address alone.
@@ -527,9 +563,16 @@ The phone gateway, a process of its own beside the daemon, reads four things mor
   draws a pairing code, of which it reads this Mac's Local hostname alone, for
   the code and each paired device's live stream.
 - While a paired device has a terminal open, `tmux display-message` for that
-  pane every second, of which it reads only whether the pane is still there,
-  and when the terminal ends, `tmux kill-session` for the session the gateway
-  made for that device.
+  pane every second, of which it reads only whether the pane is still there.
+- As such a terminal opens and ends, and every 5 seconds while the gateway keeps
+  a session it made for a device, also after you turn Mobile access off, `tmux list-sessions`,
+  `list-panes` and `list-clients` on that tmux server, of which it reads each
+  session's id, name, last use, `destroy-unattached`, `detach-on-destroy` and
+  whether it carries the gateway's mark, its windows and panes, and each client's process id and whether it runs in
+  control mode. It marks each session it makes with the session option
+  `@agents-sidebar-phone`, ends only sessions with that mark, with `tmux kill-session`, and can attach to
+  yours for a moment, so that tmux goes on naming yours for its panes
+  ([docs/usage.md](docs/usage.md#mobile-access)).
 
 The two keep their own files under `~/.claude/agents-sidebar-*`, `~/.config/agents-sidebar`,
 `~/.local/share/agents-sidebar` and `~/Library/Application Support/agents-sidebar`. Their settings, records, keys, logs,
@@ -573,8 +616,9 @@ with Bonjour, as `_agents-sidebar._tcp` at 47821 under the hash of this Mac's
 public key, a name any device on that network can see. The gateway hands each paired device's request to the daemon over a
 Unix socket in `~/.local/share/agents-sidebar/link`, a folder only your user
 can open. No device reaches the daemon any other way. A paired device may ask the daemon for what
-the panel's own page asks, except Uninstall and Mobile access itself, which stay on this Mac. The app
-also has no Restore or Dismiss for closed windows, no project command chips
+the panel's own page asks, except Uninstall, Mobile access itself and showing a
+path in Finder, which stay on this Mac. The app also has no `Disk` chip or
+low-disk warning, no Restore or Dismiss for closed windows, no project command chips
 or menu entries, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice
 on Activity, so those stay on this Mac too. A paired device can also
 open a terminal on a card whose session runs in a pane of this Mac's tmux, in a
@@ -593,8 +637,11 @@ keeping only the photo's colour profile. The gateway keeps the photo in
 `~/Library/Application Support/agents-sidebar/phone-photos` for 7 days, and
 the daemon puts it into the session's prompt: an `@` mention of its path for a
 photo of at most 256 KiB, which is what the phone sends unless you turn on
-**Full size**, and a paste of the path for a larger one. You add your words and
-send it yourself. Once sent, the image stays in Claude Code's
+**Full size**, and a paste of the path for a larger one. The Mac then sends the
+prompt with the message you typed in the photo menu, at once or when Claude's
+turn ends; a photo it could not send stays in the prompt for **Reply** or the
+Mac, and one it never typed, such as when the session closed, shows as not sent
+on the card. Once sent, the image stays in Claude Code's
 transcript after the file goes.
 
 The **Camera** tile sends a JPEG with your drawing and text already in it.

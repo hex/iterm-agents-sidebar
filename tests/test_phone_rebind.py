@@ -10,6 +10,7 @@ import pytest
 
 import phone
 import phone_ports
+from gateway_process import free_port
 from test_lease_listener import Dispatched
 from test_phone_listener import FOCUS, JSON, connect, exchange, json_answer, open_pairing, running_ports, wire
 from test_phone_pairing import until
@@ -207,7 +208,7 @@ async def read_or_open(reader):
 @pytest.mark.asyncio
 async def test_a_stop_cancelled_while_a_pairing_bind_is_under_way_leaves_nothing_bound_and_stops_again(
         tmp_path, capsys, monkeypatch):
-    pairing = free_port(LOOPBACK)
+    pairing = free_port()
     async with running_ports(tmp_path, capsys, pairing_port=pairing) as env:
         inside, release = asyncio.Event(), asyncio.Event()
         real_bind = phone_ports.PhonePorts._bind
@@ -249,7 +250,7 @@ def held_binds(monkeypatch, held_port):
 
 @pytest.mark.asyncio
 async def test_a_pairing_bind_that_ends_after_its_window_closed_is_let_go(tmp_path, capsys, monkeypatch):
-    pairing = free_port(LOOPBACK)
+    pairing = free_port()
     async with running_ports(tmp_path, capsys, pairing_port=pairing) as env:
         inside, release = held_binds(monkeypatch, phone.Port.PAIRING)
         env.access.open_window()
@@ -276,17 +277,10 @@ async def test_a_panel_bind_that_ends_after_the_stop_is_let_go(tmp_path, capsys,
         await refused(LOOPBACK, panel)
 
 
-def free_port(address):
-    """A port free at the address now, for a port number the test binds itself."""
-    with socket.socket() as probe:
-        probe.bind((str(address), 0))
-        return probe.getsockname()[1]
-
-
 @pytest.mark.asyncio
 async def test_a_pairing_bind_that_ends_after_its_address_left_is_let_go(tmp_path, capsys, monkeypatch):
     target = other_address()
-    pairing = free_port(target)
+    pairing = free_port()
     async with running_ports(tmp_path, capsys, pairing_port=pairing) as env:
         assert await env.ports.listen([LOOPBACK, target]) == {target: phone_ports.PortsBound()}
         inside, release = asyncio.Event(), asyncio.Event()

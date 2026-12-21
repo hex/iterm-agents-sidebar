@@ -598,7 +598,7 @@ async def main(derived, logs):
                               lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
                                                                                               asker)),
                               settings_path=env.settings, rebuild_fn=held_rebuild(env),
-                              photo_fn=lambda session_id, name, asker: bridge.type_photo(session_id, name, asker),
+                              photo_fn=lambda session_id, name, asker, **options: bridge.type_photo(session_id, name, asker, **options),
                               **standing_in(calls))
         route = app.route
 

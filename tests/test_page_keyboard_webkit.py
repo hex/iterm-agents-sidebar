@@ -41,6 +41,11 @@ PROBE = r"""
 - (BOOL)isKeyWindow { return YES; }
 @end
 
+// WebKit's own switch for its tests, in no public header.
+@interface WKWebView (OcclusionDetection)
+- (void)_setWindowOcclusionDetectionEnabled:(BOOL)enabled;
+@end
+
 // argv: url, script, optionally "visible". The script asks through "native": "panel" and "text" give
 // that view the keyboard, "down" presses the down arrow, "read" says who holds
 // the keyboard. Any other message is printed; DONE ends the probe.
@@ -110,6 +115,8 @@ int main(int argc, char **argv) {
                                                                   name:@"native"];
         probe.panel = [[WKWebView alloc] initWithFrame:NSMakeRect(400, 0, 380, 600) configuration:config];
         probe.panel.navigationDelegate = probe;
+        // WebKit runs no animation frame in a window another app covers, so on screen it is told not to look.
+        if (argc > 3) [probe.panel _setWindowOcclusionDetectionEnabled:NO];
         [probe.window.contentView addSubview:probe.text];
         [probe.window.contentView addSubview:probe.panel];
         [probe.window makeFirstResponder:probe.text];

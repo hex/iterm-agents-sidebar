@@ -281,6 +281,18 @@ public struct PanelShot: Equatable, Sendable {
     }
 }
 
+public enum PanelPhotoSend: Equatable, Sendable {
+    case waiting
+    case notSent(String)
+
+    public var line: String {
+        switch self {
+        case .waiting: "Phone photo sends when the turn ends"
+        case let .notSent(reason): "Phone photo not sent: \(reason)"
+        }
+    }
+}
+
 public struct PanelRow: Equatable, Sendable {
     public let sessionID: String
     public let depth: Int
@@ -311,6 +323,7 @@ public struct PanelRow: Equatable, Sendable {
     /// The program in front of the agent in its pane (an editor, the shell of a suspended agent); nil for none.
     public let inFront: String?
     public let vim: String?
+    public let photoSend: PanelPhotoSend?
     public let shots: [PanelShot]
     public let shotReplies: Bool
 
@@ -318,7 +331,7 @@ public struct PanelRow: Equatable, Sendable {
                 context: Double?, branch: String?, provider: String?, question: PanelQuestion? = nil,
                 subagents: [PanelSubagent] = [], unseen: Bool = false, workingSince: Double? = nil,
                 partner: String? = nil, ports: [PanelPort] = [], linkRefusal: String? = nil, tmuxPane: PanelPane? = nil,
-                host: String? = nil, inFront: String? = nil, vim: String? = nil,
+                host: String? = nil, inFront: String? = nil, vim: String? = nil, photoSend: PanelPhotoSend? = nil,
                 shots: [PanelShot] = [], shotReplies: Bool = false, title: String? = nil, path: String? = nil) {
         self.sessionID = sessionID
         self.depth = depth
@@ -342,6 +355,7 @@ public struct PanelRow: Equatable, Sendable {
         self.host = host
         self.inFront = inFront
         self.vim = vim
+        self.photoSend = photoSend
         self.shots = shots
         self.shotReplies = shotReplies
     }
@@ -749,10 +763,22 @@ private struct FrameJSON {
                         host: try row.optional("host", nullIsAbsent: true)?.string(),
                         inFront: try row.optional("in_front", nullIsAbsent: true)?.string(),
                         vim: try row.optional("vim", nullIsAbsent: true)?.string(),
+                        photoSend: row.optional("photo_send")?.photoSend(),
                         shots: (try? row.optional("shots")?.array())?.compactMap { $0.shot() } ?? [],
                         shotReplies: (try? row.optional("shot_replies")?.boolean()) ?? false,
                         title: try? row.optional("title")?.string(),
                         path: try? row.optional("path")?.string())
+    }
+
+    private func photoSend() -> PanelPhotoSend? {
+        guard let fields = try? object(), let state = try? fields.required("state").string() else { return nil }
+        switch state {
+        case "waiting" where fields.optional("reason") == nil: return .waiting
+        case "not sent":
+            guard let reason = try? fields.required("reason").string() else { return nil }
+            return .notSent(reason)
+        default: return nil
+        }
     }
 
     /// An unreadable shot leaves the card and every other shot on it available.

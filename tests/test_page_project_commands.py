@@ -18,19 +18,19 @@ from test_panel_webkit import skip_if_hidden  # noqa: E402
 
 TOKEN = "project-commands-token-not-a-real-secret"
 
-MIGRATE = {"name": "db:migrate", "description": "Run the migrations", "takes_argument": True}
-NOTES = {"name": "release-notes", "description": "Draft the release notes", "takes_argument": False}
-PREVIEW = {"name": "deploy-preview", "description": None, "takes_argument": False}
-MANY = [{"name": f"task-{n}", "description": f"Task {n}", "takes_argument": False} for n in range(1, 9)]
+MIGRATE = {"name": "db:migrate", "description": "Run the migrations"}
+NOTES = {"name": "release-notes", "description": "Draft the release notes"}
+PREVIEW = {"name": "deploy-preview", "description": None}
+MANY = [{"name": f"task-{n}", "description": f"Task {n}"} for n in range(1, 9)]
 #: Eight commands for the list's filter, in the order a frame gives them: most used first, as the daemon orders them.
-FILTERED = [{"name": "lint", "description": "Check the style", "takes_argument": False},
-            {"name": "deploy", "description": "Ship a PREVIEW build", "takes_argument": False},
-            {"name": "test", "description": None, "takes_argument": False},
-            {"name": "preview-docs", "description": "Serve the docs", "takes_argument": False},
-            {"name": "db:seed", "description": "Fill the database", "takes_argument": True},
-            {"name": "bump", "description": "Raise the version", "takes_argument": False},
-            {"name": "Preview", "description": "Open the app", "takes_argument": False},
-            {"name": "audit", "description": "Read the logs", "takes_argument": False}]
+FILTERED = [{"name": "lint", "description": "Check the style"},
+            {"name": "deploy", "description": "Ship a PREVIEW build"},
+            {"name": "test", "description": None},
+            {"name": "preview-docs", "description": "Serve the docs"},
+            {"name": "db:seed", "description": "Fill the database"},
+            {"name": "bump", "description": "Raise the version"},
+            {"name": "Preview", "description": "Open the app"},
+            {"name": "audit", "description": "Read the logs"}]
 
 
 def frame(**rows):
@@ -141,20 +141,11 @@ def test_the_menu_lists_the_projects_commands_under_rotate_above_the_hairline_an
     seen.closed = !document.querySelector(".menu.floating");
     post(JSON.stringify(seen));
     """)
-    assert seen == {"menu": ["Details", "/compact", "/rotate", "---", "alpha", "/db:migrate\u2026", "/release-notes",
+    assert seen == {"menu": ["Details", "/compact", "/rotate", "---", "alpha", "/db:migrate", "/release-notes",
                              "/deploy-preview", "---", "/clear", "Close"],
                     "tip": "Draft the release notes. Runs /release-notes in alpha.",
                     "closed": True}
     assert acted == [["a1", "prompt", "/release-notes\n"]]
-
-
-def test_a_command_that_takes_an_argument_is_typed_without_return_and_its_pane_brought_forward(probe_path, tmp_path):
-    seen, acted = drive(probe_path, tmp_path, """
-    item(openMenu("a1"), "/db:migrate\u2026").click();
-    await pause(300);
-    post(JSON.stringify({}));
-    """)
-    assert acted == [["a1", "prompt", "/db:migrate "], ["a1", "focus", None]]
 
 
 def test_past_six_commands_one_item_opens_them_as_a_list_in_the_menus_place(probe_path, tmp_path):
@@ -181,7 +172,7 @@ def test_past_six_commands_one_item_opens_them_as_a_list_in_the_menus_place(prob
 def test_a_refused_command_says_why_on_its_card_and_brings_no_pane_forward(probe_path, tmp_path):
     """The daemon's own check refuses a prompt to a card with a program in front of its agent."""
     seen, acted = drive(probe_path, tmp_path, """
-    item(openMenu("a1"), "/db:migrate\u2026").click();
+    item(openMenu("a1"), "/db:migrate").click();
     await until("the refusal", () => refusal("a1"));
     post(JSON.stringify({refusal: refusal("a1")}));
     """, payload=frame(alpha={"in_front": "vim"}))
@@ -196,11 +187,11 @@ def test_a_command_the_daemon_does_not_take_brings_no_pane_forward(probe_path, t
     seen, acted = drive(probe_path, tmp_path, """
     const logged = [];
     console.log = (...args) => logged.push(args.join(" "));
-    item(openMenu("a1"), "/db:migrate\u2026").click();
+    item(openMenu("a1"), "/db:migrate").click();
     await pause(300);
     post(JSON.stringify({logged, refusal: refusal("a1")}));
     """, failing={"prompt"})
-    assert acted == [["a1", "prompt", "/db:migrate "]]
+    assert acted == [["a1", "prompt", "/db:migrate\n"]]
     assert seen == {"logged": ["sidebar: prompt failed Error: phone access changed"],
                     "refusal": "not sent: phone access changed"}
     seen, acted = drive(probe_path, tmp_path, """
@@ -208,7 +199,7 @@ def test_a_command_the_daemon_does_not_take_brings_no_pane_forward(probe_path, t
     console.log = (...args) => logged.push(args.join(" "));
     item(openMenu("a1"), "/release-notes").click();
     await pause(300);
-    item(openMenu("a1"), "/db:migrate\u2026").click();
+    item(openMenu("a1"), "/db:migrate").click();
     await until("the refusal", () => refusal("a1"));
     await pause(300);
     post(JSON.stringify({logged, refusal: refusal("a1")}));
@@ -223,14 +214,14 @@ def test_an_idle_card_shows_its_commands_as_chips_and_past_three_two_and_a_count
     seen, _ = drive(probe_path, tmp_path, """
     post(JSON.stringify(Object.fromEntries(["a1", "b1", "c1", "d1"].map(sid => [sid, chips(sid)]))));
     """)
-    assert seen == {"a1": ["/db:migrate\u2026", "/release-notes", "/deploy-preview"], "b1": [], "c1": [],
+    assert seen == {"a1": ["/db:migrate", "/release-notes", "/deploy-preview"], "b1": [], "c1": [],
                     "d1": ["/task-1", "/task-2", "+6"]}
 
 
 def test_a_chip_types_its_command_and_the_count_opens_the_rest_as_the_menus_list(probe_path, tmp_path):
     seen, acted = drive(probe_path, tmp_path, """
     chip("a1", "/release-notes").click();
-    chip("a1", "/db:migrate\u2026").click();
+    chip("a1", "/db:migrate").click();
     await pause(300);
     chip("d1", "+6").click();
     const menu = document.querySelector(".menu.floating");
@@ -238,7 +229,7 @@ def test_a_chip_types_its_command_and_the_count_opens_the_rest_as_the_menus_list
     """)
     assert seen == {"list": ["\u2039 delta commands", "[Filter]", *[f"/task-{n}" for n in range(1, 9)]],
                     "focused": "Filter delta's commands"}
-    assert acted == [["a1", "prompt", "/release-notes\n"], ["a1", "prompt", "/db:migrate "], ["a1", "focus", None]]
+    assert acted == [["a1", "prompt", "/release-notes\n"], ["a1", "prompt", "/db:migrate\n"]]
 
 
 PLACES = """
@@ -249,9 +240,9 @@ post(JSON.stringify({chips: chips("a1"), menu: words(menu)}));
 
 def test_the_setting_puts_the_commands_in_the_menu_on_the_card_both_or_neither(probe_path, tmp_path):
     housekeeping = ["Details", "/compact", "/rotate", "---", "/clear", "Close"]
-    section = ["Details", "/compact", "/rotate", "---", "alpha", "/db:migrate\u2026", "/release-notes",
+    section = ["Details", "/compact", "/rotate", "---", "alpha", "/db:migrate", "/release-notes",
                "/deploy-preview", "---", "/clear", "Close"]
-    on_card = ["/db:migrate\u2026", "/release-notes", "/deploy-preview"]
+    on_card = ["/db:migrate", "/release-notes", "/deploy-preview"]
     seen = {place: drive(probe_path, tmp_path, PLACES, {"project_commands": place})[0]
             for place in ("off", "menu", "card", "both")}
     assert seen == {"off": {"chips": [], "menu": housekeeping}, "menu": {"chips": [], "menu": section},
@@ -267,19 +258,19 @@ def test_a_chip_types_its_command_at_each_click_and_keeps_its_words(probe_path, 
     await pause(300);
     post(JSON.stringify(seen));
     """)
-    assert seen == {"after": ["/db:migrate\u2026", "/release-notes", "/deploy-preview"]}
+    assert seen == {"after": ["/db:migrate", "/release-notes", "/deploy-preview"]}
     assert acted == [["a1", "prompt", "/release-notes\n"], ["a1", "prompt", "/release-notes\n"]]
 
 
 def test_a_menu_item_types_its_command_at_its_first_click_and_closes_the_menu(probe_path, tmp_path):
     seen, acted = drive(probe_path, tmp_path, """
     const menu = openMenu("a1");
-    item(menu, "/db:migrate\u2026").click();
+    item(menu, "/db:migrate").click();
     await pause(300);
     post(JSON.stringify({closed: !menu.isConnected}));
     """)
     assert seen == {"closed": True}
-    assert acted == [["a1", "prompt", "/db:migrate "], ["a1", "focus", None]]
+    assert acted == [["a1", "prompt", "/db:migrate\n"]]
 
 
 def test_the_chips_are_the_frames_first_commands_in_the_frames_order(probe_path, tmp_path):
@@ -355,7 +346,6 @@ def test_escape_in_the_filter_empties_it_first_and_closes_the_menu_only_once_it_
     post(JSON.stringify(seen));
     """, payload=frame(delta={"commands": FILTERED}))
     every = ["\u2039 delta commands", "[Filter]", *[f"/{command['name']}" for command in FILTERED]]
-    every[every.index("/db:seed")] = "/db:seed\u2026"
     assert seen == {"narrowed": ["\u2039 delta commands", "[Filter]", "/lint"],
                     "emptied": {"text": "", "list": every, "open": True},
                     "closed": True}

@@ -275,12 +275,6 @@ extension PanelRequest where Answer == PanelDone {
         post("/github", ["page": .text(page.rawValue)], PanelReplyLimit.inAWorker)
     }
 
-    /// Sends `photo` to the Mac, which keeps it and puts its path into the prompt of `session`'s card: typed as an @
-    /// mention and a space for a photo of at most 256 KiB, else pasted; the owner adds the words and sends them.
-    public static func photo(_ session: PanelSessionID, _ photo: PanelPhoto) -> Self {
-        upload(session, photo, answer: done)
-    }
-
     /// A failure to draw a frame, for the daemon's log.
     public static func pageError(_ error: String) -> Self { post("/page-error", ["error": .text(error)]) }
 
@@ -290,20 +284,55 @@ extension PanelRequest where Answer == PanelDone {
     }
 }
 
+public enum PhotoSendAnswer: Equatable, Sendable {
+    case now, turnEnd
+    case notSent(String)
+
+    public var toast: String {
+        switch self {
+        case .now: "Photo sent"
+        case .turnEnd: "Photo held; it sends when Claude's turn ends"
+        case let .notSent(reason): "Photo typed, not sent: \(reason)"
+        }
+    }
+}
+
+extension PanelRequest where Answer == PhotoSendAnswer {
+    public static func photo(_ session: PanelSessionID, _ photo: PanelPhoto, words: PhotoWords = .empty) -> Self {
+        upload(session, photo, words: words) { fields throws(PanelAnswerProblem) in
+            _ = try done(fields)
+            switch fields["sent"] as? String {
+            case "now" where fields.count == 2: return .now
+            case "turn end" where fields.count == 2: return .turnEnd
+            case "no" where fields.count == 3:
+                if let reason = fields["reason"] as? String { return .notSent(reason) }
+            default: break
+            }
+            throw .unexpectedFields(fields.keys.sorted())
+        }
+    }
+}
+
 extension PanelRequest {
     private static func upload(_ session: PanelSessionID, _ photo: PanelPhoto,
-                               isShot: Bool = false,
+                               words: PhotoWords?,
                                answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) -> Self {
-        let kind = isShot ? "&kind=shot" : ""
-        return PanelRequest("POST", "/photo?session=\(queryValue(session.text))\(kind)", body: photo.jpeg,
-                            contentType: "image/jpeg", replyLimit: PanelReplyLimit.photo, isShot: isShot, answer: answer)
+        var path = "/photo?session=\(queryValue(session.text))"
+        if let words {
+            path += "&send=1"
+            if !words.text.isEmpty { path += "&words=\(queryValue(words.text))" }
+        } else {
+            path += "&kind=shot"
+        }
+        return PanelRequest("POST", path, body: photo.jpeg, contentType: "image/jpeg",
+                            replyLimit: PanelReplyLimit.photo, isShot: words == nil, answer: answer)
     }
 }
 
 extension PanelRequest where Answer == ShotName {
     /// Uploads a camera shot. A named refusal lets the camera follow a path that may have landed.
     public static func shot(_ session: PanelSessionID, _ photo: PanelPhoto) -> Self {
-        upload(session, photo, isShot: true) { fields throws(PanelAnswerProblem) in
+        upload(session, photo, words: nil) { fields throws(PanelAnswerProblem) in
             _ = try done(fields)
             return try shotName(fields)
         }

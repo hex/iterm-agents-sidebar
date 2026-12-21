@@ -40,7 +40,7 @@ func theGatewayReadsThePhotoForTheSessionItNames(_ id: String) throws {
 }
 
 /// How each refusal of a photo reads: the gateway's, read from its photo handlers, and the daemon's it relays.
-private let photoRefusals: [String: PanelResult<PanelDone>] = [
+private let photoRefusals: [String: PanelResult<PhotoSendAnswer>] = [
     "400 no photo": .refused(.invalid("no photo")),
     "400 malformed session": .refused(.invalid("malformed session")),
     "404 no such session": .refused(.declined("no such session")),
@@ -57,7 +57,7 @@ private let photoRefusals: [String: PanelResult<PanelDone>] = [
 ]
 
 /// A reply of `status` with `{"error": reason}`, as the photo request reads it.
-private func read(_ status: Int, _ reason: String) throws -> PanelResult<PanelDone> {
+private func read(_ status: Int, _ reason: String) throws -> PanelResult<PhotoSendAnswer> {
     let body = try JSONSerialization.data(withJSONObject: ["error": reason])
     let head = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
         + "Connection: close\r\n\r\n"
@@ -95,10 +95,52 @@ private func read(_ status: Int, _ reason: String) throws -> PanelResult<PanelDo
         == .refused(.failed("the photo folder's path cannot be typed")))
 }
 
-@Test func theMacsAnswerToATypedPhotoIsDone() throws {
+@Test func aTypedPhotoDoesNotConfirmASend() throws {
     let body = Data(#"{"ok": true}"#.utf8)
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
         + "Connection: close\r\n\r\n"
     let photo = PanelRequest.photo(PanelSessionID("s")!, PanelPhoto(jpeg: Data([0xFF, 0xD8])))
-    #expect(photo.read(try HTTPReply.parse(Data(head.utf8) + body)) == .answered(PanelDone()))
+    #expect(photo.read(try HTTPReply.parse(Data(head.utf8) + body)) == .unexpected(.unexpectedFields(["ok"])))
+}
+
+@Test func thePhotoMessageFitsTheFieldAndTheMac() {
+    #expect(PhotoWords("") != nil)
+    #expect(PhotoWords(String(repeating: "🎵", count: 500)) != nil)
+    #expect(PhotoWords(String(repeating: "x", count: 501)) == nil)
+    #expect(PhotoWords(String(repeating: "🇨🇦", count: 251)) == nil)
+    #expect(PhotoWords("/run") == nil)
+    for code in Array(0...31) + Array(127...159) {
+        #expect(PhotoWords("a" + String(UnicodeScalar(code)!)) == nil)
+    }
+}
+
+@Test func thePhotoRequestsAndToastsMatchTheGateway() throws {
+    let fixtures = photos.deletingLastPathComponent()
+    let jpeg = try Data(contentsOf: photos.appendingPathComponent("baseline.jpg"))
+    let reason = "the prompt holds text typed at the Mac"
+    let examples: [(String, String, PhotoSendAnswer, String)] = [
+        ("send", "a + 🎵", .now, "Photo sent"),
+        ("send-alone", "", .turnEnd, "Photo held; it sends when Claude's turn ends"),
+        ("send-held", "hold", .notSent(reason), "Photo typed, not sent: \(reason)"),
+    ]
+    for (name, text, answer, toast) in examples {
+        let request = PanelRequest.photo(PanelSessionID("w0t0p0:SESSION")!, PanelPhoto(jpeg: jpeg), words: PhotoWords(text)!)
+        let raw = request.bytes(to: .local(DottedIPv4(dotted: "192.0.2.40")!), port: 49152)
+        let expected = try Data(contentsOf: fixtures.appendingPathComponent("panel-requests/photo/\(name).http"))
+        #expect(raw == expected)
+        let bytes = try Data(contentsOf: fixtures.appendingPathComponent("panel-answers/photo/\(name).http"))
+        #expect(request.read(try HTTPReply.parse(bytes)) == .answered(answer))
+        #expect(answer.toast == toast)
+    }
+}
+
+@Test func anInconsistentPhotoAnswerCannotConfirmASend() throws {
+    let request = PanelRequest.photo(PanelSessionID("s")!, PanelPhoto(jpeg: Data()))
+    for fields: [String: Any] in [["sent": "now", "reason": "x"], ["sent": "no"], ["sent": "no", "reason": 1],
+                                 ["sent": "later"], ["sent": "turn end", "extra": true]] {
+        let body = try JSONSerialization.data(withJSONObject: fields.merging(["ok": true]) { _, new in new })
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let reply = try HTTPReply.parse(Data(head.utf8) + body)
+        guard case .unexpected = request.read(reply) else { Issue.record("Accepted an invalid photo answer"); continue }
+    }
 }

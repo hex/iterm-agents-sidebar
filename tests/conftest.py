@@ -282,6 +282,17 @@ def daemon_dirs_of_the_test(monkeypatch, folder_of_the_test):
 
 
 @pytest.fixture(autouse=True)
+def disk_with_room(monkeypatch):
+    """A daemon built in a test reads a home volume with 500 GB left, never this machine's: one nearly full puts the
+    low-disk warning in every frame."""
+    import disk_use
+    block = 4096
+    left = 500 * disk_use.GB // block
+    volume = os.statvfs_result((block, block, 2 * left, left, left, 0, 0, 0, 0, 255))
+    monkeypatch.setattr(disk_use.os, "statvfs", lambda path: volume)
+
+
+@pytest.fixture(autouse=True)
 def photo_home_of_the_test(monkeypatch, folder_of_the_test):
     """Photos from the phone land under the test's own home, whose Library/Application Support is made as macOS
     makes it: the real folder holds this machine's photos, which a test must never write, sweep or delete."""

@@ -1,7 +1,9 @@
 # ABOUTME: Runs the phone gateway as a real process for a test, under a spare HOME short enough for its socket
 # ABOUTME: paths: by its production command line, or through gateway_launcher.py with the test's ports and Tailscale.
+import errno
 import json
 import os
+import random
 import shutil
 import signal
 import socket
@@ -94,11 +96,25 @@ def lock_retry(seconds):
     return {"AGENTS_SIDEBAR_GATEWAY_LOCK_RETRY_SECONDS": str(seconds)}
 
 
+#: Below the ports macOS (49152 up) and Linux (32768 up) give a connection or a bind that names none.
+CHOSEN_PORTS = range(20000, 32768)
+#: Those ports in a random order, each handed out once at most, so no two calls answer one port.
+UNTRIED_PORTS = iter(random.sample(CHOSEN_PORTS, len(CHOSEN_PORTS)))
+
+
 def free_port():
-    """A TCP port on 127.0.0.1 that nothing held a moment ago."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+    """A TCP port nothing holds at any of this machine's IPv4 addresses, and one the system gives nobody by itself, so
+    the test can bind it at several addresses in turn."""
+    for port in UNTRIED_PORTS:
+        with socket.socket() as probe:
+            try:
+                probe.bind(("0.0.0.0", port))
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+                continue
+            return port
+    raise AssertionError(f"every port in {CHOSEN_PORTS} was handed out or held by another process")
 
 
 def launched_gateway(home, bin_folder, panel_port, pairing_port, watch_seconds=0.05, records_write_seconds=0,

@@ -23,11 +23,21 @@ type World = {
   // How the rename that puts a draft report in place goes: it lands, mv exits 1, or the call itself throws, which
   // the engine does when a hook under it throws and nothing else answers.
   draftMv: 'lands' | 'fails' | 'throws'
+  // How many verdicts on the panel's prompts (sent-*.json) the folder held as each prompt reached the hooks beneath.
+  verdictsAtSubmit: number[]
+  // Claude Code's merged settings, as $.settings.read answers them.
+  settings: Record<string, unknown>
+  // Every process the mod ran, by its argv.
+  runs: string[][]
+  // While set, the renames that put the box's reports (draft.json, photo-box.json) in place wait for it, as a report
+  // still on its way does.
+  reportsHeld: Promise<void> | null
 }
 
 // Everything beneath the mod: its folder as a map of paths, mkdir/chmod/mv/rm, the session id, the prompt box.
 function world(on: On): World {
-  const w: World = { files: new Map(), moves: [], submitted: [], filled: [], toasts: [], redraws: 0, id: 'sess-1', refuse: null, box: '', draftMv: 'lands' }
+  const w: World = { files: new Map(), moves: [], submitted: [], filled: [], toasts: [], redraws: 0, id: 'sess-1', refuse: null, box: '', draftMv: 'lands',
+    verdictsAtSubmit: [], settings: {}, runs: [], reportsHeld: null }
   const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/'))
   mock.env(on, { HOME })
   on('session.id', () => ({ value: w.id }))
@@ -45,12 +55,14 @@ function world(on: On): World {
       name: path.slice(e.path.length + 1), kind: 'file' as const, size: w.files.get(path)!.length, mtimeMs: 0, isLink: false,
     })) }
   })
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
+    w.runs.push([...e.argv])
     const [command, ...args] = e.argv
     let exitCode = 0
     if (command === 'mv') {
       const [from, to] = args
       if (from === undefined || to === undefined) throw new Error(`mv needs two paths: ${e.argv.join(' ')}`)
+      if (w.reportsHeld && (to.endsWith('/draft.json') || to.endsWith('/photo-box.json'))) await w.reportsHeld
       const text = w.files.get(from)
       const report = to.endsWith('/draft.json')
       if (report && w.draftMv === 'throws') throw new Error('spawn EAGAIN')
@@ -68,6 +80,7 @@ function world(on: On): World {
     return { value: { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', ($, e) => {
+    w.verdictsAtSubmit.push([...w.files.keys()].filter(path => path.includes('/sent-')).length)
     if (w.refuse) return { drop: w.refuse }
     w.submitted.push(e.text)
     return { text: e.text }
@@ -99,6 +112,7 @@ function world(on: On): World {
   on('turn.complete', ($, e) => ({ text: e.answer }))
   on('session.append', ($, e, next) => next(e))
   on('fs.exists', ($, e) => ({ value: w.files.has(e.path) }))
+  on('settings.read', () => ({ value: w.settings }))
   on('tool.register', ($, e) => ({ value: { tool: `mcp__agents-sidebar__${e.name}` } }))
   on('store.get', () => ({ value: undefined }))
   on('store.set', () => ({ value: undefined }))
@@ -114,14 +128,17 @@ function dropFile(w: World, link: string, role: 'ask' | 'deliver', expires = 200
   w.files.set(`${F}/ask-${link}.json`, JSON.stringify({ link, nonce: NONCE, role, text, from: 'alpha', to: 'bravo', expires, ...colours }))
 }
 
-// The renames that took a drop: a draft report is renamed into place too, and is not one.
-const drops = (w: World) => w.moves.filter(([, to]) => !to.endsWith('/draft.json'))
+// The renames that took a drop: the box's reports, draft.json and photo-box.json, are renamed into place too, and are not.
+const drops = (w: World) => w.moves.filter(([, to = '']) => !to.endsWith('/draft.json') && !to.endsWith('/photo-box.json'))
 
 const start = ($: any) => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 const turnStart = ($: any, turnId: string, text: string) => $.turn.start({ turnId, text })
 const turnEnd = ($: any, turnId: string, answer: string, extra: Record<string, unknown> = {}) =>
   $.turn.complete({ turnId, answer, durationMs: 10, isAborted: false, reason: 'answer', ...extra })
 const typed = ($: any, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+// A submit by ctrl+x enter (chat:queueSubmit), as the panel types its Enter after phone photos.
+const queued = ($: any, text: string, attachments?: unknown[]) =>
+  $.prompt.submit({ text, wait: true, origin: { kind: 'composer' }, ...(attachments ? { attachments } : {}) })
 
 // The transcript rows the first Stop is read from: the model's reply, then the note a Stop hook's block files.
 const replied = ($: any, text: string) =>
@@ -576,4 +593,259 @@ test('a draft report that fails is said by one toast until a report lands, and t
   await edited($, 'h', 0, 1, '')
   await clock.advance(0)
   expect(report(w)).toBe('{"draft":false}')
+})
+
+// The box's second report, beside draft.json: whether it holds phone photos alone, which the panel may send after.
+const photoBox = (w: World) => w.files.get(`${F}/photo-box.json`)
+const PHOTO = `@"${HOME}/Library/Application Support/agents-sidebar/phone-photos/abcdefghijklmnopqrst.jpg" `
+const reportOrder = (w: World) => w.moves.map(([, to = '']) => to.slice(F.length + 1)).filter(name => name === 'draft.json' || name === 'photo-box.json')
+
+test('a box of phone photos alone reports photos beside its draft, the photo report put in place first', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":false}', '{"photos":false}'])
+  await edited($, '', 0, 0, PHOTO)
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":true}', '{"photos":true}'])
+  await edited($, PHOTO, PHOTO.length, PHOTO.length, 'h')
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":true}', '{"photos":false}'])
+  await changed($, '[Image #1]', 'engine')
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":true}', '{"photos":true}'])
+  await changed($, '', 'submit')
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":false}', '{"photos":false}'])
+  expect(reportOrder(w)).toEqual(Array(5).fill(['photo-box.json', 'draft.json']).flat())
+})
+
+test('a report that put one of its files in place and not the other is forgotten, so a box back to the kind before it files both again', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await edited($, '', 0, 0, 'mine')
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":true}', '{"photos":false}'])
+  // photo-box.json lands and draft.json does not.
+  w.draftMv = 'fails'
+  await changed($, PHOTO, 'engine')
+  await clock.advance(0)
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":true}', '{"photos":true}'])
+  w.draftMv = 'lands'
+  await changed($, 'mine', 'engine')
+  await clock.advance(0)
+  expect([w.box, report(w), photoBox(w)]).toEqual(['mine', '{"draft":true}', '{"photos":false}'])
+  await edited($, 'mine', 4, 4, '!')
+  await clock.advance(0)
+  expect([w.box, report(w), photoBox(w)]).toEqual(['mine!', '{"draft":true}', '{"photos":false}'])
+})
+
+test('each tick, beside ready, the mod says it checks the prompts the panel types, under the session id', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await clock.advance(1000)
+  expect(w.files.get(`${F}/checks-sends`)).toBe('sess-1')
+  w.files.delete(`${F}/checks-sends`)
+  await clock.advance(1000)
+  expect(w.files.get(`${F}/checks-sends`)).toBe('sess-1')
+})
+
+// What the panel's daemon leaves before it types a prompt after phone photos, and the verdict the mod files on it.
+const SENT = '00112233445566778899aabbccddeeff'
+const SENT_2 = 'ffeeddccbbaa99887766554433221100'
+const expectSend = (w: World, typed: string, expires = 1005, nonce = SENT) =>
+  w.files.set(`${F}/send.json`, JSON.stringify({ nonce, typed, expires }))
+const verdict = (w: World, nonce = SENT) => JSON.parse(w.files.get(`${F}/sent-${nonce}.json`) ?? 'null')
+const verdicts = (w: World) => [...w.files.keys()].filter(path => path.includes('/sent-'))
+const phoneImage = { type: 'image' as const, mediaType: 'image/jpeg', filename: 'abcdefghijklmnopqrst.jpg' }
+const MORE_TEXT = 'Not sent: the prompt holds text the panel did not type'
+
+test("the panel's prompt after phone photos goes in as typed, its verdict filed once the hooks beneath took it", async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  await start($)
+  expectSend(w, 'what is\nthis?')
+  const text = PHOTO + '[Image #1] what is\nthis?'
+  await queued($, text, [phoneImage])
+  expect(w.verdictsAtSubmit).toEqual([0])
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: true })
+  // Taken once: a later prompt with send.json still there goes in as it would with no prompt expected.
+  expect(await queued($, PHOTO + 'mine')).toEqual({ text: PHOTO + 'mine' })
+  expect(w.submitted).toEqual([text, PHOTO + 'mine'])
+  expect(verdicts(w)).toEqual([`${F}/sent-${SENT}.json`])
+})
+
+test('a submit that holds more than the panel typed, or an image no phone sent, is dropped with its verdict', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  await start($)
+  expectSend(w, 'what is this?')
+  expect(await queued($, PHOTO + 'what is this? mine')).toEqual({ drop: MORE_TEXT })
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: false, reason: MORE_TEXT })
+  expectSend(w, 'what is this?', 1005, SENT_2)
+  const pasted = { ...phoneImage, mediaType: 'image/png', filename: 'Screenshot 2026-12-18.png' }
+  const foreign = 'Not sent: the prompt holds an image that is not a phone photo'
+  expect(await queued($, '[Image #1] what is this?', [pasted])).toEqual({ drop: foreign })
+  expect(verdict(w, SENT_2)).toEqual({ nonce: SENT_2, sent: false, reason: foreign })
+  expect(w.submitted).toEqual([])
+})
+
+test('with no prompt expected a submit goes in as it would without the check; every queued one that finds it expired is dropped', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  await start($)
+  expect(await queued($, PHOTO + 'mine')).toEqual({ text: PHOTO + 'mine' })
+  expectSend(w, 'other', 999)
+  expect(await typed($, PHOTO + 'mine too')).toEqual({ text: PHOTO + 'mine too' })
+  expect(w.submitted).toEqual([PHOTO + 'mine', PHOTO + 'mine too'])
+  expect(verdicts(w)).toEqual([])
+  // The panel's Enter that comes past the expiry, or yours by ctrl+x enter: back to the box, each of them, so yours
+  // never uses up the refusal before the panel's. send.json stays, for the daemon alone to remove.
+  const late = "Not sent: the panel's prompt came too late"
+  const ran = w.runs.length
+  expect(await queued($, PHOTO + 'other')).toEqual({ drop: late })
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: false, reason: late })
+  expect(w.files.has(`${F}/send.json`)).toBe(true)
+  expect(await queued($, PHOTO + 'mine')).toEqual({ drop: late })
+  expect(await queued($, PHOTO + 'other')).toEqual({ drop: late })
+  expect(w.submitted).toEqual([PHOTO + 'mine', PHOTO + 'mine too'])
+  expect(w.runs.slice(ran).filter(([command]) => command === 'rm')).toEqual([])
+})
+
+test('a queued submit that finds send.json more than half a minute past its expiry goes in as if there were none', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  await start($)
+  const late = "Not sent: the panel's prompt came too late"
+  expectSend(w, 'other', 970)
+  expect(await queued($, PHOTO + 'mine')).toEqual({ drop: late })
+  expectSend(w, 'other', 969, SENT_2)
+  expect(await queued($, PHOTO + 'mine')).toEqual({ text: PHOTO + 'mine' })
+  expect(verdicts(w)).toEqual([`${F}/sent-${SENT}.json`])
+  expect(w.submitted).toEqual([PHOTO + 'mine'])
+})
+
+test("the panel's prompt that the hand-off or a hook beneath drops files its verdict as not sent, with the reason, and leaves the nonce live", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await askedTurnRunning($, w, clock)
+  expectSend(w, 'look', 1010)
+  expect(await queued($, PHOTO + 'look')).toEqual({ drop: 'the hand-off is running' })
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: false, reason: 'the hand-off is running' })
+  await turnEnd($, 't1', 'done')
+  expectSend(w, 'look', 1010, SENT_2)
+  w.refuse = 'a hook said no'
+  expect(await queued($, PHOTO + 'look')).toEqual({ drop: 'a hook said no' })
+  expect(verdict(w, SENT_2)).toEqual({ nonce: SENT_2, sent: false, reason: 'a hook said no' })
+  // The check passed but the prompt did not go in, so a later queued submit is checked too, past the expiry included.
+  w.refuse = null
+  expect(await queued($, PHOTO + 'look mine')).toEqual({ drop: MORE_TEXT })
+  expect(verdict(w, SENT_2)).toEqual({ nonce: SENT_2, sent: false, reason: MORE_TEXT })
+  await clock.advance(15_000)
+  const late = "Not sent: the panel's prompt came too late"
+  expect(await queued($, PHOTO + 'late mine')).toEqual({ drop: late })
+  expect(verdict(w, SENT_2)).toEqual({ nonce: SENT_2, sent: false, reason: late })
+  expect(w.submitted).toEqual([ASK])
+})
+
+
+test("your own Enter, or a prompt from the bridge, goes in untouched beside a live expectation and leaves it to the panel's Enter", async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  await start($)
+  expectSend(w, 'reply')
+  expect(await typed($, PHOTO + 'mine')).toEqual({ text: PHOTO + 'mine' })
+  expect(await $.prompt.submit({ text: PHOTO + 'remote', wait: true, origin: { kind: 'bridge' } })).toEqual({ text: PHOTO + 'remote' })
+  expect(verdicts(w)).toEqual([])
+  // The panel's Enter after them is still checked, and the box it submits holds your text too.
+  expect(await queued($, PHOTO + 'minereply')).toEqual({ drop: MORE_TEXT })
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: false, reason: MORE_TEXT })
+  // The panel's Enter first: it is checked and goes in, and your Enter after it goes in untouched.
+  expectSend(w, 'reply', 1005, SENT_2)
+  expect(await queued($, PHOTO + 'reply')).toEqual({ text: PHOTO + 'reply' })
+  expect(await typed($, PHOTO + 'mine')).toEqual({ text: PHOTO + 'mine' })
+  expect(verdict(w, SENT_2)).toEqual({ nonce: SENT_2, sent: true })
+  expect(w.submitted).toEqual([PHOTO + 'mine', PHOTO + 'remote', PHOTO + 'reply', PHOTO + 'mine'])
+})
+
+test('a check that fails leaves the expectation live, so a queued submit that matches it then goes in', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: 1_000_000 })
+  await start($)
+  expectSend(w, 'reply')
+  expect(await queued($, PHOTO + 'mine')).toEqual({ drop: MORE_TEXT })
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: false, reason: MORE_TEXT })
+  expect(await queued($, PHOTO + 'reply')).toEqual({ text: PHOTO + 'reply' })
+  expect(verdict(w)).toEqual({ nonce: SENT, sent: true })
+  expect(w.submitted).toEqual([PHOTO + 'reply'])
+})
+
+test('a dropped check puts the report of the box it gives back in place before its verdict', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await edited($, '', 0, 0, PHOTO)
+  await clock.advance(0)
+  expectSend(w, 'what is this?')
+  const before = w.moves.length
+  expect(await queued($, PHOTO + 'what is this? mine')).toEqual({ drop: MORE_TEXT })
+  expect(w.moves.slice(before).map(([, to = '']) => to.slice(F.length + 1))).toEqual(['photo-box.json', 'draft.json', `sent-${SENT}.json`])
+  expect([report(w), photoBox(w)]).toEqual(['{"draft":true}', '{"photos":false}'])
+})
+
+test("a check that passes files its verdict only once the report of the box Claude Code cleared for it is in place", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  await edited($, '', 0, 0, PHOTO)
+  await clock.advance(0)
+  expectSend(w, 'what is this?')
+  let release = () => {}
+  w.reportsHeld = new Promise<void>(resolve => { release = resolve })
+  const before = w.moves.length
+  // Claude Code empties the box just before the submit reaches the hooks.
+  await changed($, '', 'submit')
+  const submitting = queued($, PHOTO + 'what is this?')
+  for (let turn = 0; turn < 20; turn++) await clock.advance(0)
+  expect(w.submitted).toEqual([PHOTO + 'what is this?'])
+  expect(verdicts(w)).toEqual([])
+  release()
+  expect(await submitting).toEqual({ text: PHOTO + 'what is this?' })
+  expect(w.moves.slice(before).map(([, to = '']) => to.slice(F.length + 1))).toEqual(['photo-box.json', 'draft.json', `sent-${SENT}.json`])
+  expect([report(w), photoBox(w), verdict(w)]).toEqual(['{"draft":false}', '{"photos":false}', { nonce: SENT, sent: true }])
+})
+
+test('the mod says it checks only while ctrl+x enter reaches chat:queueSubmit: no vim mode, no keybindings.json that may take it', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  await start($)
+  const keybindings = `${HOME}/.claude/keybindings.json`
+  const chords = (bindings: Record<string, string>) => JSON.stringify({ bindings: [{ context: 'Chat', bindings }] })
+  const files: Record<string, string | null> = {
+    'no keybindings.json': null,
+    'other chords': chords({ 'ctrl+x r': 'command:rotate' }),
+    'ctrl+x enter bound': chords({ 'ctrl+x enter': 'chat:submit' }),
+    'the same chord by its aliases': chords({ 'Control+X Return': 'chat:submit' }),
+    'chat:queueSubmit named': chords({ 'ctrl+q': 'chat:queueSubmit' }),
+    'not JSON': '{"bindings": [',
+  }
+  const marked: Record<string, boolean> = {}
+  const tick = async (name: string) => {
+    w.files.delete(`${F}/checks-sends`)
+    await clock.advance(1000)
+    marked[name] = w.files.get(`${F}/checks-sends`) === 'sess-1'
+  }
+  for (const [name, text] of Object.entries(files)) {
+    if (text === null) w.files.delete(keybindings)
+    else w.files.set(keybindings, text)
+    await tick(name)
+  }
+  w.files.delete(keybindings)
+  w.settings = { editorMode: 'vim' }
+  await tick('vim mode')
+  expect(marked).toEqual({ 'no keybindings.json': true, 'other chords': true, 'ctrl+x enter bound': false,
+    'the same chord by its aliases': false, 'chat:queueSubmit named': false, 'not JSON': false, 'vim mode': false })
 })

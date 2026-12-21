@@ -668,6 +668,22 @@ def test_the_check_reads_binary_files_as_text(tmp_path, template):
     assert refs(scratch) == before
 
 
+@pytest.mark.parametrize("summary", ["2026.12.1: A summary", "v2026.12.1 x", "2026.12 x", "  v1.2 x"])
+def test_a_release_refuses_a_summary_starting_with_a_version(tmp_path, template, summary):
+    scratch = Scratch(tmp_path, template).on_github()
+    before = refs(scratch)
+    ran = scratch.run("release.sh", summary)
+    assert (ran.returncode, ran.stderr) == (
+        1, "error: the summary starts with a version number; release.sh puts the version before it itself\n")
+    assert refs(scratch) == before
+
+
+def test_a_release_accepts_a_summary_starting_with_a_year(tmp_path, template):
+    scratch = Scratch(tmp_path, template)
+    ran = scratch.run("release.sh", "2026 plans", "missing.md")
+    assert (ran.returncode, ran.stderr) == (1, "error: no notes file at missing.md\n")
+
+
 def test_a_release_whose_summary_carries_an_address_stops_and_takes_the_bump_back(tmp_path, template):
     """The summary is the signed commit's message, the tag's and the release page's first line."""
     scratch = Scratch(tmp_path, template).on_github()

@@ -41,9 +41,9 @@ struct TerminalScreen: View {
                 started = true
                 session.open()
             }
-            .modifier(PhotoPicking(asking: $photoAsked) { picked, size in
+            .modifier(PhotoPicking(asking: $photoAsked) { picked, size, words in
                 guard let photo else { return }
-                photoToast = photo.actions.sendPhoto(picked, size: size, session: photo.session,
+                photoToast = photo.actions.sendPhoto(picked, size: size, words: words, session: photo.session,
                                                      subject: photo.subject)
             })
             .onDisappear { session.leave(foregroundLost: false) }

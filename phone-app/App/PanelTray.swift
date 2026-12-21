@@ -142,9 +142,9 @@ struct PanelTray: View {
         } message: {
             Text("Two Claude Code sessions become partners; with Codex or omp, one hands the other its latest result.")
         }
-        .modifier(PhotoPicking(asking: $photoAsked) { picked, size in
+        .modifier(PhotoPicking(asking: $photoAsked) { picked, size, words in
             guard let session else { return }
-            actions.sendPhoto(picked, size: size, session: session, subject: row.label)
+            actions.sendPhoto(picked, size: size, words: words, session: session, subject: row.label)
         })
         .fullScreenCover(isPresented: $cameraOpen) {
             CameraScreen(target: row, actions: actions)
@@ -196,6 +196,9 @@ struct PanelTray: View {
                     if !asking, let face = card.face(now: context.now) { PanelPill(face: face, ink: ink) }
                 }
                 if !cells.isEmpty { PanelTrayFactsBlock(cells: cells, ink: ink) }
+                if let status = row.photoSend {
+                    Text(verbatim: status.line).font(.footnote).foregroundStyle(ink.dim)
+                }
             }
         }
     }
@@ -446,7 +449,7 @@ struct PanelTileAction: Identifiable, Equatable {
         }
         if row.takesPhoto {
             tiles.append(PanelTileAction(kind: .photo, title: "Send photo", symbol: "photo",
-                                         hint: "put a photo into its prompt; you add the words and send"))
+                                         hint: "send a photo with an optional message"))
         }
         if row.state == .exited {
             tiles[0].showInMenu = true

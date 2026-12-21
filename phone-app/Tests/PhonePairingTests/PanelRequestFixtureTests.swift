@@ -73,7 +73,8 @@ private let everySetting: [PanelSetting] = {
     let offByDefault: Set<PanelToggle> = [.focusBlocked, .autoSwitch, .expandShells, .limitsFolded, .activityCache,
                                           .links, .commitHeatmap, .codexMemoryNote]
     let wholeNumbers: [PanelWholeNumber: Int] = [.contextThreshold: 55, .cpuThreshold: 250]
-    let numbers: [PanelNumber: Double] = [.volume: 0.7, .memoryThreshold: 4.5, .uiScale: 1.3]
+    let numbers: [PanelNumber: Double] = [.volume: 0.7, .memoryThreshold: 4.5, .diskThreshold: 8,
+                                          .lowDiskThreshold: 60, .uiScale: 1.3]
     let lists: [PanelNameList: [String]] = [.handOrder: ["api", "web"], .sheetFolds: ["limits"]]
     return PanelToggle.allCases.map { .toggle($0, offByDefault.contains($0)) }
         + PanelWholeNumber.allCases.map { .wholeNumber($0, wholeNumbers[$0]!) }
@@ -121,8 +122,11 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
 @Test func thePanelRequestFixturesAreTheBytesThisDeviceSends() throws {
     let folder = fixtureFolder.appendingPathComponent("panel-requests")
     if writing {
-        try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            where file.pathExtension == "http" {
+            try FileManager.default.removeItem(at: file)
+        }
     }
     for (name, sent) in fixtures {
         let file = folder.appendingPathComponent("\(name).http")
@@ -130,7 +134,7 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
         #expect(try Data(contentsOf: file) == sent.bytes, "\(name).http differs from what the app sends")
     }
     let written = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
-    #expect(written == fixtures.map { "\($0.0).http" }.sorted())
+    #expect(written == (fixtures.map { "\($0.0).http" } + ["photo"]).sorted())
 }
 
 @Test func theSettingsSchemaFixtureIsTheSettingsThisDeviceMaySave() throws {

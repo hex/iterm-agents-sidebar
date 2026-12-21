@@ -12,6 +12,21 @@ public struct PanelSessionID: Hashable, Sendable {
     }
 }
 
+/// The empty message asks the Mac to submit the photo alone.
+public struct PhotoWords: Equatable, Sendable {
+    public static let limit = 500
+    public static let empty = PhotoWords("")!
+    public let text: String
+
+    public init?(_ text: String) {
+        guard text.count <= Self.limit, text.utf8.count <= 2000,
+              text.unicodeScalars.first != "/",
+              !text.unicodeScalars.contains(where: { $0.value < 32 || (127...159).contains($0.value) })
+        else { return nil }
+        self.text = text
+    }
+}
+
 /// Text meant as an agent's next input. The Mac refuses an empty one (400 "a prompt needs its text").
 public struct PanelPrompt: Hashable, Sendable {
     public let text: String

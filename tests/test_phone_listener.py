@@ -27,6 +27,7 @@ import phone_ports
 import phone_records
 import sidebar
 from gateway_peer import StandInLaunchd
+from gateway_process import free_port
 from pathlib import Path
 from test_integration import SAMPLE_KEY, client_frame, server_message
 from test_lease_listener import Dispatched, WaitingAccounts, without_networks
@@ -56,7 +57,8 @@ def make_phone(env):
 
 
 @asynccontextmanager
-async def running_ports(tmp_path, capsys, paired=1, write_fn=phone_records.write_records, panel_port=0, pairing_port=0):
+async def running_ports(tmp_path, capsys, paired=1, write_fn=phone_records.write_records, panel_port=None,
+                        pairing_port=None):
     env = SimpleNamespace(root=tmp_path, phones=[], writers=[], calls=[], askers=[], logs=[], lives=0, ports=None)
     lock = phone_records.take_lock(tmp_path / "phones.lock")
     assert isinstance(lock, phone_records.HeldLock)
@@ -100,8 +102,9 @@ async def running_ports(tmp_path, capsys, paired=1, write_fn=phone_records.write
         assert isinstance(await env.listener.start(), sidebar.LinkListening)
         present = asyncio.ensure_future(env.link.presence(lambda: phone_gateway.GatewayState("2026.11.10", 1, None)))
         await until(lambda: env.presence.current() is not None)
-        env.ports = phone_ports.PhonePorts(env.link, env.access, env.identity, panel_port=panel_port,
-                                          pairing_port=pairing_port)
+        env.ports = phone_ports.PhonePorts(env.link, env.access, env.identity,
+                                          panel_port=free_port() if panel_port is None else panel_port,
+                                          pairing_port=free_port() if pairing_port is None else pairing_port)
         env.bound = (await env.ports.listen([LOOPBACK]))[LOOPBACK]
         env.failures = failures
         yield env

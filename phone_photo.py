@@ -218,6 +218,20 @@ def broken(at):
     return f"the photo's structure is broken at byte {at}"
 
 
+def check_words(words):
+    """Only a single line of literal prompt text can precede the checked Enter."""
+    if not isinstance(words, str) or not words:
+        return "the message must be nonempty text"
+    try:
+        if len(words.encode()) > 2000:
+            return "the message exceeds 2,000 bytes"
+    except UnicodeEncodeError:
+        return "the message must be UTF-8"
+    if words.startswith("/") or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in words):
+        return "the message cannot start with / or contain control characters"
+    return None
+
+
 def check_jpeg(body):
     """The bytes of a photo -> None when they are the one shape admitted, else the words of the refusal."""
     if body[:2] != b"\xff\xd8":

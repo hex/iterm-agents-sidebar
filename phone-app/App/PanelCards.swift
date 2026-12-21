@@ -768,6 +768,14 @@ struct PanelCard: View {
             } else if facts.hasChips {
                 facts.padding(.top, px(7))
             }
+            if let status = row.photoSend {
+                Text(verbatim: status.line)
+                    .panelFont(11)
+                    .foregroundStyle(context.ink.dim)
+                    .panelLineLimit(1)
+                    .panelLine(14.3, alignment: .leading)
+                    .padding(.top, px(6))
+            }
         }
         .padding(.horizontal, px(10))
         .padding(.vertical, padding)

@@ -176,6 +176,8 @@ class PhoneRuntime:
         self.reader = None
         self.access = None
         self.ports = None
+        #: A kept session and the lock on its use outlive the ports, even across Off and On.
+        self._tmux_servers = {}
         self._mutex = asyncio.Lock()
         self._wanted = False
         self._on = False
@@ -621,7 +623,8 @@ class PhoneRuntime:
         access = self.access
         assert access is not None, "the watch opens the ports only once the PhoneAccess is built"
         ports = PhonePorts(self.link, access, self.identity, self.panel_port, self.pairing_port,
-                           on_pairing_bound=self._check, live_addresses=self._live_addresses, on_advertised=self._check)
+                           on_pairing_bound=self._check, live_addresses=self._live_addresses, on_advertised=self._check,
+                           tmux_servers=self._tmux_servers)
         try:
             results = await ports.listen(addresses.listed(), self._advertised(addresses))
         except BaseException:

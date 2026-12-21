@@ -46,6 +46,7 @@ def scratch_tmux(monkeypatch, process_with_non_utf8_argv):
     tmux = Server([TMUX, "-S", os.path.join(folder, "scratch"), "-f", "/dev/null"])
     tmux.socket = os.path.join(folder, "scratch")
     tmux.run("new-session", "-d", "-s", "main", "-x", "120", "-y", "40", "cat")
+    tmux.start_no_login_shells()
     tmux.run("split-window", "-t", "main:0", "cat")
     tmux.run("select-pane", "-t", "%0")
     server_pid = int(tmux.run("display-message", "-p", "#{pid}"))
@@ -287,7 +288,8 @@ async def test_a_message_other_than_keys_or_a_resize_closes_the_socket_and_ends_
         await writer.drain()
         assert await close_after_output(reader) == closing(1008, reason)
         await settle(lambda: process_gone(pid))
-        assert env.tmux.screen("%1") == [] and env.tmux.sessions() == ["main"]
+        await settle(lambda: env.tmux.sessions() == ["main"])
+        assert env.tmux.screen("%1") == []
 
 
 PING = 0x80 | http_wire.LIVE_PING
@@ -312,7 +314,8 @@ async def test_a_phone_that_answers_no_ping_is_closed_and_its_client_ended(ports
         assert heard == [(PING, b""), closing(1001, b"no answer")]
         assert await asyncio.wait_for(reader.read(), 2) == b""
         await settle(lambda: process_gone(pid))
-        assert env.ports.terminals.get(terminal_id, "pairing-0") is None and env.tmux.sessions() == ["main"]
+        assert env.ports.terminals.get(terminal_id, "pairing-0") is None
+        await settle(lambda: env.tmux.sessions() == ["main"])
 
 
 @pytest.mark.asyncio
@@ -334,7 +337,8 @@ async def test_a_phone_that_stops_reading_while_its_pane_prints_is_closed_and_it
             if process_gone(pid):
                 break
         await settle(lambda: process_gone(pid), 5)
-        assert env.ports.terminals.get(terminal_id, "pairing-0") is None and env.tmux.sessions() == ["main"]
+        assert env.ports.terminals.get(terminal_id, "pairing-0") is None
+        await settle(lambda: env.tmux.sessions() == ["main"])
         writer.transport.abort()
 
 
@@ -373,7 +377,7 @@ async def test_the_panes_end_closes_the_socket_with_exited_and_frees_the_place(p
         # The window keeps %0, so the client would stay on it: the pane's end is the gateway's to see.
         assert await close_after_output(reader, phone_terminal.PANE_CHECK_SECONDS + 2) == closing(1000, b"exited")
         await settle(lambda: process_gone(pid))
-        assert env.tmux.sessions() == ["main"]
+        await settle(lambda: env.tmux.sessions() == ["main"])
         held = [await new_terminal(env, env.phones[0], "%0") for _ in range(4)]
         assert len(held) == 4
 
@@ -477,7 +481,8 @@ async def test_a_suspension_closes_every_phones_terminal_and_ends_the_unattached
         env.access.resume("test suspension")
         reader, _ = await ask_socket(env, env.phones[0], unattached)
         assert await asyncio.wait_for(reader.read(), 2) == json_answer(404, {"error": "no such terminal"})
-        assert env.tmux.sessions() == ["main"] and env.tmux.panes() == ["%0", "%1"]
+        await settle(lambda: env.tmux.sessions() == ["main"])
+        assert env.tmux.panes() == ["%0", "%1"]
 
 
 @pytest.mark.asyncio
