@@ -83,6 +83,7 @@ def literals(fields):
 
 #: The text of the page's code for each request: the function or handler that sends it.
 SOURCES = {
+    "refusalLine": function(PAGE, "refusalLine"),
     "act": function(PAGE, "act"), "prompt": function(PAGE, "prompt"), "answerRows": function(PAGE, "answerRows"),
     "tickRows": function(PAGE, "tickRows"), "gateRows": function(PAGE, "gateRows"),
     "addAccount": function(PAGE, "addAccount"), "switchButton": function(PAGE, "switchButton"),
@@ -103,6 +104,7 @@ SENT = {
     "action-close": ("POST", "/action", "act", {"text"}),
     "action-resume": ("POST", "/action", "act", {"text"}),
     "action-send": ("POST", "/action", "act", set()),
+    "action-stash": ("POST", "/action", "refusalLine", set()),
     "action-prompt": ("POST", "/action", "prompt", set()),
     "action-answer-pick": ("POST", "/action", "act", set()),
     "action-answer-set-step": ("POST", "/action", "act", set()),
@@ -400,6 +402,21 @@ def test_every_answer_the_app_sends_is_typed():
 def test_the_submit_step_the_app_sends_is_the_one_the_page_draws_for_a_sets_submit():
     steps = re.findall(r'step: "(\w+)"', function(PAGE, "cardQuestion"))
     assert steps == [json.loads(json.loads(fixture("action-answer-submit")[3])["text"])["step"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, reason", [
+    ("nothing_to_stash", "no unsent text or photos confirmed in the prompt"),
+    ("stash_held", "your earlier stash comes back after your next message"),
+    ("not_claude", "only Claude Code can stash a draft"),
+])
+async def test_stash_refusals_are_written_for_the_app(tmp_path, monkeypatch, code, reason):
+    app = Recorder(tmp_path, monkeypatch).app
+    app.action_fn = lambda *args: finished(sidebar.AnswerRefused(code, reason))
+    method, target, _, body = fixture("action-stash")
+    status, content_type, answer = await app.route(method, target, body, sidebar.FROM_MAC)
+    assert status == 409 and json.loads(answer)["code"] == code
+    written(ANSWERS / "stash" / f"{code}.http", await relayed(status, content_type, answer))
 
 
 def test_every_answer_written_is_one_the_app_sends_a_request_for():

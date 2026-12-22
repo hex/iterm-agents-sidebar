@@ -31,30 +31,33 @@ private func sheet(_ changes: [String: Any?]) throws -> String {
 }
 
 @Test(arguments: ["continue\n", "/compact\n"])
-func aHeldReplyOrCommandOpensTheCardsTerminal(text: String) throws {
+func aHeldReplyOrCommandOffersStashForItsSession(text: String) throws {
     let request = PanelRequest.prompt(s, text: try #require(PanelPrompt(text)))
-    let pane = try #require(PanelPane("%17"))
     let held = request.read(try reply(409, #"{"error":"unsent text","code":"draft","typed":0}"#))
     #expect(held == .refused(.draft("unsent text")))
-    #expect(held.draftTerminal(pane) == pane)
-    #expect(held.draftTerminal(nil) == nil)
-    #expect(request.read(try reply(409, #"{"error":"it is waiting on you"}"#)).draftTerminal(pane) == nil)
+    #expect(request.stashTarget(for: held) == s)
+    let waiting = request.read(try reply(409, #"{"error":"it is waiting on you"}"#))
+    #expect(request.stashTarget(for: waiting) == nil)
 }
 
-@Test func onlyADraftHeldAnswerOpensTheCardsTerminal() throws {
+@Test func onlyADraftHeldAnswerOffersStash() throws {
     let request = PanelRequest.answer(s, gate: .yes, id: "tool-1")
-    let pane = try #require(PanelPane("%17"))
     let words = "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)"
     let body = #"{"error":"\#(words)","code":"draft","typed":0}"#
     let held = request.read(try reply(409, body))
     #expect(held == .refused(.draft(words)))
-    #expect(held.draftTerminal(pane) == pane)
-    #expect(held.draftTerminal(nil) == nil)
+    #expect(request.stashTarget(for: held) == s)
     let other = request.read(try reply(409, body.replacingOccurrences(of: "draft", with: "no_question")))
     #expect(other == .refused(.declined(words)))
-    #expect(other.draftTerminal(pane) == nil)
+    #expect(request.stashTarget(for: other) == nil)
     #expect(request.read(try reply(500, body)) == .refused(.failed(words)))
-    #expect(request.read(try reply(200, #"{"ok":true}"#)).draftTerminal(pane) == nil)
+    #expect(request.stashTarget(for: .answered(PanelDone())) == nil)
+}
+
+@Test func heldKeysOfferStashForTheirSession() throws {
+    let request = PanelRequest.send(s, keys: "1")
+    let held = request.read(try reply(409, #"{"error":"unsent text","code":"draft","typed":0}"#))
+    #expect(request.stashTarget(for: held) == s)
 }
 
 private func reply(_ status: Int, _ json: String, type: String = "application/json") throws -> HTTPReply {

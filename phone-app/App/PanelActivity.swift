@@ -107,7 +107,7 @@ struct PanelActivityView: View {
                 Text("The phone can't read the report the Mac sent.").foregroundStyle(.secondary)
             } else if failed {
                 Text("The phone could not read the Mac's activity.").foregroundStyle(.secondary)
-                Button("Read it again", action: load).frame(minHeight: 44)
+                panelSheetButton("Read it again", action: load)
             } else {
                 HStack(spacing: 10) {
                     ProgressView()

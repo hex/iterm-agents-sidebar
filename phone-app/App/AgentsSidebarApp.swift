@@ -27,7 +27,8 @@ struct AgentsSidebarApp: App {
             let actions = PanelActions(panel: flow.panel)
             if let toast = capture.toast {
                 let outcome = CaptureRequest.toast(toast)
-                actions.show(PanelToast(id: 1, subject: "cache", action: "/compact", outcome: outcome),
+                actions.show(PanelToast(id: 1, subject: "cache", action: "/compact",
+                                        stashTarget: toast == "draft" ? PanelSessionID("s-luna") : nil, outcome: outcome),
                              retry: outcome?.kind == .notSent)
             }
             panelActions = actions
@@ -46,6 +47,13 @@ struct AgentsSidebarApp: App {
     var body: some Scene {
         WindowGroup {
             screen
+                #if DEBUG && targetEnvironment(simulator)
+                .overlay(alignment: .topLeading) {
+                    if ProcessInfo.processInfo.arguments.contains("-panelStops") {
+                        PanelAccessibilityProbe().frame(width: 1, height: 1)
+                    }
+                }
+                #endif
                 .background {
                     TouchActivityMonitor(onTouch: flow.touched)
                         .frame(width: 0, height: 0)

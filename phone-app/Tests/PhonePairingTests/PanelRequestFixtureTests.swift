@@ -20,6 +20,7 @@ private let fixtures: [(String, Sent)] = {
         ("action-close", bytes(.close(session))),
         ("action-resume", bytes(.resume(session))),
         ("action-send", bytes(.send(session, keys: "\n"))),
+        ("action-stash", bytes(.stash(session))),
         ("action-prompt", bytes(.prompt(session, text: PanelPrompt("/compact\n")!))),
         ("action-answer-pick", bytes(.answer(session, pick: PanelOption(2)!, question: "Which one?", step: .lone))),
         ("action-answer-set-step", bytes(.answer(session, pick: PanelOption(1)!, question: "Which one?", step: .question(0)))),
@@ -178,6 +179,19 @@ private func expectAnswer<Answer: Equatable>(_ name: String, _ request: PanelReq
 private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     guard case let .answered(settings) = result, settings.unread.isEmpty else { return nil }
     return Set(settings.values.keys)
+}
+
+@Test func stashAnswersKeepTheMacsWords() throws {
+    let request = PanelRequest.stash(PanelSessionID("s")!)
+    try expectAnswer("action-stash", request, PanelDone())
+    for (code, words) in [
+        ("nothing_to_stash", "no unsent text or photos confirmed in the prompt"),
+        ("stash_held", "your earlier stash comes back after your next message"),
+        ("not_claude", "only Claude Code can stash a draft"),
+    ] {
+        let reply = try answer("stash/\(code)")
+        #expect(request.read(reply) == .refused(.declined(words)))
+    }
 }
 
 @Test func eachAnswerTheDaemonGivesReadsAsTheAppExpectsIt() throws {

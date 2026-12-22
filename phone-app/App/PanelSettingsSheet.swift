@@ -260,7 +260,7 @@ struct PanelSettingsSheet: View {
                     Text("The phone could not read the Mac's settings.").panelFont(12).foregroundStyle(ink.dim)
                 }
                 PanelSettingLine(guide: nil, ink: ink) {
-                    Button("Read them again", action: load).panelFont(12, .medium).frame(minHeight: 44)
+                    panelSheetButton("Read them again", action: load).panelFont(12, .medium)
                         .accessibilityIdentifier("settings.readAgain")
                 }
             }
@@ -310,6 +310,7 @@ struct PanelSettingsSheet: View {
                 .padding(.horizontal, 16)
                 .accessibilityAddTraits(.isHeader)
             PanelCard(rows: card, context: PanelContext(ink: ink, settings: cardSettings, now: context.now))
+                .environment(\.panelAnswersHidden, true)
                 .allowsHitTesting(false)
         }
         .padding(.horizontal, 12)
@@ -412,11 +413,10 @@ struct PanelSettingsSheet: View {
                 }
             }
         case .offersAgain:
-            Button("Show the foot's offers again") {
+            panelSheetButton("Show the foot's offers again") {
                 saveAll([.toggle(.offerStatusline, true), .toggle(.offerTabStatus, true)], "Show the foot's offers again")
             }
             .panelFont(12)
-            .frame(minHeight: 44)
         }
     }
 
@@ -515,8 +515,8 @@ struct PanelSettingsSheet: View {
     /// The offer's own button and Not now, which stops the offer as page.html's does.
     private func offerButtons(go: String, later: PanelToggle, _ take: @escaping () -> Void) -> some View {
         HStack(spacing: 20) {
-            Button(go, action: take).buttonStyle(.borderless).frame(minHeight: 44)
-            Button("Not now") { save(.toggle(later, false), "Not now") }.buttonStyle(.borderless).frame(minHeight: 44)
+            panelSheetButton(go, action: take).buttonStyle(.borderless)
+            panelSheetButton("Not now") { save(.toggle(later, false), "Not now") }.buttonStyle(.borderless)
         }
         .panelFont(12, .semibold)
     }
@@ -543,7 +543,7 @@ struct PanelSettingsSheet: View {
             Spacer(minLength: px(8))
             Image(systemName: "chevron.right").font(.system(size: px(10), weight: .semibold)).foregroundStyle(ink.dim)
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: panelSheetTarget)
         .contentShape(.rect)
     }
 
@@ -551,22 +551,19 @@ struct PanelSettingsSheet: View {
     @ViewBuilder private var panelCard: some View {
         PanelSettingCard(title: "The panel", ink: ink) {
             PanelSettingLine(guide: nil, ink: ink) {
-                Button("Rebuild the panel") {
+                panelSheetButton("Rebuild the panel") {
                     actions.send(.rebuild, subject: "Panel", action: "Rebuild")
                 }
-                .frame(minHeight: 44)
             }
             PanelSettingLine(guide: nil, ink: ink) {
-                Button("Open the repository on the Mac") {
+                panelSheetButton("Open the repository on the Mac") {
                     actions.send(.github(.repository), subject: "GitHub", action: "Open the repository")
                 }
-                .frame(minHeight: 44)
             }
             PanelSettingLine(guide: nil, ink: ink) {
-                Button("Open the releases on the Mac") {
+                panelSheetButton("Open the releases on the Mac") {
                     actions.send(.github(.releases), subject: "GitHub", action: "Open the releases")
                 }
-                .frame(minHeight: 44)
             }
         }
         .panelFont(12)

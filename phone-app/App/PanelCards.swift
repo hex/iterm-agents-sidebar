@@ -441,6 +441,7 @@ struct PanelReport: View {
 /// What a waiting card asks: the tool and its command in mono, or the question.
 struct PanelAsk: View {
     let question: PanelQuestion
+    let answer: PanelAnswering
     let ink: PanelInk
     @Environment(\.panelScale) private var scale
 
@@ -452,8 +453,10 @@ struct PanelAsk: View {
                     Text(tool).panelFont(11, .semibold)
                     if let summary, !summary.isEmpty { Text(summary).panelFont(10.5, mono: true).panelLineLimit(1) }
                 }
-            case let .choice(text, _, more, _, _):
-                Text([text, more.flatMap { $0 > 0 ? "+\($0) more" : nil }].compactMap { $0 }.joined(separator: " "))
+            case let .choice(text, _, more, _, set):
+                let words = answer.words(text, set)
+                let remaining = set.isEmpty ? more : set.count - 1 - (answer.mark?.steps ?? 0)
+                Text([words, remaining.flatMap { $0 > 0 ? "+\($0) more" : nil }].compactMap { $0 }.joined(separator: " "))
                     .panelFont(11)
                     .panelLineLimit(3)
             }
@@ -464,60 +467,43 @@ struct PanelAsk: View {
 }
 
 /// page.html's answer rows under what a session asks, 11.5px on a tint of the amber ink, kept 44 pt tall for a thumb.
-/// Only shown: the app does not send answers yet.
 struct PanelAnswerRows: View {
     let row: PanelRow
     let ink: PanelInk
+    let actions: PanelActions?
+    let answer: PanelAnswering
 
     var body: some View {
-        let answers = panelAnswers(row)
-        if !answers.isEmpty {
-            VStack(spacing: px(4)) {
-                ForEach(Array(answers.enumerated()), id: \.offset) { _, answer in
-                    HStack(alignment: .firstTextBaseline, spacing: px(7)) {
-                        Text(answer.key).foregroundStyle(ink.blockedText)
-                        Text(answer.label).foregroundStyle(ink.fg).panelLineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .panelFont(11.5, .medium)
-                    .padding(.horizontal, px(9))
-                    .frame(minHeight: 44)
-                    .background(ink.blockedText.opacity(0.14), in: .rect(cornerRadius: px(6)))
-                    // Nothing to press yet: VoiceOver reads the option as text, without its key.
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(answer.label)
-                    .accessibilityAddTraits(.isStaticText)
-                    .accessibilityIdentifier("panel.answer")
-                }
-            }
-            .padding(.leading, px(26))
-            .padding(.trailing, px(10))
-            .padding(.top, px(-2))
-            .padding(.bottom, px(10))
+        if let asked = answer.asked, !panelAnswers(row).isEmpty, let session = PanelSessionID(row.sessionID) {
+            PanelAnswers(asked: asked, row: row, session: session, answer: answer, ink: ink, actions: actions,
+                         surface: .card, onQuestionEnded: nil)
+                .padding(.leading, px(26))
+                .padding(.trailing, px(10))
+                .padding(.top, px(-2))
+                .padding(.bottom, px(10))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("panel.answers.\(row.sessionID)")
         }
     }
 }
 
-/// A teammate waiting on you, on its lead's card: who waits, what it asks, and the answers, as page.html's mateGate.
-struct PanelMateGate: View {
+/// Who waits and what they ask, above the teammate's own buttons.
+struct PanelMateHeader: View {
     let mate: PanelRow
     let ink: PanelInk
+    let answer: PanelAnswering
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: px(1)) {
-                Text(PanelCardRows.waitingWords(mate))
-                    .panelFont(11.5, .semibold)
-                    .foregroundStyle(ink.blockedText)
-                if let question = mate.question { PanelAsk(question: question, ink: ink) }
-            }
-            .padding(.horizontal, px(10))
-            .padding(.top, px(3))
-            .padding(.bottom, px(8))
-            .accessibilityElement(children: .combine)
-            PanelAnswerRows(row: mate, ink: ink)
+        VStack(alignment: .leading, spacing: px(1)) {
+            Text(PanelCardRows.waitingWords(mate))
+                .panelFont(11.5, .semibold)
+                .foregroundStyle(ink.blockedText)
+            if let question = mate.question { PanelAsk(question: question, answer: answer, ink: ink) }
         }
-        .accessibilityIdentifier("panel.mateGate")
+        .padding(.horizontal, px(10))
+        .padding(.top, px(3))
+        .padding(.bottom, px(8))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -656,6 +642,8 @@ struct PanelCard: View {
     let rows: PanelCardRows
     let context: PanelContext
     var selected = false
+    var actions: PanelActions?
+    var open: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var row: PanelRow { rows.lead }
@@ -669,11 +657,73 @@ struct PanelCard: View {
 
     var body: some View {
         let ink = context.ink
+        let answer = PanelAnswering(row, sent: actions?.marks[row.sessionID])
         VStack(alignment: .leading, spacing: 0) {
-            nameRow
-            // The card's own answers first, then each waiting teammate's gate under its name, as page.html offers them.
-            if asking { PanelAnswerRows(row: row, ink: ink) }
-            ForEach(rows.waitingMates, id: \.sessionID) { mate in PanelMateGate(mate: mate, ink: ink) }
+            if let open {
+                Button(action: open) { nameRow(answer).contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityRepresentation {
+                        Button(action: open) {
+                            VStack(alignment: .leading) {
+                                nameRow(answer)
+                                if asking { shownOptions(row, answer) }
+                                ForEach(rows.waitingMates, id: \.sessionID) { mate in
+                                    let reply = PanelAnswering(mate, sent: actions?.marks[mate.sessionID])
+                                    PanelMateHeader(mate: mate, ink: ink, answer: reply)
+                                    shownOptions(mate, reply)
+                                }
+                                details
+                            }
+                        }
+                        .accessibilityIdentifier("panel.sessionCard")
+                    }
+            } else {
+                nameRow(answer)
+            }
+            if asking { PanelAnswerRows(row: row, ink: ink, actions: actions, answer: answer) }
+            ForEach(rows.waitingMates, id: \.sessionID) { mate in
+                let reply = PanelAnswering(mate, sent: actions?.marks[mate.sessionID])
+                PanelMateHeader(mate: mate, ink: ink, answer: reply)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(open != nil)
+                PanelAnswerRows(row: mate, ink: ink, actions: actions, answer: reply)
+            }
+            details
+                .allowsHitTesting(false)
+                .accessibilityHidden(open != nil)
+        }
+        .padding(.vertical, px(4))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            // The name carries the VoiceOver action. Gaps and noninteractive lines reach this opener.
+            if let open {
+                Button(action: open) { Color.clear.contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+            }
+        }
+        .background(ground, in: .rect(cornerRadius: px(8)))
+        .modifier(PanelEdge(kind: waits ? .waiting : washed ? .finished : .plain, ink: ink))
+        .overlay {
+            if selected {
+                // The panel's keyboard focus: a 1px --hot outline with a 3px halo of it at 22%.
+                RoundedRectangle(cornerRadius: px(8)).strokeBorder(ink.hot, lineWidth: px(1)).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: px(11)).stroke(ink.hot.opacity(0.22), lineWidth: px(3)).padding(px(-1.5))
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private func shownOptions(_ row: PanelRow, _ answer: PanelAnswering) -> some View {
+        if case let .shown(options) = answer.asked, !panelAnswers(row).isEmpty {
+            Text(options.joined(separator: ", "))
+        }
+    }
+
+    private var details: some View {
+        let ink = context.ink
+        return VStack(alignment: .leading, spacing: 0) {
             if rows.unreadableLead != nil { PanelUnreadableGate(who: row.label, ink: ink) }
             ForEach(Array(rows.waitingUnreadableMates.enumerated()), id: \.offset) { _, mate in
                 PanelUnreadableGate(who: mate.label ?? mate.sessionID ?? "A teammate", ink: ink)
@@ -687,18 +737,6 @@ struct PanelCard: View {
                 .padding(.bottom, px(4))
             }
         }
-        .padding(.vertical, px(4))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ground, in: .rect(cornerRadius: px(8)))
-        .modifier(PanelEdge(kind: waits ? .waiting : washed ? .finished : .plain, ink: ink))
-        .overlay {
-            if selected {
-                // The panel's keyboard focus: a 1px --hot outline with a 3px halo of it at 22%.
-                RoundedRectangle(cornerRadius: px(8)).strokeBorder(ink.hot, lineWidth: px(1))
-                RoundedRectangle(cornerRadius: px(11)).stroke(ink.hot.opacity(0.22), lineWidth: px(3)).padding(px(-1.5))
-            }
-        }
-        .accessibilityElement(children: .contain)
     }
 
     private var ground: Color {
@@ -743,7 +781,7 @@ struct PanelCard: View {
         }
     }
 
-    private var nameRow: some View {
+    private func nameRow(_ answer: PanelAnswering) -> some View {
         let padding = report != nil || asking ? px(8) : px(5)
         return VStack(alignment: .leading, spacing: 0) {
             if typeSize.isAccessibilitySize {
@@ -761,7 +799,7 @@ struct PanelCard: View {
                 }
             }
             if asking, let question = row.question {
-                PanelAsk(question: question, ink: context.ink).padding(.top, px(8)).padding(.bottom, px(3))
+                PanelAsk(question: question, answer: answer, ink: context.ink).padding(.top, px(8)).padding(.bottom, px(3))
             } else if let report {
                 PanelReport(task: report, face: face, context: context).padding(.top, px(4))
                 if facts.hasChips { facts.padding(.top, px(15)) }
@@ -795,15 +833,18 @@ struct PanelEdge: ViewModifier {
         case .waiting:
             content.overlay {
                 RoundedRectangle(cornerRadius: px(8)).strokeBorder(ink.blockedBorder, lineWidth: px(2))
+                    .allowsHitTesting(false)
             }
         case .finished:
             content.overlay {
                 RoundedRectangle(cornerRadius: px(9)).strokeBorder(ink.finishedRing, lineWidth: px(1)).padding(px(-1))
+                    .allowsHitTesting(false)
             }
         case .plain:
             if ink.dark {
                 content.overlay {
                     RoundedRectangle(cornerRadius: px(9)).strokeBorder(ink.edgeRing, lineWidth: px(1)).padding(px(-1))
+                        .allowsHitTesting(false)
                 }
             } else {
                 content
@@ -811,6 +852,7 @@ struct PanelEdge: ViewModifier {
                     .shadow(color: Color(white: 35 / 255).opacity(0.04), radius: px(1), y: px(1))
                     .overlay {
                         RoundedRectangle(cornerRadius: px(10)).strokeBorder(ink.edgeRing, lineWidth: px(2)).padding(px(-2))
+                            .allowsHitTesting(false)
                     }
             }
         }

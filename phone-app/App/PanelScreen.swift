@@ -167,6 +167,14 @@ struct PanelScreen: View {
     @State private var selection: PanelPick?
     @State private var column: NavigationSplitViewColumn
     @State private var actions: PanelActions
+    private struct ListDraw {
+        let shown: PanelShown
+        let cannotReachMac: Bool
+        let now: Double
+    }
+    @State private var hold = PanelListHold<ListDraw>()
+    /// Only a Simulator capture supplies preloaded actions (for its toasts).
+    private let capturing: Bool
     @State private var findText = ""
     @State private var findChip = PanelFindChip.all
     /// The card whose tray is open, by session id: a sheet on iPhone, the detail column on iPad.
@@ -179,14 +187,15 @@ struct PanelScreen: View {
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     init(panel: PanelSession, onScanAgain: @escaping () -> Void, fixedNow: Double? = nil, initialPick: PanelPick? = nil,
-         initialTray: String? = nil, capturedSettings: PanelSettings? = nil, actions: PanelActions? = nil) {
+         initialTray: String? = nil, capturedSettings: PanelSettings? = nil, actions captureActions: PanelActions? = nil) {
         self.panel = panel
         self.onScanAgain = onScanAgain
         self.fixedNow = fixedNow
         self.capturedSettings = capturedSettings
         _selection = State(initialValue: initialPick)
         _column = State(initialValue: initialPick == nil ? .sidebar : .detail)
-        _actions = State(initialValue: actions ?? PanelActions(panel: panel))
+        capturing = captureActions != nil
+        _actions = State(initialValue: captureActions ?? PanelActions(panel: panel))
         _tray = State(initialValue: initialTray.map { PanelTrayPick(id: $0) })
         _settingsShown = State(initialValue: capturedSettings != nil)
     }
@@ -213,23 +222,47 @@ struct PanelScreen: View {
         let context = PanelContext(ink: PanelInk(palette: palette),
                                    settings: panel.frame?.cardSettings ?? .panelDefaults, now: now)
         return NavigationSplitView(preferredCompactColumn: $column) {
-            let buckets = panel.frame.map { PanelBuckets($0, now: now, text: findText, chip: findChip) }
+            let live = ListDraw(shown: panel.shown, cannotReachMac: panel.cannotReachMac, now: now)
+            // A lock or a rejected pairing discards the old frame even during a touch.
+            let held = hold.display(live, at: .now)
+            let list = panel.frame == nil && held.shown.frame != nil ? live : held
+            let frame = list.shown.frame
+            let buckets = frame.map { PanelBuckets($0, now: list.now, text: findText, chip: findChip) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: px(6)) {
-                    PanelStatus(panel: panel, onScanAgain: onScanAgain, ink: context.ink, showsPairing: true)
+                    PanelStatus(shown: list.shown, cannotReachMac: list.cannotReachMac, retry: panel.retry,
+                                onScanAgain: onScanAgain, ink: context.ink, showsPairing: true)
                         .padding(.horizontal, px(8))
                         .padding(.top, buckets == nil ? px(8) : px(2))
-                    if let frame = panel.frame, let buckets {
-                        PanelListRows(frame: frame, buckets: buckets, context: context,
-                                      selection: selection, tray: tray, pick: pick, open: open)
+                    if let frame, let buckets {
+                        let listContext = PanelContext(ink: context.ink, settings: frame.cardSettings ?? .panelDefaults,
+                                                       now: list.now)
+                        PanelListRows(frame: frame, buckets: buckets, context: listContext,
+                                      selection: selection, tray: tray, actions: capturing ? nil : actions,
+                                      pick: pick, open: open)
                             .padding(.horizontal, px(8))
                     }
                 }
                 .padding(.bottom, px(16))
+                .coordinateSpace(name: "panelListContent")
+                .background {
+                    PanelListTouches { down in
+                        if down { hold.begin(displaying: list, at: .now) }
+                        else { hold.end(at: .now) }
+                    }
+                }
+            }
+            .onChange(of: panel.frame == nil) { _, cleared in
+                if cleared { hold = PanelListHold() }
+            }
+            .task(id: hold.release) {
+                guard let release = hold.release else { return }
+                do { try await Task.sleep(until: release, clock: .continuous) } catch { return }
+                hold.expire(at: .now)
             }
             .background(context.ink.bg)
             // How many rows the frame read, for the UI tests: an identifier, which VoiceOver never reads out.
-            .accessibilityIdentifier("panel.list.rows.\(panel.frame.map { $0.groups.reduce(0) { $0 + $1.rows.count } } ?? 0)")
+            .accessibilityIdentifier("panel.list.rows.\(frame.map { $0.groups.reduce(0) { $0 + $1.rows.count } } ?? 0)")
             .navigationTitle("Sessions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -279,6 +312,7 @@ struct PanelScreen: View {
             .overlay(alignment: .bottom) { PanelToasts(actions: actions, ink: context.ink) }
             .presentationDragIndicator(.visible)
             .glassSheet()
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("tray")
     }
 
@@ -298,7 +332,8 @@ struct PanelScreen: View {
         Group {
             if let card = buckets?.card(id) {
                 let visible = panel.frame.map { PanelBuckets($0, now: context.now, text: findText, chip: findChip) }
-                PanelTray(card: card, context: context, actions: actions, isAgent: isAgent(id), links: links(card),
+                PanelTray(card: card, context: context, actions: actions, capturing: capturing,
+                          isAgent: isAgent(id), links: links(card),
                           neighbors: visible?.neighbors(of: id) ?? (nil, nil), onMove: open,
                           onClose: { tray = nil }, onQuestionEnded: inSheet ? { closeAfterAnswer(id) } : nil)
                     .id(id)
@@ -362,7 +397,9 @@ struct PanelScreen: View {
 
     @ViewBuilder private func detail(_ context: PanelContext) -> some View {
         if sizeClass == .regular, let tray {
-            trayMenu(tray.id, context, inSheet: false).background(context.ink.bg).accessibilityIdentifier("tray")
+            trayMenu(tray.id, context, inSheet: false).background(context.ink.bg)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("tray")
         } else {
             limitsDetail(context)
         }
@@ -387,7 +424,8 @@ struct PanelScreen: View {
     /// The list's status on a detail screen too: on iPhone the list is gone once a detail is pushed. Paired stays
     /// on the list alone, so its identifier names one element.
     private func detailStatus(_ ink: PanelInk) -> PanelStatus {
-        PanelStatus(panel: panel, onScanAgain: onScanAgain, ink: ink, showsPairing: false)
+        PanelStatus(shown: panel.shown, cannotReachMac: panel.cannotReachMac, retry: panel.retry,
+                    onScanAgain: onScanAgain, ink: ink, showsPairing: false)
     }
 
     private func unavailable(_ view: some View, _ ink: PanelInk) -> some View {
@@ -403,28 +441,30 @@ struct PanelScreen: View {
 /// Whether the pairing is proven, whether the frame is current, whether the Mac answers at all, and why a frame was
 /// refused: on the list, and on every screen pushed over it.
 struct PanelStatus: View {
-    let panel: PanelSession
+    let shown: PanelShown
+    let cannotReachMac: Bool
+    let retry: () -> Void
     let onScanAgain: () -> Void
     let ink: PanelInk
     let showsPairing: Bool
 
-    private var showsLine: Bool { showsPairing || panel.stale }
+    private var showsLine: Bool { showsPairing || shown.stale }
 
     var body: some View {
         if showsLine {
             HStack(spacing: px(6)) {
-                if showsPairing, panel.proven {
+                if showsPairing, shown.proven {
                     Text("Paired")
                         .panelFont(10, .semibold)
                         .foregroundStyle(ink.dim)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("pairing.outcome.paired")
-                } else if showsPairing, !panel.card.shown(cannotReachMac: panel.cannotReachMac) {
+                } else if showsPairing, !shown.card.shown(cannotReachMac: cannotReachMac) {
                     ProgressView().controlSize(.small)
                     Text("Checking pairing…").panelFont(10).foregroundStyle(ink.dim)
                 }
                 Spacer(minLength: 0)
-                if panel.stale {
+                if shown.stale {
                     Label("STALE", systemImage: "clock.badge.exclamationmark")
                         .panelFont(10, .semibold)
                         .foregroundStyle(ink.dim)
@@ -433,15 +473,15 @@ struct PanelStatus: View {
             }
             .padding(.horizontal, px(4))
         }
-        if panel.card.shown(cannotReachMac: panel.cannotReachMac) {
+        if shown.card.shown(cannotReachMac: cannotReachMac) {
             // No reading drops the pairing: Retry looks again now, and only Scan again removes it.
             VStack(alignment: .leading, spacing: 8) {
-                Text(panel.card.notAccepted?.message ?? "Can't reach your Mac")
+                Text(shown.card.notAccepted?.message ?? "Can't reach your Mac")
                     .font(.headline)
                     .foregroundStyle(ink.fg)
-                    .accessibilityIdentifier(panel.card.notAccepted == nil ? "panel.unreachable" : "panel.notAccepted")
+                    .accessibilityIdentifier(shown.card.notAccepted == nil ? "panel.unreachable" : "panel.notAccepted")
                 HStack(spacing: 8) {
-                    Button(action: panel.retry) {
+                    Button(action: retry) {
                         Text("Retry").frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.bordered)
@@ -457,7 +497,7 @@ struct PanelStatus: View {
             .background(ink.card, in: .rect(cornerRadius: px(8)))
             .modifier(PanelEdge(kind: .plain, ink: ink))
         }
-        ForEach([panel.snapshotNotice, panel.notice, panel.addressesNotice].compactMap { $0 }, id: \.self) { notice in
+        ForEach([shown.ageClock.refusal, shown.notice, shown.addressesNotice].compactMap { $0 }, id: \.self) { notice in
             Text(notice).font(.footnote).foregroundStyle(ink.dim).padding(.horizontal, px(4))
         }
     }
@@ -541,8 +581,10 @@ struct PanelListRows: View {
     let context: PanelContext
     var selection: PanelPick?
     var tray: PanelTrayPick?
+    var actions: PanelActions?
     var pick: (PanelPick) -> Void = { _ in }
-    var open: (String) -> Void = { _ in }
+    var open: ((String) -> Void)?
+    @State private var positions = PanelListPositions()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -582,12 +624,19 @@ struct PanelListRows: View {
                 .padding(.top, px(4))
                 .padding(.bottom, px(-1))
             ForEach(section.cards) { card in
-                Button { open(card.id) } label: {
-                    PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("panel.sessionCard")
+                PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id,
+                          actions: actions, open: open.map { show in { show(card.id) } })
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named("panelListContent")).minY
+                    } action: { top in
+                        positions.record(card.id, top: Double(top), at: .now)
+                    }
+                    .environment(\.panelCardSettled, { positions.settled(card.id, at: .now) })
             }
+        }
+        // Lazy rows can leave the viewport without leaving the list.
+        .onChange(of: Set(buckets.sections.flatMap { $0.cards.map(\.id) })) { _, sessions in
+            positions.keepOnly(sessions)
         }
     }
 }

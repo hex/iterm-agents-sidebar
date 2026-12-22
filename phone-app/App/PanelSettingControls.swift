@@ -144,10 +144,10 @@ struct PanelSettingTicks: View {
                     dragged = nil
                     grabbed = nil
                 }
-                .frame(width: thumb, height: 44)
+                .frame(width: thumb, height: panelSheetTarget)
                 .offset(x: width * scale.fraction(of: shown) - thumb / 2)
             }
-            .frame(width: width, height: 44)
+            .frame(width: width, height: panelSheetTarget)
             Text(figure(shown))
                 .panelFont(10, .semibold, mono: true)
                 .monospacedDigit()
@@ -276,7 +276,7 @@ struct PanelTextSizeStepper: View {
             step("+", "Larger text size", to: size.larger)
         }
         .background {
-            // The box is page.html's 26 high; each button's tap reaches 44.
+            // The box stays 26 high as on page.html. Each button keeps the full sheet tap target.
             RoundedRectangle(cornerRadius: px(7))
                 .fill(ink.fg.opacity(0.05))
                 .strokeBorder(ink.fg.opacity(0.16), lineWidth: 0.5)
@@ -291,7 +291,7 @@ struct PanelTextSizeStepper: View {
             Text(glyph)
                 .panelFont(13, .medium)
                 .foregroundStyle(ink.fg)
-                .frame(width: 44, height: 44)
+                .frame(width: panelSheetTarget, height: panelSheetTarget)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -326,7 +326,7 @@ struct PanelSettingMenu: View {
             .frame(height: px(24))
             .background(ink.fg.opacity(0.05), in: .rect(cornerRadius: px(7)))
             .overlay(RoundedRectangle(cornerRadius: px(7)).strokeBorder(ink.fg.opacity(0.16), lineWidth: 0.5))
-            .frame(minHeight: 44)
+            .frame(minHeight: panelSheetTarget)
             .contentShape(.rect)
         }
         .tint(ink.fg)

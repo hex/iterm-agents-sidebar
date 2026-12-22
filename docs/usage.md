@@ -769,10 +769,40 @@ veil of the list's background colour.
 You cannot tap the cards or read them with VoiceOver. The app keeps
 that snapshot in memory only. Before it has a list, it shows grey shapes.
 
-**Acting from the phone.** Tap a card to open its tray. On iPhone the sheet
-fits the message up to full height, then scrolls above the action bar. On
-iPad the same view opens in the right column. Use the up and down arrows
-to step through cards in list order with your search and filter applied.
+**Acting from the phone.** You can answer a question on the list card or
+in its tray. On the list, choose an answer under the session or teammate
+that asked. The tray stays closed and the iPad's right column stays on
+the session you were reading. If the Mac refuses the answer, a note on
+the list says why.
+
+While you touch or scroll the list and for one second after you lift
+your last finger, the list waits to show the newest update. You still
+see your own taps right away. For 700 milliseconds after a card appears
+or moves in the list, tapping an answer or checkbox on it does nothing.
+Scrolling alone doesn’t restart that wait. Tray answers stay available.
+
+If unsent text in Claude Code blocks an answer, Reply, command or keys,
+the note offers **Stash** on the list or in the sheet. Tap **Stash** to
+put the draft aside with Ctrl+S. The phone sends nothing else. Tap your
+answer or action again when you're ready. Your draft comes back after
+your next message. The sheet leaves the terminal closed. You can still
+tap **Open terminal** where available.
+
+The list shows answer rows for Claude Code and Codex. Tap anywhere else
+on the card to open its tray, including a teammate's name, a child line
+or an option you can only read. For omp, open the tray to see the options
+and answer in the pane on the Mac.
+
+VoiceOver reads the card and its child lines as one button that opens the
+tray. Each answer and checkbox has its own button. While an answer goes
+to the Mac, even after you tap **Retry**, the list and tray wait for the
+result before you can answer that session again.
+
+On iPhone the sheet grows to fit the message. Once it fills the screen,
+you can scroll the message while the actions stay in place. On iPad the
+tray opens beside the list.
+Use the up and down arrows to step through cards in list order with your
+search and filter applied.
 Each arrow dims at its end of the list. Tap the × to close.
 
 Under the session name, the tray shows the branch, model and context use
@@ -796,8 +826,8 @@ title's place under a line such as “Waiting · Claude asks”.
 - Tap **Reply** on the right to write a message across one or more lines.
   The up arrow turns orange when you enter text. It sends the text followed
   by Enter. The composer closes when the Mac accepts it. A refusal leaves
-  the text in place and shows the reason. If a draft blocks the reply and
-  the session has a tmux pane, the terminal opens over the composer.
+  the text in place and shows the reason. If a draft blocks the reply,
+  you can tap **Stash** without leaving the composer.
   Reply is disabled for blocked and exited agents.
 - Under **Ports**, **Open** opens a listener in the Mac's browser. Hold
   **Stop** to stop its process.
@@ -838,7 +868,9 @@ Mac takes them, and leave one only when they fail:
 | `Rebuild may have happened: The Mac did not reply before the connection deadline.` | No answer came that says what happened. Look at the Mac before you send it again |
 | `Close may have happened: phone access changed on the Mac.` | Mobile access changed on the Mac while the request was out, for example a Forget or a turn off. The Mac answers alike before and after the request starts, so look at the Mac first |
 
-A note other than an accepted one stays 12 seconds; tap a finished note to dismiss it.
+A note that offers **Stash** stays until you tap **Stash** or dismiss it.
+Other notes for refused or unconfirmed requests stay 12 seconds.
+Tap a finished note to dismiss it.
 At most three show at once, the newest last.
 
 The gear at the foot of the card list opens Settings. It shows every row of
@@ -1444,7 +1476,8 @@ moves; under Task first only the folds go. They come back once you answer.
 After a click, the card's buttons stay greyed until the daemon answers it, so a
 second click does nothing, and a set shows its next step only once the keys of
 this one are in the pane. When the daemon types nothing for a click, the card
-says why under it for four seconds: `not answered:` and the reason, such as
+shows `not answered:` and the reason for four seconds unless it offers Stash.
+For example, the card may say
 `another question stands now`, and its buttons come back on the step you
 clicked. When the question was already answered from a card, the phone's or
 another panel's, the card stays spent. When another card moved a set on, the
@@ -1500,17 +1533,36 @@ it checks prompts, phone photos count as unsent text like any other, so the
 Mac refuses a reply after them and the camera's **Send**.
 On the Mac, the pane comes forward when you answer from a card, press
 Cmd+Enter, choose a command or use a banner's button or Reply.
-On the phone, the card opens its terminal if the session runs in the Mac's
-tmux. Otherwise you see only the refusal.
+On the phone, the refusal offers **Stash** and leaves the terminal closed.
+Stash types Ctrl+S in that session. It sends no answer, reply or command.
+Tap the action again after the note says “Stashed.”
 An answer, reply or command from the phone leaves the Mac's focus alone.
 
 For a command, the Mac card shows `not sent: Claude Code holds this until
-its prompt's unsent text is sent, cleared or stashed (Ctrl+S)` for four seconds.
+its prompt's unsent text is sent, cleared or stashed (Ctrl+S)`.
 For an answer, the card says `not
 answered: Claude Code holds this until its prompt's unsent text is sent, cleared
-or stashed (Ctrl+S)`, and its buttons come back: send, clear or stash the text
-in the terminal, then click again. If you send the text while a question or
-permission prompt is open, Claude Code queues it. The card keeps showing the
+or stashed (Ctrl+S)`, and its buttons come back. You can send, clear or stash
+the text in the terminal.
+
+The line with **Stash** stays until the question closes or changes, the card
+changes state or another message replaces the line. For Reply or keys, only
+a state change or another message clears it. After you click Stash, the card
+shows the result for four seconds.
+
+On the Mac card, choose **Stash** beside the refusal to put the text or photos
+aside with Claude Code's Ctrl+S. **Choose your answer again.** Stash sends
+nothing. Answering the question leaves your draft stashed. It comes back
+after you send your next message.
+
+If the prompt is empty, the panel can't tell what it holds or the panel can't
+confirm Claude Code still has the pane, Stash types nothing.
+An earlier stash from the panel also stops a second one until your
+next message. The panel can't see a Ctrl+S you typed yourself. If you already
+stashed something by hand, another stash can replace it.
+
+If you send the text while a question or permission prompt is open, Claude
+Code queues it. The card keeps showing the
 prompt and stays blocked. If you dismiss a question or permission prompt
 with Esc, the card clears it about a second later, with Code Mode on or off.
 
@@ -1566,12 +1618,15 @@ instead: look at the pane before you send anything else there. After a banner's
 Reply, a new banner says `not answered:` and the same words, unless you are
 looking at that session.
 
-A card that asks holds still under the pointer. An update that would move it,
-a card above it growing or the order changing, waits until the pointer leaves
-the card, you answer the question, on the card or in the terminal, another
-question replaces it, or the panel goes out of sight. The card ignores a click on an
-answer, Yes or No in the 0.7 seconds after it moved, so the option that slid
-under the pointer is never the one that counts.
+The list holds still while you move the pointer over it and for one second
+after you stop. Press a mouse button on the list and it waits until one
+second after you release it.
+
+If the pointer rests on a card that asks a question, the list keeps waiting
+until the pointer leaves the card, you answer on the card or in the terminal,
+another question replaces it, or the panel goes out of sight. The card
+ignores clicks on answers, including Yes and No, for 0.7 seconds after it
+moves so you don’t pick an option that slid under the pointer.
 
 ## A narrow panel
 

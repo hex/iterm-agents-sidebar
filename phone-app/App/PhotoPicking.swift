@@ -116,7 +116,7 @@ private struct PhotoMenu: View {
             }
             Toggle("Full size", isOn: $fullSize)
                 .tint(Color.panelOrange)
-                .frame(minHeight: 44)
+                .frame(minHeight: panelSheetTarget)
             Text(fullSize ? "2,576 px, up to 3 MiB, for fine detail." : "Shrunk to 256 KiB at most.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(.bottom, 8)
@@ -134,7 +134,8 @@ private struct PhotoMenu: View {
         return Button {
             if let words { chose(source, fullSize ? .full : .fitted, words) }
         } label: {
-            Label(title, systemImage: symbol).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, minHeight: panelSheetTarget, alignment: .leading)
         }
         .tint(Color.panelOrange)
         .disabled(words == nil)

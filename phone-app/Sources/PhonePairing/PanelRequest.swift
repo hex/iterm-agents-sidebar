@@ -17,10 +17,16 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
     public let replyLimit: Duration
     private let answer: @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer
     private let isShot: Bool
+    private let actionSession: PanelSessionID?
+
+    public func stashTarget(for result: PanelResult<Answer>) -> PanelSessionID? {
+        guard case .refused(.draft) = result else { return nil }
+        return actionSession
+    }
 
     init(_ method: String, _ path: String, body: Data = Data(), contentType: String = "application/json",
          replyLimit: Duration = PanelReplyLimit.onTheLoop,
-         isShot: Bool = false,
+         isShot: Bool = false, actionSession: PanelSessionID? = nil,
          answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) {
         self.method = method
         self.path = path
@@ -29,6 +35,7 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
         self.replyLimit = replyLimit
         self.answer = answer
         self.isShot = isShot
+        self.actionSession = actionSession
     }
 
     /// The request's bytes for `candidate`; only the Host line differs from one candidate to the next.
@@ -200,6 +207,9 @@ extension PanelRequest where Answer == PanelDone {
     /// Reopens an exited agent's conversation where it ran.
     public static func resume(_ session: PanelSessionID) -> Self { action(session, "resume") }
 
+    /// Stashes the current draft without submitting it or replaying the refused action.
+    public static func stash(_ session: PanelSessionID) -> Self { action(session, "stash") }
+
     /// Types raw keys into the card's pane.
     public static func send(_ session: PanelSessionID, keys: String) -> Self { action(session, "send", text: keys) }
 
@@ -240,7 +250,7 @@ extension PanelRequest where Answer == PanelDone {
     private static func action(_ session: PanelSessionID, _ verb: String, text: String? = nil) -> Self {
         var fields: [String: JSONBody] = ["session_id": .text(session.text), "verb": .text(verb)]
         fields["text"] = text.map(JSONBody.text)
-        return post("/action", fields)
+        return PanelRequest("POST", "/action", body: Data(jsonText(fields).utf8), actionSession: session, answer: done)
     }
 
     /// Takes the release the panel offers: pulls it, runs install.sh and restarts the daemon.

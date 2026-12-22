@@ -25,7 +25,7 @@ struct PanelHistoryView: View {
                             }
                             .font(.footnote).foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: panelSheetTarget, alignment: .leading)
                         .contentShape(.rect)
                     }
                     .accessibilityHint("Opens it again in a new tab on the Mac.")
@@ -33,7 +33,7 @@ struct PanelHistoryView: View {
                 }
             } else if failed {
                 Text("The phone could not read the Mac's History.").foregroundStyle(.secondary)
-                Button("Read it again", action: load).frame(minHeight: 44)
+                panelSheetButton("Read it again", action: load)
             } else {
                 HStack(spacing: 10) {
                     ProgressView()

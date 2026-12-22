@@ -2,6 +2,18 @@
 // ABOUTME: and for a sheet's own background.
 import SwiftUI
 
+/// iOS 27 scales a height-detent sheet from 402 pt to 386 pt on iPhone 17 Pro.
+/// At that scale a 46 pt target measures 44.2 pt on screen.
+let panelSheetTarget: CGFloat = 46
+
+/// Size the label so the whole frame accepts taps.
+@MainActor
+func panelSheetButton(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title).frame(minWidth: panelSheetTarget, minHeight: panelSheetTarget).contentShape(.rect)
+    }
+}
+
 /// A surface of glass in `shape`: iOS 26's Liquid Glass, or the regular material before it.
 struct Glass<S: Shape>: ViewModifier {
     let shape: S

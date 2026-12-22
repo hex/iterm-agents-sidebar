@@ -104,7 +104,8 @@ struct PanelToast: Identifiable, Equatable {
     /// The card's name, or the screen the request came from.
     let subject: String
     /// The request's own words, while it is out.
-    let action: String
+    var action: String
+    var stashTarget: PanelSessionID?
     /// Nil while the request is out.
     var outcome: PanelOutcome?
     /// A photo's share of its request written, in percent, while it is out; nil for every other request.
@@ -118,7 +119,7 @@ struct PanelToast: Identifiable, Equatable {
     }
 
     static func == (lhs: PanelToast, rhs: PanelToast) -> Bool {
-        lhs.id == rhs.id && lhs.outcome == rhs.outcome && lhs.progress == rhs.progress
+        lhs.id == rhs.id && lhs.outcome == rhs.outcome && lhs.progress == rhs.progress && lhs.stashTarget == rhs.stashTarget
     }
 }
 
@@ -158,7 +159,21 @@ final class PanelActions {
     /// What this phone answered on each card, by session id, so the rows it spent stay spent.
     private(set) var marks: [String: PanelAnswerMark] = [:]
     /// The cards with an answer out, by session id: their rows wait for it.
-    private(set) var answering: Set<String> = []
+    private(set) var answering: [String: PanelAnswerMark] = [:]
+    /// The list and the tray tick the same step, even when both are visible on iPad.
+    private var selections: [String: (asked: PanelAsked, ticks: Set<Int>)] = [:]
+
+    func ticks(for session: String, asked: PanelAsked) -> Set<Int> {
+        guard let selection = selections[session], selection.asked == asked else { return [] }
+        return selection.ticks
+    }
+
+    func toggle(_ number: Int, for session: String, asked: PanelAsked) {
+        guard answering[session] == nil else { return }
+        var ticks = ticks(for: session, asked: asked)
+        ticks.formSymmetricDifference([number])
+        selections[session] = (asked, ticks)
+    }
     /// Each card's context read, by session id, from its start to the breakdown the Mac answered.
     private(set) var contexts: [String: PanelContextReading] = [:]
     @ObservationIgnored private let panel: PanelSession
@@ -167,7 +182,11 @@ final class PanelActions {
     var cameraRows: [PanelRow] { panel.frame?.groups.first { $0.name == "AGENTS" }?.rows ?? [] }
     @ObservationIgnored private var nextID = 0
     /// What sends a toast's request again, for the toasts whose request never reached the Mac.
-    @ObservationIgnored private var resends: [Int: () -> Void] = [:]
+    private struct Resend {
+        var answerSession: String?
+        let run: () -> Void
+    }
+    @ObservationIgnored private var resends: [Int: Resend] = [:]
 
     init(panel: PanelSession) {
         self.panel = panel
@@ -192,12 +211,12 @@ final class PanelActions {
     func send<Answer: Sendable>(_ request: PanelRequest<Answer>, subject: String, action: String,
                                 quietWhenAccepted: Bool = false, heldToConfirm: Bool = false,
                                 accepted: ((Answer) -> PanelOutcome)? = nil,
-                                countsBytes: Bool = false, received: @escaping (PanelResult<Answer>) -> Void = { _ in },
+                                countsBytes: Bool = false,
                                 answered: @escaping (Answer) -> Void = { _ in }, ended: @escaping () -> Void = {}) {
         let id = toast(subject: subject, action: action, progress: countsBytes ? 0 : nil)
         deliver(request, toast: id, subject: subject, action: action, quietWhenAccepted: quietWhenAccepted,
                 heldToConfirm: heldToConfirm, accepted: accepted, countsBytes: countsBytes, answered: answered,
-                ended: ended, received: received)
+                ended: ended)
     }
 
     /// Encodes the photo the owner picked off the main actor at `size` and sends it to `session`, whose Mac puts it into
@@ -308,7 +327,8 @@ final class PanelActions {
             } else {
                 shot.send = .ready
                 let id = toast(subject: shot.subject, action: "Send", progress: nil)
-                settle(id, .of(result ?? .noAnswer("The connection closed before the Mac replied."), action: "Send"))
+                let reply = result ?? .noAnswer("The connection closed before the Mac replied.")
+                settle(id, .of(reply, action: "Send"), stashTarget: request.stashTarget(for: reply))
             }
         }
     }
@@ -339,7 +359,7 @@ final class PanelActions {
                                            action: String, quietWhenAccepted: Bool, heldToConfirm: Bool,
                                            accepted: ((Answer) -> PanelOutcome)?, countsBytes: Bool,
                                            answered: @escaping (Answer) -> Void, ended: @escaping () -> Void,
-                                           received: @escaping (PanelResult<Answer>) -> Void = { _ in }) {
+                                           retryAnswer: Resend? = nil) {
         if countsBytes { photoInFlight = id }
         let written = countsBytes ? photoProgress(id) : nil
         Task { [weak self] in
@@ -354,39 +374,43 @@ final class PanelActions {
                 ended()
                 return
             }
-            received(result)
             if case let .answered(answer) = result { answered(answer) }
             ended()
             let read = PanelOutcome.of(result, action: action)
             var outcome = heldToConfirm ? read.held(action) : read
             if let accepted, case let .answered(answer) = result { outcome = accepted(answer) }
             if outcome.kind == .notSent && !heldToConfirm {
-                resends[id] = { [weak self] in
+                resends[id] = retryAnswer ?? Resend { [weak self] in
                     self?.send(request, subject: subject, action: action, quietWhenAccepted: quietWhenAccepted,
-                               accepted: accepted, countsBytes: countsBytes, received: received, answered: answered, ended: ended)
+                               accepted: accepted, countsBytes: countsBytes, answered: answered, ended: ended)
                 }
             }
             if quietWhenAccepted && outcome.kind == .accepted {
                 dismiss(id)
             } else {
-                settle(id, outcome)
+                settle(id, outcome, stashTarget: request.stashTarget(for: result))
             }
         }
     }
 
     /// Sends an answer to the question on `session`'s card: its rows wait while it is out, and the Mac's answer
-    /// spends them (`mark`), so a set moves to its next step, then runs `taken`. A draft opens the card's
-    /// terminal when it has one. No refusal spends the answer.
+    /// spends them (`mark`), so a set moves to its next step, then runs `taken`. No refusal spends the answer.
     func answer(_ request: PanelRequest<PanelDone>, session: String, subject: String, words: String,
-                mark: PanelAnswerMark, taken: (() -> Void)?, received: @escaping (PanelResult<PanelDone>) -> Void) {
-        answering.insert(session)
-        send(request, subject: subject, action: words,
-             received: received,
-             answered: { [weak self] _ in
-                 self?.marks[session] = mark
-                 taken?()
-             },
-             ended: { [weak self] in self?.answering.remove(session) })
+                mark: PanelAnswerMark, taken: (() -> Void)?) {
+        guard answering[session] == nil else { return }
+        answering[session] = mark
+        let retry = Resend(answerSession: session) { [weak self] in
+            self?.answer(request, session: session, subject: subject, words: words, mark: mark, taken: taken)
+        }
+        let id = toast(subject: subject, action: words, progress: nil)
+        deliver(request, toast: id, subject: subject, action: words, quietWhenAccepted: false,
+                heldToConfirm: false, accepted: nil, countsBytes: false,
+                answered: { [weak self] _ in
+                    self?.marks[session] = mark
+                    taken?()
+                },
+                ended: { [weak self] in self?.answering[session] = nil },
+                retryAnswer: retry)
     }
 
     /// A terminal on `pane`, for the card named `label`, opened through the panel's look for the Mac.
@@ -409,15 +433,28 @@ final class PanelActions {
              })
     }
 
+    func stash(_ toast: PanelToast) {
+        guard let index = toasts.firstIndex(where: { $0.id == toast.id }),
+              let session = toasts[index].stashTarget, toasts[index].outcome != nil else { return }
+        toasts[index].outcome = nil
+        toasts[index].action = "Stash"
+        deliver(.stash(session), toast: toast.id, subject: toast.subject, action: "Stash",
+                quietWhenAccepted: false, heldToConfirm: false,
+                accepted: { _ in PanelOutcome(kind: .accepted, text: "Stashed. Your text comes back after your next message.") },
+                countsBytes: false, answered: { _ in }, ended: {})
+    }
+
     func canRetry(_ toast: PanelToast) -> Bool {
-        resends[toast.id] != nil && (toast.action != Self.photoAction || !uploading)
+        guard let resend = resends[toast.id] else { return false }
+        if let session = resend.answerSession { return answering[session] == nil }
+        return toast.action != Self.photoAction || !uploading
     }
 
     /// Sends a toast's request again, as a new toast; the old one goes.
     func retry(_ toast: PanelToast) {
         guard canRetry(toast), let resend = resends[toast.id] else { return }
         dismiss(toast.id)
-        resend()
+        resend.run()
     }
 
     func dismiss(_ id: Int) {
@@ -431,13 +468,15 @@ final class PanelActions {
         toasts[index].progress = percent
     }
 
-    private func settle(_ id: Int, _ outcome: PanelOutcome) {
+    private func settle(_ id: Int, _ outcome: PanelOutcome, stashTarget: PanelSessionID? = nil) {
         if photoInFlight == id { photoInFlight = nil }
         guard let index = toasts.firstIndex(where: { $0.id == id }) else { return }
+        toasts[index].stashTarget = stashTarget
         toasts[index].outcome = outcome
         toasts[index].progress = nil
         let toast = toasts[index]
         AccessibilityNotification.Announcement("\(toast.subject): \(outcome.text)").post()
+        guard stashTarget == nil else { return }
         Task { [weak self] in
             try? await Task.sleep(for: Self.shownFor(outcome.kind))
             self?.dismiss(id)
@@ -448,7 +487,7 @@ final class PanelActions {
     /// A capture's toast, shown as a request's would be, staying until the capture ends.
     func show(_ toast: PanelToast, retry: Bool) {
         toasts.append(toast)
-        if retry { resends[toast.id] = {} }
+        if retry { resends[toast.id] = Resend {} }
     }
     #endif
 }

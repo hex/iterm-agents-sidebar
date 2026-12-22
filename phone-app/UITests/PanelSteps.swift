@@ -14,6 +14,64 @@ extension XCTestCase {
         try await until("the tray of \(name)", upTo: .seconds(10)) { tray.exists }
     }
 
+    struct PanelStop: Decodable {
+        let identifier: String?
+        let label: String
+        let frame: CGRect
+    }
+
+    /// The named card must carry the words itself. A missing card or a visible background opener
+    /// invalidates the walk, so stop the test before checking for another reading.
+    @MainActor
+    func onlyCardReads(_ words: String, on name: String, in app: XCUIApplication) throws -> Bool {
+        let probe = app.descendants(matching: .any).matching(identifier: "test.panelStops").firstMatch
+        let value = try XCTUnwrap(probe.value as? String, "Missing accessibility probe for \(name)")
+        let stops = try JSONDecoder().decode([PanelStop].self, from: Data(value.utf8))
+        func calibrationFailure(_ reason: String) -> StepFailed {
+            let lines = stops.map { stop in
+                let identifier = stop.identifier?.debugDescription ?? "nil"
+                return "identifier=\(identifier) label=\(stop.label.debugDescription) frame=\(stop.frame)"
+            }
+            return StepFailed(description: (["\(reason) (\(stops.count) stops)"] + lines).joined(separator: "\n"))
+        }
+        guard let card = stops.firstIndex(where: {
+            $0.identifier == "panel.sessionCard" && $0.label.hasPrefix(name + ", ")
+        }) else {
+            throw calibrationFailure("Accessibility probe missed \(name)'s card")
+        }
+        let frame = stops[card].frame
+        guard !frame.isEmpty else { throw calibrationFailure("Empty accessibility frame for \(name)") }
+        // The name button can be shorter than the full-card opener. Allow a point of rounding.
+        if stops.contains(where: {
+            $0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                $0.frame.insetBy(dx: -1, dy: -1).contains(frame)
+        }) {
+            throw calibrationFailure("Accessibility probe includes the hidden opener for \(name)")
+        }
+        return stops[card].label.contains(words) && !stops.indices.contains {
+            $0 != card && stops[$0].label.contains(words)
+        }
+    }
+
+    /// Taps `row` in a capture, which draws its rows without a sender, and fails if the tap sent anything: a sent
+    /// answer raises a toast (one the Mac cannot take fails at once) or reads Sending, a sent tick changes its tick,
+    /// and an answer that ends the question closes its sheet.
+    @MainActor
+    func tapSendsNothing(_ row: XCUIElement, in name: String, app: XCUIApplication) {
+        let label = row.label
+        let value = row.value as? String ?? ""
+        let ticked = row.isSelected
+        let toasts = { app.staticTexts.matching(identifier: "toast.text").allElementsBoundByIndex.map(\.label) }
+        let shown = toasts()
+        row.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(toasts(), shown, "\(name): a tap on \(label) raised a toast")
+        XCTAssertTrue(row.exists, "\(name): a tap on \(label) closed its sheet")
+        guard row.exists else { return }
+        XCTAssertEqual(row.value as? String ?? "", value, "\(name): a tap on \(label) sent it")
+        XCTAssertEqual(row.isSelected, ticked, "\(name): a tap on \(label) changed its tick")
+    }
+
     /// Swipes the tray down until it leaves, so the next tap lands on the panel beneath: a tray scrolled through its
     /// content takes its first swipes back to the top.
     @MainActor

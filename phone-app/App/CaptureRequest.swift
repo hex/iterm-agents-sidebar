@@ -16,7 +16,7 @@ struct CaptureRequest {
     let tray: String?
     /// The Mac's answer to GET /settings, which opens the settings sheet at launch.
     let settings: PanelSettings?
-    /// A toast as a request's outcome draws it: sending, accepted, declined, notSent, noAnswer or unexpected.
+    /// A toast as a request's outcome draws it: sending, accepted, declined, draft, notSent, noAnswer or unexpected.
     let toast: String?
     /// The destructive tile drawn held, by its title.
     let hold: String?
@@ -85,6 +85,9 @@ struct CaptureRequest {
         let action = "/compact"
         return switch name {
         case "accepted": PanelOutcome.of(PanelResult.answered(PanelDone()), action: action)
+        case "draft":
+            PanelOutcome.of(PanelResult<PanelDone>.refused(.draft(
+                "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)")), action: action)
         case "declined":
             PanelOutcome.of(PanelResult<PanelDone>.refused(.declined("cache is waiting on you")), action: action)
         case "notSent":

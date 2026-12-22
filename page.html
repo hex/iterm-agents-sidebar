@@ -1417,13 +1417,18 @@
     display: flex; gap: 5px; min-width: 0; margin: 0 10px 7px; padding-top: 6px;
     border-top: 1px dotted var(--card-border);
   }
-  li.line.card > .cmd-chips > .cmd-chip {
+  li.line.card > .cmd-chips > .cmd-chip, .refusal > .stash {
     flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: 500 11px/normal ui-monospace, Menlo, monospace; letter-spacing: -.01em;
     color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent);
     border: 0; border-radius: 6px; padding: 3px 7px;
   }
-  li.line.card > .cmd-chips > .cmd-chip:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+  li.line.card > .cmd-chips > .cmd-chip:hover, .refusal > .stash:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--fg) 12%, transparent);
+  }
+  .refusal > .stash { margin-left: 5px; min-height: 24px; vertical-align: middle; font-family: -apple-system, sans-serif; }
+  .refusal > .stash:disabled { opacity: .5; }
+  .refusal > .stash:focus-visible { outline: 1px solid var(--hot); outline-offset: 1px; }
   li.line.card > .cmd-chips > .cmd-chip.more { flex: none; color: var(--dim); font-family: -apple-system, sans-serif; }
   li.line.card > .resume:disabled { opacity: .5; }
   /* Why a command from the menu was not typed, under the card it was meant
@@ -3543,11 +3548,11 @@ function act(sessionId, verb, text, click) {
   const own = () => answering.get(sessionId) === click;
   // An answer's line is its question's, and goes when another stands (forgetQuestionsGone); a send's is the
   // session's, as a refused prompt's is.
-  const say = line => {
-    refusedPrompts.set(sessionId, {text: line, until: Date.now() + REFUSAL_SHOWN_MS,
+  const say = (line, draft = false) => {
+    refusedPrompts.set(sessionId, {text: line, until: draft ? Infinity : Date.now() + REFUSAL_SHOWN_MS, draft,
                                    ...(click ? {question: click.question} : {})});
     render(LATEST, false, true);
-    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+    if (!draft) setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
   };
   fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
     method: "POST",
@@ -3561,7 +3566,8 @@ function act(sessionId, verb, text, click) {
       }
       if (r.ok) return;
       const why = reply.error || `the daemon answered ${r.status}`;
-      say(r.status === 409 ? `not answered: ${why}` : `answer unconfirmed: ${why}`);
+      say(r.status === 409 ? `not answered: ${why}` : `answer unconfirmed: ${why}`,
+          r.status === 409 && reply.code === "draft");
     });
   }, err => {
     if (verb !== "answer") return console.log("sidebar: action failed", err);
@@ -3601,7 +3607,8 @@ function questionOf(asked) {
 // What the card keeps for a question that no longer stands on `row`. A closed question's counts and ticks, so the
 // same words asked again are a new question with live buttons, as the daemon also treats them. Once the question
 // closes or another stands, the old one's answer in flight, whose late reply then settles and says nothing, and its
-// answer's line. A refused prompt's line is about the session, not a question, and stays.
+// answer's line. A Stash offer also belongs to the state in which it first appeared, even for keys or a prompt
+// with no question of their own.
 function forgetQuestionsGone(row) {
   const sessionId = row.session_id;
   const standing = row.question ? questionOf(row.question) : undefined;
@@ -3611,10 +3618,14 @@ function forgetQuestionsGone(row) {
   }
   if (answering.has(sessionId) && answering.get(sessionId).question !== standing) answering.delete(sessionId);
   const line = refusedPrompts.get(sessionId);
-  if (line && "question" in line && line.question !== standing) refusedPrompts.delete(sessionId);
+  if (!line) return;
+  if (line.draft && !("state" in line)) line.state = row.state;
+  if (("question" in line && line.question !== standing) || (line.draft && line.state !== row.state)) {
+    refusedPrompts.delete(sessionId);
+  }
 }
 
-// A prompt the daemon refused, by session id: {text, until}. Kept apart from
+// A refusal by session id: {text, until}, with draft and stashing for the Stash button. Kept apart from
 // the snapshot, which repaints the card every two seconds.
 const refusedPrompts = new Map();
 const REFUSAL_SHOWN_MS = 4000;
@@ -3630,7 +3641,7 @@ function prompt(sessionId, text) {
   // Now: the daemon refuses while the session waits on you, which is when the pointer holds its card.
   const shown = () => {
     render(LATEST, false, true);
-    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+    if (!refusedPrompts.get(sessionId)?.draft) setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
     return false;
   };
   return fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
@@ -3655,7 +3666,11 @@ function prompt(sessionId, text) {
         refusedPrompts.set(sessionId, {text: `prompt unconfirmed: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
         return shown();
       }
-      refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
+      if (reply.code === "draft") {
+        refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Infinity, draft: true});
+      } else {
+        refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
+      }
       return shown();
     })
     .catch(err => {
@@ -3679,7 +3694,34 @@ function refusalLine(sessionId) {
     refusedPrompts.delete(sessionId);
     return null;
   }
-  return statusLine("", refusal.text);
+  const line = statusLine("", refusal.text);
+  if (!refusal.draft) return line;
+  const stash = Object.assign(document.createElement("button"),
+                              {type: "button", className: "stash", textContent: "Stash", disabled: !!refusal.stashing});
+  stash.setAttribute("aria-label", "Stash unsent text");
+  on(stash, "click", async (event, self) => {
+    event.stopPropagation();
+    if (refusal.stashing || refusedPrompts.get(sessionId) !== refusal) return;
+    self.disabled = refusal.stashing = true;
+    let text;
+    try {
+      const response = await fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
+        method: "POST", body: JSON.stringify({session_id: sessionId, verb: "stash"}),
+      });
+      text = response.ok ? "Stashed. Your text comes back after your next message."
+                         : (await response.json()).error || `the daemon answered ${response.status}`;
+    } catch (error) {
+      text = `stash unconfirmed: ${error.message || error}; look at the pane`;
+    }
+    // A replacement question or a later refusal owns its own line.
+    if (refusedPrompts.get(sessionId) !== refusal) return;
+    refusedPrompts.set(sessionId, {text, until: Date.now() + REFUSAL_SHOWN_MS,
+                                   ...("question" in refusal ? {question: refusal.question} : {})});
+    render(LATEST, false, true);
+    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+  });
+  line.append(stash);
+  return line;
 }
 
 // A remote card that waits on you with no question the panel could carry: the pane has it.
@@ -4923,14 +4965,45 @@ function questionUnderPointer() {
   return document.elementFromPoint(lastPointer.x, lastPointer.y)?.closest(OPEN_QUESTION) || null;
 }
 
-// Whether painting a frame waits. Only while the panel is in sight, and
-// only while that frame still asks, on the card under the pointer, a question
-// the card shows: its own, or at compact width a teammate's. Answered
-// anywhere, or replaced by another, there is nothing left to aim at. That
-// bound matters because :hover can outlive the pointer in the Toolbelt, which
-// often sends nothing when it leaves for the terminal.
+// A redraw can send mouseover and the Toolbelt can keep :hover after the
+// pointer leaves. Neither says the pointer is moving over the list.
+const LIST_HOLD_MS = 1000;
+const listButtons = new Set();
+let listButtonTimer = null;
+let listHoldUntil = 0;
+let listHoldTimer = null;
+
+// A release over the terminal may never reach the panel. Only a press
+// or actual movement renews the wait, never a redraw's mouseover.
+function renewListButtonHold() {
+  clearTimeout(listButtonTimer);
+  if (!listButtons.size) return;
+  listButtonTimer = setTimeout(() => {
+    listButtons.clear();
+    releaseHeldFrame();
+  }, HOLD_MAX_MS);
+}
+
+function listHoldsBack() {
+  if (listButtons.size) return true;
+  const remaining = listHoldUntil - performance.now();
+  if (remaining <= 0) return false;
+  // Only a waiting paint needs a timer. Another move can extend the wait.
+  if (listHoldTimer === null) {
+    listHoldTimer = setTimeout(() => {
+      listHoldTimer = null;
+      releaseHeldFrame();
+    }, Math.ceil(remaining));
+  }
+  return true;
+}
+
+// Once the list settles, a resting pointer holds only the same question,
+// the card's own or at compact width a teammate's. Answered anywhere or
+// replaced by another, there is nothing left to aim at.
 function holdsBack(snapshot) {
   if (document.hidden) return false;
+  if (listHoldsBack()) return true;
   const shown = [...(questionUnderPointer()?.querySelectorAll(":scope > button.row") || [])].map(b => b._row);
   const rows = (snapshot.groups || []).flatMap(g => g.rows || []);
   return shown.some(was => {
@@ -4955,9 +5028,34 @@ function releaseHeldFrame() {
 for (const type of ["mousemove", "mouseover"]) {
   document.addEventListener(type, event => {
     lastPointer = {x: event.clientX, y: event.clientY, at: performance.now()};
+    if (type === "mousemove") {
+      if (listButtons.size) {
+        if (event.buttons === 0) listButtons.clear();
+        renewListButtonHold();
+      }
+      if (event.target.closest?.("#groups")) listHoldUntil = lastPointer.at + LIST_HOLD_MS;
+    }
     releaseHeldFrame();
   }, true);
 }
+document.addEventListener("mousedown", event => {
+  if (event.target.closest?.("#groups")) listButtons.add(event.button);
+  if (listButtons.size) renewListButtonHold();
+}, true);
+document.addEventListener("mouseup", event => {
+  if (!listButtons.delete(event.button)) return;
+  if (!listButtons.size) clearTimeout(listButtonTimer);
+  listHoldUntil = performance.now() + LIST_HOLD_MS;
+  releaseHeldFrame();
+}, true);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    listButtons.clear();
+    clearTimeout(listButtonTimer);
+    listHoldUntil = 0;
+    releaseHeldFrame();
+  }
+});
 // Leaving the panel often sends nothing at all, so the hold is also
 // re-asked on a timer, which lets HOLD_MAX_MS end it.
 document.documentElement.addEventListener("mouseleave", () => { lastPointer = null; releaseHeldFrame(); });

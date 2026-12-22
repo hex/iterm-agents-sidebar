@@ -126,6 +126,8 @@ VERBS = ("focus", "send", "close",
          # reopen an exited agent's conversation where it died; the daemon
          # builds the command, the page sends no text.
          "resume",
+         # Put aside a Claude Code draft with Ctrl+S. The answer takes another click.
+         "stash",
          # pick an option of a standing AskUserQuestion; the daemon checks
          # the question and types only the keys that pick it.
          "answer")
@@ -606,7 +608,8 @@ GATE_KEYS = {None: {"yes": "1", "no": "\x1b"}, "claude": {"yes": "1", "no": "\x1
 #: The kinds of answer refusal, each a 409's "code", which a client acts on: its "error" words are for people.
 ANSWER_REFUSALS = ("malformed", "not_on_card", "no_question", "no_gate", "no_gate_id", "not_yes_or_no", "replaced",
                    "answered", "wrong_step", "not_an_option", "remote_pane", "tmux_synchronized", "tmux_unread",
-                   "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered", "takes_no_prompt")
+                   "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered", "takes_no_prompt",
+                   "not_claude", "nothing_to_stash", "stash_held")
 
 
 @dataclass(frozen=True)
@@ -780,6 +783,11 @@ def answer_click(text, standing, answered, provider=None):
     return at_step(questions, typed) + keys if measured else keys
 
 
+def agent_row(snapshot, session_id):
+    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
+    return find_row(agents, session_id)
+
+
 def prompt_refusal_in(snapshot, session_id):
     """prompt_refusal for that session's row in `snapshot`.
 
@@ -787,8 +795,7 @@ def prompt_refusal_in(snapshot, session_id):
     plain shell -- one whose agent exited cleanly lands there with no state,
     so prompt_refusal alone would let the shell run the text.
     """
-    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
-    row = find_row(agents, session_id)
+    row = agent_row(snapshot, session_id)
     if row is None and find_row(snapshot, session_id) is not None:
         return "no agent runs there"
     return prompt_refusal(row)
@@ -802,8 +809,7 @@ def photo_refusal_in(snapshot, session_id):
     reaches Claude Code alone. Past those, a photo is a prompt's start and
     takes prompt_refusal's rules.
     """
-    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
-    row = find_row(agents, session_id)
+    row = agent_row(snapshot, session_id)
     if row is None:
         return "no agent runs there"
     if row.get("host"):
@@ -3833,21 +3839,23 @@ def read_editor_mode(path):
     return mode if isinstance(mode, str) else None
 
 
-def stroke_refusal(raw, tty, listing, editor_mode):
+def stroke_refusal(raw, tty, listing, editor_mode, *, stash=False):
     """A Claude session's claudeState, its terminal's processes and Claude Code's editor mode (read_editor_mode), all
     read right before a stroke -> why nothing may be typed now, or None. It types only on evidence: the agent's pid
     read from `raw`, listed in `listing` (ps of `tty`) on that terminal running Claude Code, in its foreground
-    process group, and its prompt out of vim NORMAL mode. A question or a permission prompt up, an exited agent, a
+    process group, and its prompt out of vim NORMAL mode. A waiting question (except for Stash), an exited agent, a
     fact missing (no state, no terminal, a ps that read nothing, the pid not on that terminal, its start), a pid
     another program now holds, another program in front, or a prompt in vim NORMAL mode by its statusline's latest
     payload each refuse. The agent's start comes from `listing`, as read_status takes it, so an agent started since
     the last rebuild is judged by its own payload. A payload that names no mode (none of the agent's own process, or
     vim mode off when it rendered) leaves it to `editor_mode`: vim, or settings that could not be read, refuse."""
     state = parse_state(raw)
-    if state == "blocked":
+    if state == "blocked" and not stash:
         return "it is waiting on you"
     if state == "exited":
         return "the agent has exited"
+    if stash and state in (None, "unknown"):
+        return "the agent's state could not be read"
     pid = parse_pid(raw)
     if pid is None:
         return "the agent's state could not be read"
@@ -4296,6 +4304,7 @@ class Landed:
         self.count = 0
         self.refused = None
         self.unanswered = False
+        self.last_write = None
 
     def shortfall(self, total, malformed=None):
         """Why not all `total` strokes are known to be in the pane once type_keys has ended, or None when they are.
@@ -4322,6 +4331,7 @@ class Replied:
         self.connection, self.landed = connection, landed
 
     async def async_send_message(self, request):
+        self.landed.last_write = time.time()
         self.landed.unanswered = True
         await self.connection.async_send_message(request)
 
@@ -4699,20 +4709,20 @@ class Sidebar:
                 return self._json(409, {"error": refusal})
 
         action = self._effect(asker, self.action_fn, session_id, verb, text, asker)
-        if verb in ("answer", "prompt", "send"):
+        if verb in ("answer", "prompt", "send", "stash"):
             # Server.answer waits on the typing loop, so whatever refuses the keys, act's checks or type_keys, reaches
             # the caller.
             return self._answered(action, asker, verb)
         return self._json(200, {"ok": True})
 
     async def _answered(self, answering, asker, verb):
-        """Wait for the dispatched act that types an answer, a new prompt or raw keys.
+        """Wait for the dispatched act that types an answer, a stash, a new prompt or raw keys.
 
         None gives 200. AnswerRefused gives 409 with the reason and key count so the page can offer a click
         that typed nothing again, or 503 if the asking phone lost admission. A typing error gives 500.
         After ANSWER_SECONDS, return 504 and let the typing finish to avoid leaving partial input in the pane.
         The timeout and failure messages call a raw send an answer."""
-        noun = "prompt" if verb == "prompt" else "answer"
+        noun = verb if verb in ("prompt", "stash") else "answer"
         try:
             refusal = await asyncio.wait_for(asyncio.shield(answering), ANSWER_SECONDS)
         except asyncio.TimeoutError:
@@ -6167,6 +6177,8 @@ class Bridge:
         self.resuming = {}
         #: session id -> the question last answered from its card.
         self.answered = {}
+        #: Session -> time Ctrl+S went out, at the hook's turn_started resolution.
+        self.stashed = {}
         #: session id -> the lock that its card's answers, prompts, keys sent and phone photos take, so they type one at a
         #: time (answer_from_card).
         self.answer_locks = {}
@@ -6807,7 +6819,7 @@ class Bridge:
             raise TmuxUnread(f"tmux connection {seat.connection_id!r} did not answer: {error!r}") from error
         return parse_synchronized(answer, f"%{seat.pane}")
 
-    async def type_keys(self, session, session_id, strokes, asker, pause=0, landed=None):
+    async def type_keys(self, session, session_id, strokes, asker, pause=0, landed=None, *, before_write=None):
         """Type into a pane -> how many of the strokes landed: all of them, or fewer once a phone caller loses
         admission between two; or AnswerRefused, with none typed, when a remote pane's rule (typing_refusal) or
         tmux (tmux_refusal) refuses them. `landed`, when given, counts them as they go out, for a caller whose task
@@ -6820,6 +6832,11 @@ class Bridge:
         if refusal:
             self.log("typing refused", session_id[:8], refusal.reason)
             return refusal
+        # A tmux read can take long enough for the box to empty. Ctrl+S would restore a stash there.
+        if before_write:
+            refusal = await before_write()
+            if refusal:
+                return refusal
         for index, stroke in enumerate(strokes):
             if not asker.admits():
                 self.log(f"phone typing stopped {session_id[:8]} after {index} of {len(strokes)} keys")
@@ -6850,8 +6867,9 @@ class Bridge:
                 await asyncio.sleep(pause)
         return len(strokes)
 
-    async def pane_refusal(self, session, session_id, *, terminal_changed="its terminal changed", require_idle=False):
-        """A refusal (status, reason) for a phone's photo stroke or lone Enter, or None if the pane still takes it."""
+    async def pane_refusal(self, session, session_id, *, terminal_changed="its terminal changed", require_idle=False,
+                           stash=False):
+        """A refusal (status, reason) for Stash, a phone's photo stroke or lone Enter, or None if the pane takes it."""
         import iterm2.rpc
 
         gone = (404, "the session has gone")
@@ -6876,7 +6894,7 @@ class Bridge:
             return gone
         if row.get("tty") != tty:
             return 409, terminal_changed
-        reason = stroke_refusal(raw, tty, listing, editor_mode)
+        reason = stroke_refusal(raw, tty, listing, editor_mode, stash=stash)
         if not reason and require_idle:
             # A quiet working claim still rules out submitting a photo.
             state = parse_state(raw, command_running=True)
@@ -7205,8 +7223,51 @@ class Bridge:
             self.log("prompt refused", session_id[:8], refusal)
         return refusal
 
+    def stash_refusal(self, session_id):
+        row = agent_row(self.latest, session_id)
+        if not row or row.get("provider") not in (None, "claude"):
+            return AnswerRefused("not_claude", "only Claude Code can stash a draft")
+        # A waiting question is exactly where Stash belongs. Keep the other foreground checks:
+        # Ctrl+S can stop terminal output in a shell.
+        reason = prompt_refusal({**row, "state": None} if row.get("state") == "blocked" else row)
+        if reason:
+            return AnswerRefused("takes_no_prompt", reason)
+        if session_id in self.stashed:
+            # Only the hook's UserPromptSubmit counts, never a clock inferred by observed_clocks.
+            turn = row.get("turn_started")
+            if session_id in self.clocks or turn is None or turn <= self.stashed[session_id]:
+                return AnswerRefused("stash_held", "your earlier stash comes back after your next message")
+        conversation = self.conversation_of(session_id)
+        checks = links.checks_sends(self.links.root, conversation, time.time())
+        if self.prompt_box(row, conversation, "prompt", checks) not in ("draft", "photos"):
+            return AnswerRefused("nothing_to_stash", "no unsent text or photos confirmed in the prompt")
+        return None
+
+    async def stash(self, session, session_id, asker):
+        """One Ctrl+S under the answer lock. A cancelled write can still have reached the pane."""
+        if session is None:
+            return AnswerRefused("session_gone", "the session has gone")
+
+        async def before_write():
+            refusal = self.stash_refusal(session_id)
+            if refusal:
+                return refusal
+            pane = await self.pane_refusal(session, session_id, stash=True)
+            if pane:
+                return AnswerRefused("takes_no_prompt", pane[1])
+            # The live reads yield to rebuilds and the box can empty while ps runs.
+            return self.stash_refusal(session_id)
+
+        landed = Landed()
+        try:
+            return await self.type_all(session, session_id, ["\x13"], asker, landed, before_write=before_write)
+        finally:
+            if landed.count or landed.unanswered:
+                # The hook records milliseconds and publishes whole seconds. A tie proves no later submit.
+                self.stashed[session_id] = round(round(landed.last_write, 3))
+
     async def act(self, session_id, verb, text, asker):
-        """Does what the page or a phone asked of a session -> for an answer, a new prompt or raw keys, AnswerRefused
+        """Does what the page or a phone asked of a session -> for an answer, a stash, a new prompt or raw keys, AnswerRefused
         when not all its keys were typed, or None once they were, which the route reports: DRAFT_HELD with none typed
         for keys sent to a Claude prompt that holds unsent text, and for a new prompt the verdict on it (type_prompt),
         or with none typed why the session takes no prompt now (takes_no_prompt) or that a cut-off one may still be in
@@ -7224,6 +7285,14 @@ class Bridge:
                 self.log("prompt refused", session_id[:8], refusal)
                 return AnswerRefused("takes_no_prompt", refusal)
         session = self.app.get_session_by_id(session_id)
+        if verb == "stash":
+            async with self.answer_locks.setdefault(session_id, asyncio.Lock()):
+                refused = await self.stash(session, session_id, asker)
+                if refused:
+                    self.log("stash refused", session_id[:8], refused.reason)
+                else:
+                    self.log("stash", session_id[:8], repr("\x13"))
+                return refused
         if verb == "send":
             strokes = keystrokes(text or "")
         if verb == "prompt":
@@ -8000,14 +8069,15 @@ class Bridge:
         if asker is FROM_MAC:
             asyncio.ensure_future(self.focus_draft(session))
 
-    async def type_all(self, session, session_id, strokes, asker, landed):
+    async def type_all(self, session, session_id, strokes, asker, landed, *, before_write=None):
         """Types an answer's, a new prompt's or raw keys' strokes -> None once iTerm2 has answered that every one is
         in the pane, or why not: type_keys' refusal, with none typed, or what `landed`, which counts them, says of the
         rest (Landed.shortfall)."""
         import iterm2.rpc
         malformed = None
         try:
-            typed = await self.type_keys(session, session_id, strokes, asker, pause=0.05, landed=landed)
+            typed = await self.type_keys(session, session_id, strokes, asker, pause=0.05, landed=landed,
+                                         before_write=before_write)
             if isinstance(typed, AnswerRefused):
                 return typed
         except iterm2.rpc.RPCException as error:

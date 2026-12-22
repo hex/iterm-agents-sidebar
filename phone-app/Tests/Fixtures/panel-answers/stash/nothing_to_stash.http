@@ -1,0 +1,7 @@
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+Content-Length: 101
+Cache-Control: no-store
+Connection: close
+
+{"error": "no unsent text or photos confirmed in the prompt", "code": "nothing_to_stash", "typed": 0}

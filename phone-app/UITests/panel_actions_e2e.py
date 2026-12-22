@@ -114,6 +114,9 @@ class Pane(TakesKeys):
     `pid`, a stand-in agent's on a terminal of its own, which no statusline payload names. An answer's keys reach it
     through iterm2.rpc."""
 
+    #: No tab, so a focus finds no hotkey window to reveal.
+    tab = None
+
     def __init__(self, session_id, done, state, pid):
         self.session_id, self.done, self.state, self.pid = session_id, done, state, pid
 
@@ -465,6 +468,11 @@ def staged(fixture, folder, tty):
     assert agents["name"] == "AGENTS", agents["name"]
     cache = next(row for row in agents["rows"] if row["session_id"] == "s-luna")
     del cache["link_refusal"]
+    # A Codex multi-select shows options on the lead's card but takes its answer in the pane.
+    mate = next(row for row in agents["rows"] if row["session_id"] == "s-mate")
+    mate.pop("working_since")
+    mate.update(state="blocked", blocked_since=1789480900, provider="openai",
+                question={"question": "Which checks?", "options": ["Lint", "Build"], "multi": True})
     off = "linking is off in Settings"
 
     def card(session_id, label, tab, **fields):
@@ -479,6 +487,8 @@ def staged(fixture, folder, tty):
         card("s-old", "old-run", "t7", state="exited", link_refusal=off),
         card("s-gate", "deploy", "t8", state="blocked", blocked_since=1789480900,
              question={"id": "gate-2", "summary": "git push", "tool": "Bash"}),
+        card("s-draft", "notes", "t11", state="blocked", blocked_since=1789480900, tty=tty, tmux_pane="%17",
+             question={"question": "Which format?", "options": ["Markdown", "Plain text"]}, link_refusal=off),
         card("s-ticks", "palette", "t9", state="blocked", blocked_since=1789480900, question=TICKED, link_refusal=off),
         card("s-set", "sizer", "t10", state="blocked", blocked_since=1789480900, question={**SET[0], "more": 1, "set": SET},
              link_refusal=off),
@@ -567,6 +577,17 @@ def held_rebuild(env):
     return rebuild
 
 
+def report_draft(patch, bridge):
+    prompt_box = bridge.prompt_box
+
+    def reported_box(row, conversation, verb, checks):
+        if row and row["session_id"] == "s-draft" and "s-draft" not in bridge.stashed:
+            return "draft"
+        return prompt_box(row, conversation, verb, checks)
+
+    patch.setattr(bridge, "prompt_box", reported_box)
+
+
 async def main(derived, logs):
     logs.mkdir(parents=True, exist_ok=True)
     listeners = Listeners(logs / "listeners.log")
@@ -628,6 +649,7 @@ async def main(derived, logs):
         bridge.app = Panes(frame, done, agent_pid)
         bridge.latest = frame
         bridge.rows = resumable
+        report_draft(patch, bridge)
 
         async def no_rebuild():
             done.append(("panel", "rebuilt"))
@@ -691,6 +713,11 @@ def check(env, done, received, calls):
         ("/action", {"session_id": "s-gate", "verb": "answer", "text": json.dumps({"gate": "no", "id": "gate-2"})}, 200),
         ("/action", {"session_id": "s-ask", "verb": "answer",
                      "text": json.dumps({"pick": 2, "question": "Redis or SQLite?"})}, 200),
+        ("/action", {"session_id": "s-draft", "verb": "answer",
+                     "text": json.dumps({"pick": 1, "question": "Which format?"})}, 409),
+        ("/action", {"session_id": "s-draft", "verb": "answer",
+                     "text": json.dumps({"pick": 1, "question": "Which format?"})}, 409),
+        ("/action", {"session_id": "s-draft", "verb": "stash"}, 200),
         ("/action", {"session_id": "s-ticks", "verb": "answer",
                      "text": json.dumps({"pick": [1, 3], "question": "Which colours?"})}, 200),
         ("/action", {"session_id": "s-set", "verb": "answer",
@@ -745,7 +772,8 @@ def check(env, done, received, calls):
         ("s-old", "typed", f"claude --resume {RESUMED}\n"), ("s-old", "activate", True, True), ("panel", "rebuilt"),
         ("s-gate", "typed", "\x1b"),
         ("s-ask", "typed", "2"),
-        *[("s-ticks", "typed", key) for key in (left, "1", "3", "\t", "1")],
+        ("s-draft", "typed", "\x13"),
+        *[("s-ticks", "typed", key) for key in (left, "1", "3", "\t", "\r")],
         *[("s-set", "typed", key) for key in (left, left, "2", left, left, right, "1", right, right, "1")],
     ], f"the daemon did {done}"
     assert calls == [

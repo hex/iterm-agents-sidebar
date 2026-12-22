@@ -28,9 +28,9 @@ final class PanelCapture: XCTestCase {
         ("unknown", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "relay"]),
         ("exited", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "old-api"]),
         ("long", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "billing-ledger"]),
+        ("unreadableLead", ["CAPTURE_SCREEN": "panel"]),
         ("ledger", ["CAPTURE_SCREEN": "panel"]),
         ("unreadablePick", ["CAPTURE_SCREEN": "panel", "CAPTURE_TRAY": "ghost"]),
-        ("unreadableLead", ["CAPTURE_SCREEN": "panel"]),
         ("relocked", ["CAPTURE_SCREEN": "panel", "CAPTURE_STATUS": "relocked"]),
         // The list scrolled to its end, where the resting cards and the shells are.
         ("listEnd", ["CAPTURE_SCREEN": "panel"]),
@@ -56,6 +56,7 @@ final class PanelCapture: XCTestCase {
         for (name, screen) in Self.screens where only?.contains(name) ?? true {
             let app = XCUIApplication()
             app.launchEnvironment = screen.merging(["CAPTURE_FRAME": frameJSON, "CAPTURE_NOW": Self.now]) { $1 }
+            if name == "unreadableLead" || name == "ledger" { app.launchArguments.append("-panelStops") }
             app.launch()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(name) did not start")
             try findsWhatPairingUITestsQueries(on: name, in: app)
@@ -119,9 +120,10 @@ final class PanelCapture: XCTestCase {
             XCTAssertTrue(app.staticTexts["plan usage used up, on reserve"].exists, "Codex on its reserve does not say so")
         case "unreadableLead":
             let card = cardOnList("vault", in: app)
-            XCTAssertTrue(app.staticTexts["vault is waiting on you"].waitForExistence(timeout: 10),
-                          "an unreadable lead waiting on you has no card")
-            XCTAssertTrue(app.staticTexts["The phone can't read what it asks."].exists)
+            XCTAssertTrue(card.label.contains("vault is waiting on you"), card.label)
+            XCTAssertTrue(card.label.contains("The phone can't read what it asks."), card.label)
+            let readOnce = try onlyCardReads("vault is waiting on you", on: "vault", in: app)
+            XCTAssertTrue(readOnce, "vault's line read apart from its card")
             openTray(card, in: app)
         case "relocked":
             // The lock took the refusal with it: the frame read after it is current, with no notice.
@@ -129,19 +131,22 @@ final class PanelCapture: XCTestCase {
             XCTAssertFalse(any("panel.stale").exists, "a refusal outlived the lock")
             XCTAssertFalse(app.staticTexts["A refused frame."].exists, "a refusal's notice outlived the lock")
         case "waiting":
-            // The answers are shown, not pressed: VoiceOver reads each option as text.
+            // The capture draws the list's buttons without a sender.
             let card = cardOnList("beacon", in: app)
-            let answers = app.descendants(matching: .any).matching(identifier: "panel.answer")
+            let answers = any("panel.answers.beacon").buttons.matching(identifier: "panel.answer")
             XCTAssertTrue(answers.firstMatch.waitForExistence(timeout: 10), "waiting shows no answers")
-            // Other waiting cards show their answers too: the card's own are those inside its frame.
-            let own = answers.allElementsBoundByIndex.filter { card.frame.contains($0.frame) }
+            let own = answers.allElementsBoundByIndex
             XCTAssertEqual(own.map(\.label), ["Yes", "No"])
-            XCTAssertEqual(app.buttons.matching(identifier: "panel.answer").count, 0)
+            // A list card's answer does nothing for 0.7 s after its card moved or first drew.
+            Thread.sleep(forTimeInterval: 0.8)
+            tapSendsNothing(own[0], in: "waiting", app: app)
             openTray(card, in: app)
         case "ledger":
             let card = cardOnList("ledger", in: app)
-            XCTAssertTrue(app.staticTexts["ledger-docs is waiting on you"].waitForExistence(timeout: 10),
-                          "an unreadable teammate waiting on you is not said on its lead")
+            XCTAssertTrue(card.label.contains("ledger-docs is waiting on you"), card.label)
+            XCTAssertTrue(card.label.contains("The phone can't read what it asks."), card.label)
+            let readOnce = try onlyCardReads("ledger-docs is waiting on you", on: "ledger", in: app)
+            XCTAssertTrue(readOnce, "a teammate's line read apart from ledger")
             openTray(card, in: app)
         case "unreadablePick":
             let notice = "The Mac lists this session but the phone can't read it. Expected one of working, blocked, "
@@ -183,7 +188,7 @@ final class PanelCapture: XCTestCase {
                       "\(card.label) opened no tray")
     }
 
-    /// What VoiceOver reads on a panel screen: each card's and the limit card's label on the list, and every labelled
+    /// Automation labels saved alongside a capture: each card's and the limit card's label on the list, and every labelled
     /// element of a detail; empty for the pairing screens.
     @MainActor
     private func spoken(on name: String, in app: XCUIApplication) throws -> String {

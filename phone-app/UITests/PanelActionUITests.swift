@@ -13,13 +13,14 @@ final class PanelActionUITests: XCTestCase {
         let app = XCUIApplication()
         // A loaded Mac can stall the app past a four-second toast: each stays until the test has read it and taps it away.
         app.launchEnvironment["TOASTS_STAY"] = "1"
+        app.launchArguments.append("-panelStops")
         app.launch()
         // The host opens the pairing window only once the app can take its link: a window lasts five minutes, and on a
         // busy Mac the runner can take longer than that to start.
         _ = try await pair(app, from: { try await self.step("link", in: steps) })
         // Every row of the host's frame read, and none set aside: a card the app could not read has no tray to drive.
-        let rows = app.descendants(matching: .any).matching(identifier: "panel.list.rows.11").firstMatch
-        try await until("the frame's 11 rows", upTo: .seconds(30)) { rows.exists }
+        let rows = app.descendants(matching: .any).matching(identifier: "panel.list.rows.12").firstMatch
+        try await until("the frame's 12 rows", upTo: .seconds(30)) { rows.exists }
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "panel.unreadable").firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "panel.unreadableSection").firstMatch.exists)
 
@@ -95,16 +96,66 @@ final class PanelActionUITests: XCTestCase {
         try await tap(app, "tray.answer", "No")
         try await toast("deploy · No sent to the Mac", in: app)
         try await closeTray(in: app)
-        try await openTray(of: "atlas", in: app)
-        try await tap(app, "tray.answer", "SQLite")
+        let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
+        let sqlite = try await listAnswer("SQLite", in: app)
+        let atlas = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@",
+                                                      "panel.sessionCard", "atlas, ")).firstMatch
+        XCTAssertTrue(atlas.label.contains("atlas-tests is waiting on you"), atlas.label)
+        XCTAssertTrue(atlas.label.contains("Which checks?"), atlas.label)
+        XCTAssertTrue(atlas.label.contains("Lint"), atlas.label)
+        let readOnce = try onlyCardReads("atlas-tests is waiting on you", on: "atlas", in: app)
+        XCTAssertTrue(readOnce, "a teammate's line read apart from atlas")
+        // The teammate follows the last live option. Tap its heading and the middle of its first
+        // display-only option at the test device's default text size. Neither has a VoiceOver stop.
+        for offset: CGFloat in [20, 72] {
+            try await bringIntoList(sqlite, in: app)
+            sqlite.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 1))
+                .withOffset(CGVector(dx: 0, dy: offset)).tap()
+            try await until("atlas tray from the teammate at +\(offset)", upTo: .seconds(10)) { tray.exists }
+            XCTAssertTrue(element(app, "tray.answer", "SQLite").exists)
+            try await closeTray(in: app)
+        }
+        try await bringIntoList(sqlite, in: app)
+        sqlite.tap()
         try await toast("atlas · 2 · SQLite sent to the Mac", in: app)
+        XCTAssertFalse(tray.exists)
+        XCTAssertEqual(sqlite.value as? String, "Sent")
+        XCTAssertFalse(sqlite.isEnabled)
+        // The name opens the sheet even after an answer. Both surfaces spend the same row.
+        try await openTray(of: "atlas", in: app)
+        XCTAssertEqual(element(app, "tray.answer", "SQLite").value as? String, "Sent")
         try await closeTray(in: app)
-        try await openTray(of: "palette", in: app)
-        try await tap(app, "tray.tick", "Red")
-        try await tap(app, "tray.tick", "Blue")
-        try await tap(app, "tray.answer", "Submit")
+        let draft = try await listAnswer("Markdown", in: app)
+        draft.tap()
+        let stash = app.buttons["toast.stash"]
+        try await until("Stash on the list", upTo: .seconds(15)) { stash.isHittable }
+        XCTAssertFalse(tray.exists)
+        XCTAssertFalse(app.buttons["terminal.done"].exists)
+        XCTAssertEqual(stash.label, "Stash unsent text")
+        let heldDraft = "notes · 1 · Markdown not sent: Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)"
+        try await toast(heldDraft, in: app)
+        try await openTray(of: "notes", in: app)
+        try await tap(app, "tray.answer", "Markdown")
+        try await until("Stash in the tray", upTo: .seconds(15)) { stash.isHittable }
+        XCTAssertFalse(app.buttons["terminal.done"].exists)
+        stash.tap()
+        try await toast("notes · Stashed. Your text comes back after your next message.", in: app)
+        XCTAssertFalse(app.buttons["terminal.done"].exists)
+        XCTAssertTrue(element(app, "tray.answer", "Markdown").isEnabled)
+        try await closeTray(in: app)
+        // The host checks the complete POST sequence, including the absence of a send for either tick.
+        for colour in ["Red", "Blue"] {
+            let tick = try await listAnswer(colour, in: app, identifier: "panel.tick")
+            tick.tap()
+            XCTAssertTrue(tick.isSelected)
+            XCTAssertFalse(tray.exists)
+        }
+        try await noToast(startingWith: ["palette ·"], in: app, for: .seconds(1), "a tick sent an answer")
+        let sendTicks = try await listAnswer("Submit", in: app)
+        sendTicks.tap()
         try await toast("palette · 1, 3 sent to the Mac", in: app)
-        try await closeTray(in: app)
+        XCTAssertFalse(tray.exists)
+        XCTAssertEqual(sendTicks.value as? String, "Sent")
         try await openTray(of: "sizer", in: app)
         try await tap(app, "tray.answer", "Green")
         try await toast("sizer · 2 · Green sent to the Mac", in: app)
@@ -237,19 +288,15 @@ final class PanelActionUITests: XCTestCase {
         let order = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Order")).firstMatch
         scroll(list, until: order, in: app)
         try await touch(order, in: app)
-        let byName = app.buttons["By name"]
-        try await until("the Order menu", upTo: .seconds(10)) { byName.exists && byName.isHittable }
-        byName.tap()
-        try await until("the Order menu to close", upTo: .seconds(10)) { !byName.isHittable }
+        try await pick(app.buttons["By name"], "By name")
+        // The pick reads on the control only once the Mac's next frame carries it.
+        try await until("Order to read By name", upTo: .seconds(10)) { order.value as? String == "By name" }
         // Project commands turned off.
         let commands = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project commands")).firstMatch
         scroll(list, until: commands, in: app)
         XCTAssertEqual(commands.value as? String, "Menu and card")
         try await touch(commands, in: app)
-        let commandsOff = app.buttons["Off"]
-        try await until("the Project commands menu", upTo: .seconds(10)) { commandsOff.exists && commandsOff.isHittable }
-        commandsOff.tap()
-        try await until("the Project commands menu to close", upTo: .seconds(10)) { !commandsOff.isHittable }
+        try await pick(app.buttons["Off"], "Off")
         try await until("Project commands to read Off", upTo: .seconds(10)) { commands.value as? String == "Off" }
         let history = app.buttons["settings.history"]
         scroll(list, until: history, in: app)
@@ -284,8 +331,39 @@ final class PanelActionUITests: XCTestCase {
         try await step("panel-on-again", in: steps)
         toastNamed(rebuildNotSent, in: app).buttons["toast.retry"].tap()
         try await toast("Panel · Rebuild sent to the Mac", in: app, upTo: .seconds(30))
+        app.buttons["settings.done"].tap()
+        try await checkLockedList(in: app)
         print("PANEL-ACTIONS: done")
         fflush(nil)
+    }
+
+    @MainActor
+    private func listAnswer(_ label: String, in app: XCUIApplication,
+                            identifier: String = "panel.answer") async throws -> XCUIElement {
+        let button = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", identifier, label))
+            .firstMatch
+        try await bringIntoList(button, in: app)
+        XCTAssertTrue(button.isEnabled)
+        // A list card's answer does nothing for 0.7 s after its card moved or first drew.
+        try await Task.sleep(for: .milliseconds(800))
+        return button
+    }
+
+    /// Let the paired app lock with a live frame. The host rejects any extra POST, including a tap through the blur.
+    @MainActor
+    private func checkLockedList(in app: XCUIApplication) async throws {
+        let list = app.scrollViews.firstMatch
+        for _ in 0..<4 { list.swipeDown(velocity: .fast) }
+        let first = app.buttons.matching(identifier: "panel.answer").firstMatch
+        try await until("an answer near the top of the list", upTo: .seconds(10)) { first.isHittable }
+        let point = first.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).screenPoint
+        let locked = app.descendants(matching: .any).matching(identifier: "pairing.outcome.locked").firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 330))
+        XCTAssertFalse(app.buttons.matching(identifier: "panel.answer").firstMatch.exists)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+        XCTAssertTrue(locked.exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "tray").firstMatch.exists)
     }
 
     /// Scrolls the message until `element` sits wholly on screen.
@@ -367,9 +445,19 @@ final class PanelActionUITests: XCTestCase {
     @MainActor
     private func more(_ title: String, in app: XCUIApplication) async throws {
         try await touch(app.buttons["tray.more"], in: app)
-        let item = app.buttons[title].firstMatch
+        try await pick(app.buttons[title].firstMatch, title)
+    }
+
+    /// Taps `item`, titled `title`, in the menu just opened and waits for the menu to close on it.
+    @MainActor
+    private func pick(_ item: XCUIElement, _ title: String) async throws {
         try await until(title, upTo: .seconds(10)) { item.exists && item.isHittable }
-        item.tap()
+        // A menu still opening drops a tap and stays up; the tap it takes closes it.
+        for _ in 0..<3 where item.exists {
+            item.tap()
+            _ = item.waitForNonExistence(timeout: 2)
+        }
+        try await until("the menu to take \(title)", upTo: .seconds(1)) { !item.exists }
     }
 
     @MainActor

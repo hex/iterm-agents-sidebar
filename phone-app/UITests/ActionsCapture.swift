@@ -24,6 +24,7 @@ final class ActionsCapture: XCTestCase {
         ("scratchFoot", ["CAPTURE_SETTINGS": "fixture"], nil),
         ("toastSending", ["CAPTURE_TOAST": "sending"], nil),
         ("toastAccepted", ["CAPTURE_TOAST": "accepted"], nil),
+        ("toastDraft", ["CAPTURE_TOAST": "draft"], nil),
         ("toastDeclined", ["CAPTURE_TOAST": "declined"], nil),
         ("toastNotSent", ["CAPTURE_TOAST": "notSent"], nil),
         ("toastNoAnswer", ["CAPTURE_TOAST": "noAnswer"], nil),
@@ -36,7 +37,7 @@ final class ActionsCapture: XCTestCase {
     private static let paned: Set<String> = ["terminalWaiting"]
     /// The controls this work adds, by identifier.
     private static let controls = ["tray.compose", "tray.more", "tray.answer", "tray.tick", "tray.tile", "tray.hold", "tray.send", "tray.replyBox",
-                                   "toast.retry", "panel.settings"]
+                                   "toast.retry", "toast.stash", "panel.settings"]
 
     @MainActor
     func testCaptureActions() throws {
@@ -76,10 +77,17 @@ final class ActionsCapture: XCTestCase {
             if accessible {
                 app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
             }
+            if state.name == "settings" { app.launchArguments.append("-panelStops") }
             app.launch()
             let name = "\(device)-\(state.name)-\(scheme)\(accessible ? "-ax" : "")"
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(name) did not start")
             try reach(state.name, in: app, named: name)
+            for identifier in ["tray.answer", "tray.tick"] {
+                let rows = app.buttons.matching(identifier: identifier).allElementsBoundByIndex
+                if let row = rows.first(where: { $0.isEnabled && $0.isHittable }) {
+                    tapSendsNothing(row, in: name, app: app)
+                }
+            }
             Thread.sleep(forTimeInterval: 1.5)
             try XCUIScreen.main.screenshot().pngRepresentation
                 .write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
@@ -193,6 +201,15 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10))
         case "settings":
             XCTAssertTrue(app.switches["Play sounds"].waitForExistence(timeout: 15), "\(name) has no settings")
+            // The preview draws a waiting card's question and answers; VoiceOver reads the question and no answer.
+            // The automation tree keeps the hidden answers, so the stops come from the app's probe.
+            let bottom = any("settings.preview").frame.maxY
+            let value = try XCTUnwrap(any("test.panelStops").value as? String, "\(name) has no accessibility probe")
+            let stops = try JSONDecoder().decode([PanelStop].self, from: Data(value.utf8))
+            let head = try XCTUnwrap(stops.firstIndex { $0.label == "Preview" }, "\(name)'s probe missed the preview")
+            let read = stops[head...].prefix { $0.frame.minY < bottom }
+            XCTAssertTrue(read.contains { $0.label == "npm run migrate" }, "\(name)'s preview does not read its card's question")
+            XCTAssertFalse(read.contains { $0.identifier == "panel.answer" }, "\(name)'s preview offers its answers: \(read.map(\.label))")
         case "settingsFinishes", "settingsRows":
             let head = state == "settingsFinishes" ? "WHEN ONE FINISHES" : "ROWS"
             XCTAssertTrue(app.switches["Play sounds"].waitForExistence(timeout: 15), "\(name) has no settings")
@@ -253,6 +270,8 @@ final class ActionsCapture: XCTestCase {
             XCTAssertEqual(any("terminal.state").label, "Waiting", "\(name) does not say the card waits")
             XCTAssertTrue(any("terminal.end").waitForExistence(timeout: 10), "\(name) never says why it did not open")
             XCTAssertFalse(app.buttons["terminal.send"].isEnabled, "\(name) sends with no text and no terminal")
+        case "toastDraft":
+            XCTAssertTrue(any("toast.stash").waitForExistence(timeout: 10))
         case let toast where toast.hasPrefix("toast"):
             XCTAssertTrue(any("toast").waitForExistence(timeout: 10), "\(name) shows no toast")
         default:
