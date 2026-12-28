@@ -17,11 +17,16 @@ final class ActionsCapture: XCTestCase {
         ("trayShell", ["CAPTURE_TRAY": "s-zsh"], nil),
         ("trayHold", ["CAPTURE_TRAY": "s-ask"], nil),
         ("settings", ["CAPTURE_SETTINGS": "fixture"], nil),
-        ("settingsFinishes", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsAlerts", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsWaiting", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsFinished", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsLook", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsOnACard", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsOnlyWaiting", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsManyAgents", ["CAPTURE_SETTINGS": "fixture"], nil),
         ("settingsRows", ["CAPTURE_SETTINGS": "fixture"], nil),
-        ("scratchOnACard", ["CAPTURE_SETTINGS": "fixture"], nil),
-        ("scratchExperimental", ["CAPTURE_SETTINGS": "fixture"], nil),
-        ("scratchFoot", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsExperimental", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("settingsPanel", ["CAPTURE_SETTINGS": "fixture"], nil),
         ("toastSending", ["CAPTURE_TOAST": "sending"], nil),
         ("toastAccepted", ["CAPTURE_TOAST": "accepted"], nil),
         ("toastDraft", ["CAPTURE_TOAST": "draft"], nil),
@@ -31,13 +36,29 @@ final class ActionsCapture: XCTestCase {
         ("toastUnexpected", ["CAPTURE_TOAST": "unexpected"], nil),
         ("terminalWaiting", ["CAPTURE_TRAY": "s9"], nil),
     ]
-    /// The states whose settings answer keeps no card folded, so "On a card" shows its rows.
-    private static let unfolded: Set<String> = ["scratchOnACard"]
+    /// The settings page each state opens from the first page, by its row's identifier: its title, a row it shows, and
+    /// what VoiceOver reads on the card it previews.
+    private static let pages: [String: (id: String, title: String, shows: String, preview: String?)] = [
+        "settingsAlerts": ("alerts", "Alerts", "Volume", nil),
+        "settingsWaiting": ("waiting", "When a session waits", "Bring it forward", nil),
+        "settingsFinished": ("finished", "When one finishes", "Green wash", nil),
+        "settingsLook": ("look", "Look", "Card style", nil),
+        "settingsOnACard": ("onACard", "On a card", "Branch", "Add cache eviction"),
+        "settingsOnlyWaiting": ("onACard", "On a card", "Branch", "npm run migrate"),
+        "settingsManyAgents": ("onACard", "On a card", "Branch", nil),
+        "settingsRows": ("rows", "Rows", "Warn above", nil),
+        "settingsExperimental": ("experimental", "Experimental", "Link cards", nil),
+        "settingsPanel": ("panel", "The panel", "Rebuild the panel", nil),
+    ]
+    /// The states whose frame keeps only the cards that wait on you, so the preview is one that asks.
+    private static let onlyWaiting: Set<String> = ["settingsOnlyWaiting"]
     /// The states whose card runs in a pane of the Mac's tmux, so its tray offers Open terminal: web-shop, waiting.
     private static let paned: Set<String> = ["terminalWaiting"]
     /// The controls this work adds, by identifier.
     private static let controls = ["tray.compose", "tray.more", "tray.answer", "tray.tick", "tray.tile", "tray.hold", "tray.send", "tray.replyBox",
-                                   "toast.retry", "toast.stash", "panel.settings"]
+                                   "toast.retry", "toast.stash", "panel.settings", "settings.alerts", "settings.waiting",
+                                   "settings.finished", "settings.look", "settings.onACard", "settings.rows",
+                                   "settings.experimental", "settings.history", "settings.activity", "settings.panel"]
 
     @MainActor
     func testCaptureActions() throws {
@@ -65,19 +86,19 @@ final class ActionsCapture: XCTestCase {
                 frame = Self.asking(frame, "s-ask", asked)
             }
             if Self.paned.contains(state.name) { frame = Self.inPane(frame, "s9") }
+            if Self.onlyWaiting.contains(state.name) { frame = Self.waiting(frame) }
+            if state.name == "settingsManyAgents" { frame = Self.manyAgents(frame, "s-luna") }
             let frameJSON = String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys]),
                                    as: UTF8.self)
             var launch = ["CAPTURE_SCREEN": "panel", "CAPTURE_FRAME": frameJSON, "CAPTURE_NOW": Self.now]
             launch.merge(state.launch) { $1 }
-            if launch["CAPTURE_SETTINGS"] != nil {
-                launch["CAPTURE_SETTINGS"] = Self.unfolded.contains(state.name) ? try Self.withNoFolds(settings) : settings
-            }
+            if launch["CAPTURE_SETTINGS"] != nil { launch["CAPTURE_SETTINGS"] = settings }
             let app = XCUIApplication()
             app.launchEnvironment = launch
             if accessible {
                 app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
             }
-            if state.name == "settings" { app.launchArguments.append("-panelStops") }
+            if Self.pages[state.name]?.preview != nil { app.launchArguments.append("-panelStops") }
             app.launch()
             let name = "\(device)-\(state.name)-\(scheme)\(accessible ? "-ax" : "")"
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(name) did not start")
@@ -136,15 +157,44 @@ final class ActionsCapture: XCTestCase {
         return frame
     }
 
-    /// The settings answer `settings` with sheet_folds empty: every card that folds is open.
-    private static func withNoFolds(_ settings: String) throws -> String {
-        var answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any])
-        answer["sheet_folds"] = [String]()
-        return String(decoding: try JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys]), as: UTF8.self)
+    /// The frame with twenty subagents running on session `id`'s row.
+    private static func manyAgents(_ frame: [String: Any], _ id: String) -> [String: Any] {
+        var frame = frame
+        // The fixture frame is the daemon's, read from the repository: groups of rows, or the capture stops here.
+        frame["groups"] = (frame["groups"] as! [[String: Any]]).map { group in
+            group.merging(["rows": (group["rows"] as! [[String: Any]]).map { row in
+                guard row["session_id"] as? String == id else { return row }
+                return row.merging(["subagents": (1...20).map { ["name": "explorer-\($0)", "type": "Explore", "since": 1789479000] }]) { $1 }
+            }]) { $1 }
+        }
+        return frame
     }
 
-    /// Drags the settings list up in short drags near its left edge, where no tick bar, menu or switch lies under the
-    /// finger, until `element`'s middle is in the upper 0.7 of the list or the list has reached its end. A drag that
+    /// The frame with only the rows that wait on you.
+    private static func waiting(_ frame: [String: Any]) -> [String: Any] {
+        var frame = frame
+        // The fixture frame is the daemon's, read from the repository: groups of rows, or the capture stops here.
+        frame["groups"] = (frame["groups"] as! [[String: Any]]).map { group in
+            group.merging(["rows": (group["rows"] as! [[String: Any]]).filter { $0["state"] as? String == "blocked" }]) { $1 }
+        }
+        return frame
+    }
+
+    /// Checks that VoiceOver reads `words` on the settings' preview card and none of its answers. The automation tree
+    /// keeps the hidden answers, so the stops come from the app's probe.
+    @MainActor
+    private func checkPreview(_ words: String, in app: XCUIApplication, named name: String) throws {
+        let any = { (identifier: String) in app.descendants(matching: .any).matching(identifier: identifier).firstMatch }
+        let bottom = any("settings.preview").frame.maxY
+        let value = try XCTUnwrap(any("test.panelStops").value as? String, "\(name) has no accessibility probe")
+        let stops = try JSONDecoder().decode([PanelStop].self, from: Data(value.utf8))
+        let head = try XCTUnwrap(stops.firstIndex { $0.label == "Preview" }, "\(name)'s probe missed the preview")
+        let read = stops[head...].prefix { $0.frame.minY < bottom }
+        XCTAssertTrue(read.contains { $0.label.contains(words) }, "\(name)'s preview does not read \(words): \(read.map(\.label))")
+        XCTAssertFalse(read.contains { $0.identifier == "panel.answer" }, "\(name)'s preview offers its answers: \(read.map(\.label))")
+    }
+
+    /// Drags the settings list up in short drags near its left edge, where no switch lies under the finger, until `element`'s middle is in the upper 0.7 of the list or the list has reached its end. A drag that
     /// moves the list farther than that band, as on iPad, can carry the element past the list's top; one drag the other
     /// way then brings it back under the top, so on both devices the element's top ends at or below the list's.
     @MainActor
@@ -200,58 +250,22 @@ final class ActionsCapture: XCTestCase {
             app.buttons["Close session…"].tap()
             XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10))
         case "settings":
-            XCTAssertTrue(app.switches["Play sounds"].waitForExistence(timeout: 15), "\(name) has no settings")
-            // The preview draws a waiting card's question and answers; VoiceOver reads the question and no answer.
-            // The automation tree keeps the hidden answers, so the stops come from the app's probe.
-            let bottom = any("settings.preview").frame.maxY
-            let value = try XCTUnwrap(any("test.panelStops").value as? String, "\(name) has no accessibility probe")
-            let stops = try JSONDecoder().decode([PanelStop].self, from: Data(value.utf8))
-            let head = try XCTUnwrap(stops.firstIndex { $0.label == "Preview" }, "\(name)'s probe missed the preview")
-            let read = stops[head...].prefix { $0.frame.minY < bottom }
-            XCTAssertTrue(read.contains { $0.label == "npm run migrate" }, "\(name)'s preview does not read its card's question")
-            XCTAssertFalse(read.contains { $0.identifier == "panel.answer" }, "\(name)'s preview offers its answers: \(read.map(\.label))")
-        case "settingsFinishes", "settingsRows":
-            let head = state == "settingsFinishes" ? "WHEN ONE FINISHES" : "ROWS"
-            XCTAssertTrue(app.switches["Play sounds"].waitForExistence(timeout: 15), "\(name) has no settings")
-            let list = app.scrollViews["settings.list"]
-            let heading = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", head)).firstMatch
-            // Short drags: the list shows little under the pinned preview on iPad, and a whole swipe carries the heading
-            // past it between two looks.
-            var drags = 0
-            while !(heading.exists && heading.isHittable) && drags < 30 {
-                list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
-                    .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
-                drags += 1
-            }
-            XCTAssertTrue(heading.isHittable, "\(name) never shows its heading in view")
-            // The heading stays clear of the navigation bar and the pinned preview.
-            let preview = any("settings.preview")
-            if preview.exists { XCTAssertGreaterThanOrEqual(heading.frame.minY, preview.frame.maxY, "\(name) heading under the preview") }
-        case "scratchOnACard", "scratchExperimental":
-            let head = state == "scratchOnACard" ? "On a card" : "Experimental"
-            XCTAssertTrue(app.switches["Play sounds"].waitForExistence(timeout: 15), "\(name) has no settings")
-            let list = app.scrollViews["settings.list"]
-            // A card that folds has a button for its title and one that never folds a heading: any element with the words.
-            let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", head)).firstMatch
-            bringUp(heading, in: list)
-            XCTAssertTrue(heading.isHittable, "\(name) never shows its heading in view")
-            let preview = any("settings.preview")
-            if preview.exists { XCTAssertGreaterThanOrEqual(heading.frame.minY, preview.frame.maxY, "\(name) heading under the preview") }
-            if state == "scratchOnACard" {
-                XCTAssertEqual(heading.value as? String, "open", "\(name) keeps On a card folded")
-                XCTAssertTrue(app.switches["Branch"].exists, "\(name) shows no rows under On a card")
-            } else {
-                XCTAssertTrue(app.switches["Link cards"].exists, "\(name) shows no rows under Experimental")
-            }
-        case "scratchFoot":
-            XCTAssertTrue(app.switches["Play sounds"].waitForExistence(timeout: 15), "\(name) has no settings")
-            let list = app.scrollViews["settings.list"]
-            let last = app.buttons["Open the releases on the Mac"]
-            bringUp(last, in: list)
-            XCTAssertTrue(last.isHittable, "\(name) never shows the sheet's last row")
-            for head in ["On the Mac", "The panel"] {
-                let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", head)).firstMatch
-                XCTAssertTrue(heading.exists, "\(name) has no \(head) card")
+            XCTAssertTrue(app.buttons["settings.alerts"].waitForExistence(timeout: 15), "\(name) has no settings")
+            XCTAssertEqual(app.buttons["settings.alerts"].value as? String, "Sounds at 40%, macOS notifications")
+            XCTAssertFalse(any("settings.preview").exists, "\(name) pins a card to the first page")
+        case let state where Self.pages[state] != nil:
+            let page = try XCTUnwrap(Self.pages[state])
+            let row = app.buttons["settings.\(page.id)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 15), "\(name) has no settings")
+            bringUp(row, in: app.scrollViews["settings.list"])
+            row.tap()
+            XCTAssertTrue(app.navigationBars[page.title].waitForExistence(timeout: 10), "\(name) never opens \(page.title)")
+            let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", page.shows)).firstMatch
+            XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(name) shows no \(page.shows)")
+            XCTAssertEqual(any("settings.preview").exists, page.id == "onACard", "\(name): the preview is On a card's alone")
+            if let words = page.preview { try checkPreview(words, in: app, named: name) }
+            if state == "settingsManyAgents" {
+                XCTAssertTrue(app.switches["Subagents"].isHittable, "\(name)'s preview leaves its rows no room")
             }
         case "terminalWaiting":
             // The terminal opens over the tray; with no Mac to open on, it says so under the last screen.

@@ -1,5 +1,5 @@
 // ABOUTME: The decisions behind the phone's settings sheet, made as page.html's sheet makes them: which text size the
-// ABOUTME: stepper shows and steps to, a child row's guide line and when it applies, tick bar values, closed folds.
+// ABOUTME: stepper shows and steps to, a child row's guide line and when it applies, and a number's values along its rail.
 import Foundation
 
 /// page.html's Text size stepper: nine sizes from 0.8× to 1.6×, read as the size nearest the saved scale.
@@ -94,26 +94,5 @@ public struct PanelTickScale: Equatable, Sendable {
     /// when negative. The drag sets off from where the thumb is drawn: the step nearest `start` within the range.
     public func value(from start: Double, draggedBy fraction: Double) -> Double {
         nearest(nearest(start) + fraction * (range.upperBound - range.lowerBound))
-    }
-}
-
-/// The settings cards the Mac keeps folded, sheet_folds, as page.html reads and writes them.
-public struct PanelSheetFolds: Equatable, Sendable {
-    /// The folds a Mac whose answer has no sheet_folds keeps closed.
-    public static let unsaid = ["on_card"]
-    private let closed: [String]
-
-    /// `saved` is the Mac's sheet_folds; nil when its answer has none.
-    public init(saved: [String]?) {
-        closed = saved ?? Self.unsaid
-    }
-
-    public func isOpen(_ fold: String) -> Bool {
-        !closed.contains(fold)
-    }
-
-    /// The sheet_folds to save once a tap on `fold`'s title opens or closes it: every other fold as it was.
-    public func toggling(_ fold: String) -> [String] {
-        isOpen(fold) ? closed + [fold] : closed.filter { $0 != fold }
     }
 }

@@ -8,8 +8,8 @@ private let now = 1_796_000_000.0
 
 private func agent(_ id: String, _ state: PanelState?, depth: Int = 0, provider: String? = nil, unseen: Bool = false,
                    workingSince: Double? = nil, question: PanelQuestion? = nil,
-                   subagents: [PanelSubagent] = []) -> PanelRow {
-    PanelRow(sessionID: id, depth: depth, label: id, state: state, task: nil, model: "Opus 5", context: nil, branch: nil,
+                   subagents: [PanelSubagent] = [], task: PanelTask? = nil) -> PanelRow {
+    PanelRow(sessionID: id, depth: depth, label: id, state: state, task: task, model: "Opus 5", context: nil, branch: nil,
              provider: provider, question: question, subagents: subagents, unseen: unseen,
              workingSince: workingSince)
 }
@@ -40,6 +40,17 @@ private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelR
     #expect(buckets.sections.map(\.word) == ["Needs you", "Working", "Resting", "Sessions"])
     #expect(buckets.sections.map { $0.cards.map(\.id) } == [["lead", "b"], ["w"], ["u", "x", "i", "d"], ["zsh"]])
     #expect(buckets.card("lead")?.teammates.map(\.sessionID) == ["mate"])
+}
+
+// A card that asks draws its question where its report goes, so most of what the settings change shows nothing on it.
+@Test func theSettingsPreviewIsTheFirstCardThatShowsAReportElseTheFirstCard() {
+    let report = PanelTask(title: "Add cache eviction", activity: nil, percent: nil, done: nil)
+    let untitled = PanelTask(title: nil, activity: nil, percent: nil, done: nil)
+    let rows = [agent("asks", .blocked, task: report), agent("untitled", .working, task: untitled),
+                agent("reports", .idle, task: report)]
+    #expect(PanelBuckets(frame(rows), now: now).previewCard?.id == "reports")
+    #expect(PanelBuckets(frame(Array(rows.prefix(2))), now: now).previewCard?.id == "asks")
+    #expect(PanelBuckets(frame([]), now: now).previewCard == nil)
 }
 
 // The daemon leaves provider out for Claude, its default, and for a shell, which has no state.

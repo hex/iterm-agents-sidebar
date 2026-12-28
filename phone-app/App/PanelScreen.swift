@@ -389,25 +389,11 @@ struct PanelScreen: View {
         .id(id)
     }
 
-    @ViewBuilder private func settingsSheet(_ context: PanelContext) -> some View {
-        let preview = panel.frame.flatMap { PanelBuckets($0, now: context.now).sections.first?.cards.first }
-        Group {
-            #if targetEnvironment(simulator)
-            if let capturedSettings {
-                PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame, preview: preview,
-                                   context: context, captured: capturedSettings)
-            } else {
-                PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame, preview: preview,
-                                   context: context) {
-                    settingsShown = false
-                }
-            }
-            #else
-            PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame, preview: preview,
-                               context: context) {
-                settingsShown = false
-            }
-            #endif
+    private func settingsSheet(_ context: PanelContext) -> some View {
+        PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame,
+                           preview: panel.frame.flatMap { PanelBuckets($0, now: context.now).previewCard },
+                           context: context, captured: capturedSettings) {
+            settingsShown = false
         }
         .overlay(alignment: .bottom) { PanelToasts(actions: actions, ink: context.ink) }
     }

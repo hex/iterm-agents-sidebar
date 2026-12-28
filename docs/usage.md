@@ -908,21 +908,27 @@ Other notes for refused or unconfirmed requests stay 12 seconds.
 Tap a finished note to dismiss it.
 At most three show at once, the newest last.
 
-The gear at the foot of the card list opens Settings. Under On this device,
-[Answer from notifications](#answering-from-a-notification) is the one setting the device keeps for itself. The rest is every row of
-the panel's settings sheet except Mobile access and Uninstall. The Mac saves
-each change as you make it. The rows sit under a pinned card
-that redraws as you change what a card shows. When the phone
-cannot read the Mac's settings, the sheet says so and offers Read them again, and
-it lists any setting this Mac's release does not have as one the phone cannot read.
-Above the settings, Offers holds the update to a newer release and the
+The gear at the foot of the card list opens Settings. Its first page lists the
+topics of the panel's settings sheet except Mobile access, Taskmaster and
+Uninstall: Alerts, When a session waits for you, When one finishes, Look, On a
+card, Rows and Experimental. Each shows some of its current values, and a
+tap opens a page with its rows. The Mac saves each change as you make it. To set a number,
+drag the knob along its rail. The On a card page pins a card that redraws as you
+change what a card shows. Sound and Notification on the two When pages need Play
+sounds and Show macOS notifications on the Alerts page, and while one of those is
+off the page says so.
+[Answer from notifications](#answering-from-a-notification), on the first page, is
+the one setting the device keeps for itself. When the phone
+cannot read the Mac's settings, the page says so and offers Read them again, and
+the first page lists any setting of this Mac the phone cannot read.
+At the top, Offers holds the update to a newer release and the
 statusline and tab status offers from the panel's foot, each while the Mac
 offers it. Hold **Update** to install the release the panel found.
 Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
-tab status to the panel. Not now declines an offer, as the foot's does. Under On the Mac, History lists
+tab status to the panel. Not now declines an offer, as the foot's does. The last three rows open pages too. History lists
 the conversations written to lately that have no card, and a tap opens one again
 in a new tab on the Mac; Activity shows the Mac's last seven days and each
-project's sessions. Under The panel, Rebuild the panel registers it again, so
+project's sessions. On The panel, Rebuild the panel registers it again, so
 iTerm2 draws it anew in every window, and two more rows open the repository and
 its releases on the Mac.
 

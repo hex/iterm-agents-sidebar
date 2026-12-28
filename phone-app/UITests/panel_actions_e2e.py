@@ -755,10 +755,10 @@ def check(env, done, received, calls):
         ("/statusline", None, 200),
         ("/tab-status", None, 200),
         ("/settings", {"sound": False}, 200),
-        # The stepper's step, On a card opened, and the tick bar's drag; the vertical drags after it saved nothing.
+        # The stepper's step, and the rail's drag and flick; the vertical drags after them saved nothing.
         ("/settings", {"ui_scale": 1.1}, 200),
-        ("/settings", {"sheet_folds": []}, 200),
         ("/settings", {"context_threshold": 60}, 200),
+        ("/settings", {"context_threshold": 80}, 200),
         ("/settings", {"order": "name"}, 200),
         ("/settings", {"project_commands": "off"}, 200),
         ("/reopen", {"kind": "claude", "path": "/Users/example/notes", "conversation": REOPENED}, 200),
@@ -809,7 +809,7 @@ def check(env, done, received, calls):
     assert env.rebuilds == 2, f"Rebuild ran {env.rebuilds} times"
     saved = json.loads(env.settings.read_text())
     assert (saved["sound"], saved["order"]) == (False, "name"), env.settings.read_text()
-    assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, [], 60), \
+    assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, ["on_card"], 80), \
         env.settings.read_text()
     assert saved["project_commands"] == "off", env.settings.read_text()
     assert env.taken == list(STEPS), env.taken

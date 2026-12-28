@@ -1,95 +1,164 @@
-// ABOUTME: The pieces the settings sheet is drawn from, in page.html's own language at the phone's 14/13 scale: a topic
-// ABOUTME: card that may fold, a row with its dotted rule or guide line, the small switch, the tick bar, the stepper, the menu.
+// ABOUTME: The pieces the settings sheet's pages are drawn from, in page.html's own language at the phone's 14/13 scale: a
+// ABOUTME: card of rows, a row with its dotted rule or guide line, the small switch, the rail, the stepper, the menu.
 import PhonePairing
 import SwiftUI
 import UIKit
 
-/// One topic of the settings as a card: its title, which folds the card when it is a fold's, then its rows.
+/// A card of the settings' rows, with a title when it needs one.
 struct PanelSettingCard<Content: View>: View {
-    /// The card's title; nil for a card that only holds a line or two, such as the sheet's reading.
-    let title: String?
+    var title: String?
     let ink: PanelInk
-    /// Whether the rows show and what a tap on the title does, for a card that folds; nil for one that never folds.
-    var fold: (open: Bool, toggle: () -> Void)?
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
-                if let fold {
-                    Button(action: fold.toggle) { head(title, open: fold.open) }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(fold.open ? "open" : "folded")
-                } else {
-                    head(title, open: nil).accessibilityAddTraits(.isHeader)
-                }
+                Text(title)
+                    .panelFont(12.5, .semibold)
+                    .foregroundStyle(ink.fg)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
             }
-            if fold?.open ?? true { content }
+            content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ink.card, in: .rect(cornerRadius: px(8)))
-        .overlay(RoundedRectangle(cornerRadius: px(8)).strokeBorder(ink.rule, lineWidth: 1))
-        .clipShape(.rect(cornerRadius: px(8)))
-    }
-
-    /// The title line, with the chevron a fold turns: right while folded, down while open.
-    private func head(_ title: String, open: Bool?) -> some View {
-        HStack(spacing: px(8)) {
-            Text(title).panelFont(12.5, .semibold).foregroundStyle(ink.fg)
-            Spacer(minLength: 0)
-            if let open {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: px(10), weight: .semibold))
-                    .foregroundStyle(ink.dim)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal, px(10))
-        .frame(maxWidth: .infinity, minHeight: px(34), alignment: .leading)
-        .contentShape(.rect)
+        .background(ink.card, in: .rect(cornerRadius: 14))
+        .clipShape(.rect(cornerRadius: 14))
     }
 }
 
-/// A row of a card: a row of its own opens under a dotted rule; a setting's option hangs from the guide line instead.
+/// A row of a card: a row of its own opens under a dotted rule, unless it is the card's first; a setting's option hangs
+/// from the guide line instead.
 struct PanelSettingLine<Content: View>: View {
     /// The guide line of an option row; nil for a row of its own.
-    let guide: PanelGuide?
+    var guide: PanelGuide?
+    /// How far down the row the guide line meets it; nil for its middle.
+    var elbow: CGFloat?
+    /// Whether the row is the first thing in its card.
+    var first = false
     let ink: PanelInk
     @ViewBuilder let content: Content
 
     var body: some View {
         content
-            .padding(.leading, px(guide == nil ? 10 : 22))
-            .padding(.trailing, px(10))
-            .padding(.vertical, px(5))
-            .frame(maxWidth: .infinity, minHeight: px(34), alignment: .leading)
+            .padding(.leading, guide == nil ? 14 : 26)
+            .padding(.trailing, 14)
+            .frame(maxWidth: .infinity, minHeight: panelSheetTarget, alignment: .leading)
             .overlay(alignment: .top) {
-                if guide == nil { PanelDottedRule(ink: ink) }
+                if guide == nil, !first { PanelDottedRule(ink: ink) }
             }
             .overlay(alignment: .leading) {
                 if let guide {
-                    PanelGuideMark(guide: guide)
+                    PanelGuideMark(guide: guide, elbow: elbow)
                         .stroke(ink.fg.opacity(0.14), lineWidth: px(1))
                         .frame(width: px(6))
-                        .padding(.leading, px(12))
+                        .padding(.leading, 16)
                         .accessibilityHidden(true)
                 }
             }
     }
 }
 
-/// The guide line beside an option: down the row's height, or to its middle for the last of its run, with a short
-/// elbow out to the option at the middle.
+/// A row that opens a page of the sheet: its symbol, its name over what it is set to, and a chevron.
+struct PanelSettingPageRow: View {
+    let symbol: String
+    let name: String
+    /// What the page's settings are now, in one line; nil for a page with none to tell.
+    var summary: String?
+    var first = false
+    let ink: PanelInk
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+                .frame(width: 22)
+                .foregroundStyle(ink.dim)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).panelFont(12.5, .medium).foregroundStyle(ink.fg)
+                if let summary {
+                    Text(summary).panelFont(11).foregroundStyle(ink.dim).panelLineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(ink.dim)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+        .overlay(alignment: .top) {
+            if !first { PanelDottedRule(ink: ink) }
+        }
+        .contentShape(.rect)
+    }
+}
+
+/// A card's foot note, under the card, as page.html's set-foot.
+struct PanelSettingFoot: View {
+    let words: String
+    let ink: PanelInk
+
+    var body: some View {
+        Text(words)
+            .panelFont(11)
+            .foregroundStyle(ink.dim)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.top, -8)
+    }
+}
+
+/// A setting's words on the left and its control on the right, over what the setting does when that needs saying; an
+/// option whose setting is off reads faint and takes no change, as page.html's sheet draws it.
+struct PanelSettingControlRow<Control: View>: View {
+    let label: String
+    var note: String?
+    var dimmed = false
+    let ink: PanelInk
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: px(8)) {
+                Text(label)
+                    .panelFont(12)
+                    .foregroundStyle(ink.fg)
+                    .opacity(dimmed ? 0.4 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, px(4))
+                    .accessibilityHidden(true)
+                Spacer(minLength: px(8))
+                control.disabled(dimmed).opacity(dimmed ? 0.4 : 1)
+            }
+            .frame(minHeight: panelSheetTarget)
+            if let note {
+                Text(note).panelFont(11).foregroundStyle(ink.dim).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, -6)
+                    .padding(.bottom, 10)
+            }
+        }
+    }
+}
+
+/// The guide line beside an option: down the row's height, or to its elbow for the last of its run, the elbow a short
+/// line out to the option.
 private struct PanelGuideMark: Shape {
     let guide: PanelGuide
+    /// How far down the elbow is; nil for the row's middle.
+    let elbow: CGFloat?
 
     func path(in rect: CGRect) -> Path {
+        let turn = elbow.map { rect.minY + $0 } ?? rect.midY
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: guide == .end ? rect.midY : rect.maxY))
-        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX, y: guide == .end ? turn : rect.maxY))
+        path.move(to: CGPoint(x: rect.minX, y: turn))
+        path.addLine(to: CGPoint(x: rect.maxX, y: turn))
         return path
     }
 }
@@ -109,11 +178,14 @@ struct PanelSettingSwitch: View {
     }
 }
 
-/// A number setting as page.html draws it: a bar of ticks filled up to the value, then the value. The fill's end is
-/// the thumb: a drag that sets off from it along the bar moves the value in the bar's steps, by as far as the finger
-/// has come, and saves it once let go. A drag that sets off up or down, from the thumb or anywhere else on the row,
-/// scrolls the sheet, and a touch that goes nowhere changes nothing.
-struct PanelSettingTicks: View {
+/// A number setting as page.html draws it: its name with the value beside it, a rail filled up to the knob, and the
+/// range's ends under the rail. A drag that sets off from the knob along the rail moves the value in the rail's steps,
+/// by as far as the finger has come, and saves it once let go. A drag that sets off up or down, from the knob or
+/// anywhere else on the row, scrolls the page, and a touch that goes nowhere changes nothing.
+struct PanelSettingRail: View {
+    /// How far down the row its name's middle is, where an option's guide line meets it.
+    static let elbow: CGFloat = 20
+
     let label: String
     let value: Double
     let scale: PanelTickScale
@@ -125,53 +197,85 @@ struct PanelSettingTicks: View {
     @State private var grabbed: Double?
     @Environment(\.isEnabled) private var isEnabled
 
-    private let width = px(96)
-    /// Narrower than a tap so that a drag beside it reaches the sheet's scroll.
+    private let knob = px(16)
+    /// Narrower than a tap so that a drag beside it reaches the page's scroll.
     private let thumb: CGFloat = 30
 
     var body: some View {
         let shown = dragged ?? value
-        HStack(spacing: px(8)) {
-            ZStack(alignment: .leading) {
-                PanelTickBar(fraction: scale.fraction(of: shown), ink: ink).frame(height: px(4))
-                PanelTickThumb { along in
-                    guard isEnabled else { return }
-                    let from = grabbed ?? value
-                    grabbed = from
-                    dragged = scale.value(from: from, draggedBy: along / width)
-                } ended: { letGo in
-                    if letGo, let dragged { save(dragged) }
-                    dragged = nil
-                    grabbed = nil
-                }
-                .frame(width: thumb, height: panelSheetTarget)
-                .offset(x: width * scale.fraction(of: shown) - thumb / 2)
+        VStack(spacing: 0) {
+            HStack(spacing: px(8)) {
+                Text(label).panelFont(12).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: px(8))
+                Text(figure(shown)).panelFont(12, .semibold).monospacedDigit()
             }
-            .frame(width: width, height: panelSheetTarget)
-            Text(figure(shown))
-                .panelFont(10, .semibold, mono: true)
-                .monospacedDigit()
-                .foregroundStyle(ink.dim)
-                .frame(minWidth: px(30), alignment: .trailing)
+            .foregroundStyle(ink.fg)
+            GeometryReader { row in rail(shown, travel: row.size.width - knob) }
+                .frame(height: px(24))
+                .padding(.horizontal, 1)
+            HStack {
+                Text(figure(scale.range.lowerBound))
+                Spacer()
+                Text(figure(scale.range.upperBound))
+            }
+            .panelFont(10)
+            .foregroundStyle(ink.dim)
+            .padding(.top, -2)
         }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(figure(shown))
         .accessibilityAdjustableAction { direction in
+            guard isEnabled else { return }
+            // The Mac keeps some values past the rail's end: a step from there never goes the other way.
             switch direction {
-            case .increment: save(scale.nearest(value + scale.step))
-            case .decrement: save(scale.nearest(value - scale.step))
+            case .increment:
+                let next = scale.nearest(value + scale.step)
+                if next > value { save(next) }
+            case .decrement:
+                let next = scale.nearest(value - scale.step)
+                if next < value { save(next) }
             @unknown default: break
             }
         }
     }
+
+    /// The rail, its fill and its knob, which has `travel` points to go from one end of the range to the other.
+    private func rail(_ shown: Double, travel: CGFloat) -> some View {
+        let along = travel * scale.fraction(of: shown)
+        return ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: px(2)).fill(ink.fg.opacity(0.14)).frame(height: px(4))
+            RoundedRectangle(cornerRadius: px(2)).fill(ink.lit).frame(width: along + knob / 2, height: px(4))
+            Circle()
+                .fill(.white)
+                .overlay(Circle().stroke(.black.opacity(0.2), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.27), radius: 1.5, y: 1)
+                .frame(width: knob, height: knob)
+                .offset(x: along)
+            PanelRailThumb { moved in
+                guard isEnabled else { return }
+                let from = grabbed ?? value
+                grabbed = from
+                dragged = scale.value(from: from, draggedBy: moved / travel)
+            } ended: { letGo in
+                if letGo, let dragged { save(dragged) }
+                dragged = nil
+                grabbed = nil
+            }
+            .frame(width: thumb, height: panelSheetTarget)
+            .offset(x: along + (knob - thumb) / 2)
+        }
+        .frame(height: px(24))
+    }
 }
 
-/// The tick bar's thumb under the finger: a drag that sets off along the bar is its own, and one that sets off up or
-/// down is left to the sheet's scroll. It is a UIKit view because a SwiftUI gesture also takes a touch that comes down
-/// a fingertip outside its shape, and holds the sheet's scroll for as long as it has the touch.
-private struct PanelTickThumb: UIViewRepresentable {
-    /// How far along the bar the drag has come from where it set off, in points.
+/// The rail's knob under the finger: a drag that sets off along the rail is its own, and one that sets off up or
+/// down is left to the page's scroll. It is a UIKit view because a SwiftUI gesture also takes a touch that comes down
+/// a fingertip outside its shape, and holds the page's scroll for as long as it has the touch.
+private struct PanelRailThumb: UIViewRepresentable {
+    /// How far along the rail the drag has come from where it set off, in points.
     let moved: (CGFloat) -> Void
     /// The drag is over: let go, or taken away by the system when false.
     let ended: (_ letGo: Bool) -> Void
@@ -228,29 +332,6 @@ private struct PanelTickThumb: UIViewRepresentable {
             default: break
             }
         }
-    }
-}
-
-/// The tick bar: dashes three points on and three off, lit up to `fraction` of the way across.
-private struct PanelTickBar: View {
-    let fraction: Double
-    let ink: PanelInk
-
-    var body: some View {
-        Canvas { context, size in
-            let dash = px(3)
-            var ticks = Path()
-            var x: CGFloat = 0
-            while x < size.width {
-                ticks.addRect(CGRect(x: x, y: 0, width: min(dash, size.width - x), height: size.height))
-                x += dash * 2
-            }
-            context.fill(ticks, with: .color(ink.fg.opacity(0.16)))
-            context.clip(to: Path(CGRect(x: 0, y: 0, width: size.width * fraction, height: size.height)))
-            context.fill(ticks, with: .color(ink.lit))
-        }
-        .clipShape(.rect(cornerRadius: px(2)))
-        .accessibilityHidden(true)
     }
 }
 

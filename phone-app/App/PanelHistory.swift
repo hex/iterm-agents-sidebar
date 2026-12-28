@@ -14,22 +14,26 @@ struct PanelHistoryView: View {
                 if reading.rows.isEmpty {
                     Text("No conversation written to lately is without a card.").foregroundStyle(.secondary)
                 }
-                ForEach(Array(reading.rows.enumerated()), id: \.offset) { _, row in
-                    Button { reopen(row) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title ?? row.name).foregroundStyle(.primary)
-                            HStack(spacing: 4) {
-                                Text(row.name)
-                                Text("·")
-                                Text(Date(timeIntervalSince1970: Double(row.at)), format: .relative(presentation: .named))
+                Section {
+                    ForEach(Array(reading.rows.enumerated()), id: \.offset) { _, row in
+                        Button { reopen(row) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title ?? row.name).foregroundStyle(.primary)
+                                HStack(spacing: 4) {
+                                    Text(row.name)
+                                    Text("·")
+                                    Text(Date(timeIntervalSince1970: Double(row.at)), format: .relative(presentation: .named))
+                                }
+                                .font(.footnote).foregroundStyle(.secondary)
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: panelSheetTarget, alignment: .leading)
+                            .contentShape(.rect)
                         }
-                        .frame(maxWidth: .infinity, minHeight: panelSheetTarget, alignment: .leading)
-                        .contentShape(.rect)
+                        .accessibilityHint("Opens it again in a new tab on the Mac.")
+                        .accessibilityIdentifier("history.row")
                     }
-                    .accessibilityHint("Opens it again in a new tab on the Mac.")
-                    .accessibilityIdentifier("history.row")
+                } footer: {
+                    Text("Conversations written to lately that have no card. A tap opens one again on the Mac.")
                 }
             } else if failed {
                 Text("The phone could not read the Mac's History.").foregroundStyle(.secondary)

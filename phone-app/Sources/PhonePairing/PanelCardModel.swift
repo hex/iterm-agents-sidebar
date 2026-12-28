@@ -262,6 +262,13 @@ public struct PanelBuckets: Sendable {
 
     public var isEmpty: Bool { sections.isEmpty }
 
+    /// The card the settings' preview draws: the first that shows its own report, which a card that asks does not;
+    /// without one, the first card.
+    public var previewCard: PanelCardRows? {
+        let cards = sections.flatMap(\.cards)
+        return cards.first { $0.lead.state != .blocked && $0.lead.task?.title != nil } ?? cards.first
+    }
+
     /// Counts follow the search words, before the state filter, just like the Filter menu.
     public var summary: String {
         let total = counts[.all, default: 0]
