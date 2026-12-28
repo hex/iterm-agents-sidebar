@@ -1,5 +1,5 @@
 // ABOUTME: The panel settings a paired device may save, each with the value type the Mac's settings file keeps for it,
-// ABOUTME: so a save that names phone_access or phone_networks, which only the Mac's own page changes, cannot be built.
+// ABOUTME: leaving pairing to the Mac and changes to taskmaster_left to the taskmaster's own route.
 import Foundation
 
 /// A setting that is on or off. Every switch of the Mac's settings sheet but `phone_access`.
@@ -35,6 +35,7 @@ public enum PanelToggle: String, CaseIterable, Sendable {
     case tabColour = "tab_colour"
     case links
     case commitHeatmap = "commit_heatmap"
+    case taskmaster
     case codexMemoryNote = "codex_memory_note"
 }
 
@@ -42,11 +43,15 @@ public enum PanelToggle: String, CaseIterable, Sendable {
 public enum PanelWholeNumber: String, CaseIterable, Sendable {
     case contextThreshold = "context_threshold"
     case cpuThreshold = "cpu_threshold"
+    case taskmasterSureness = "taskmaster_sureness"
+    case taskmasterWait = "taskmaster_wait"
 
     public var range: ClosedRange<Int> {
         switch self {
         case .contextThreshold: 0...100
         case .cpuThreshold: 25...1600
+        case .taskmasterSureness: 60...95
+        case .taskmasterWait: 0...120
         }
     }
 }
@@ -105,6 +110,11 @@ public enum PanelProjectCommandsPlace: String, CaseIterable, Sendable {
     case off, menu, card, both
 }
 
+/// The model the taskmaster asks about a recommended answer.
+public enum PanelTaskmasterModel: String, CaseIterable, Sendable {
+    case opus, fable, sonnet, haiku
+}
+
 /// One setting and its value, as a save carries it and as the Mac's answer gives it back.
 public enum PanelSetting: Equatable, Sendable {
     case toggle(PanelToggle, Bool)
@@ -118,6 +128,7 @@ public enum PanelSetting: Equatable, Sendable {
     case cardAnatomy(PanelCardAnatomy)
     case historyTab(PanelHistoryTab)
     case projectCommands(PanelProjectCommandsPlace)
+    case taskmasterModel(PanelTaskmasterModel)
 
     /// The settings file's key for it.
     public var key: String {
@@ -133,6 +144,7 @@ public enum PanelSetting: Equatable, Sendable {
         case .cardAnatomy: "card_anatomy"
         case .historyTab: "history_tab"
         case .projectCommands: "project_commands"
+        case .taskmasterModel: "taskmaster_model"
         }
     }
 
@@ -150,6 +162,7 @@ public enum PanelSetting: Equatable, Sendable {
         case let .cardAnatomy(anatomy): .text(anatomy.rawValue)
         case let .historyTab(tab): .text(tab.rawValue)
         case let .projectCommands(place): .text(place.rawValue)
+        case let .taskmasterModel(model): .text(model.rawValue)
         }
     }
 
@@ -191,6 +204,9 @@ public enum PanelSetting: Equatable, Sendable {
             case "history_tab":
                 guard let tab = PanelHistoryTab(rawValue: text) else { throw refused() }
                 self = .historyTab(tab)
+            case "taskmaster_model":
+                guard let model = PanelTaskmasterModel(rawValue: text) else { throw refused() }
+                self = .taskmasterModel(model)
             case "project_commands":
                 guard let place = PanelProjectCommandsPlace(rawValue: text) else { throw refused() }
                 self = .projectCommands(place)
@@ -201,6 +217,7 @@ public enum PanelSetting: Equatable, Sendable {
 
     private static let choiceKeys: Set<String> = [
         "order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands",
+        "taskmaster_model",
     ]
 
     /// The key of every setting a device may save.
@@ -224,7 +241,7 @@ public enum PanelSetting: Equatable, Sendable {
 struct UnreadableSetting: Error {}
 
 /// The settings the Mac answered with, by key: each one a device may save. The Mac's answer also carries
-/// `phone_access`, which only the Mac changes, and any setting of a later version, neither of which is kept.
+/// `phone_access`, `taskmaster_left` and possibly keys from a later version. Those stay out of the editable values.
 public struct PanelSettings: Equatable, Sendable {
     public let values: [String: PanelSetting]
     /// The settings a device may save that this app cannot read, sorted: a later Mac's choice or range, or a setting

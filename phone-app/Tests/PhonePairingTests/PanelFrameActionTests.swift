@@ -1,5 +1,5 @@
-// ABOUTME: Decodes what the tray's and the settings' actions read off a frame: a card's partner, listeners, link gate
-// ABOUTME: and tmux pane, each pair and whether a task is open between its cards, the panel's offers, and each account's id.
+// ABOUTME: Decodes what the tray's and the settings' actions read off a frame: a card's partner, listeners, link gate,
+// ABOUTME: tmux pane and taskmaster answers, each pair and its open task, the offers, the taskmaster and each account's id.
 import Foundation
 import Testing
 @testable import PhonePairing
@@ -83,6 +83,52 @@ private func rows(_ row: String) -> String {
     #expect(read.update == nil)
     #expect(read.unreadableSections == [
         PanelUnreadableSection(name: "update", refusal: .wrongType(path: "update", expected: "string", value: "5")),
+    ])
+}
+
+// The number moves when a setting is saved anywhere: an open settings sheet then reads the settings again.
+@Test func theFrameCarriesTheNumberOfItsSettings() throws {
+    #expect(try frame(#"{"groups":[],"settings_rev":4}"#).settingsRev == 4)
+    #expect(try frame(#"{"groups":[]}"#).settingsRev == nil)
+}
+
+// What the taskmaster is and did, as the frame says it: the switch, how long a question waits, the card it decides for.
+@Test func theFrameCarriesTheTaskmasterAndTheCardItDecidesFor() throws {
+    let deciding = try frame(#"{"groups":[],"taskmaster":{"on":true,"wait":10,"deciding":"s1"}}"#)
+    #expect(deciding.taskmaster == PanelTaskmaster(on: true, wait: 10, deciding: "s1"))
+    let off = try frame(#"{"groups":[],"taskmaster":{"on":false,"wait":0,"deciding":null}}"#)
+    #expect(off.taskmaster == PanelTaskmaster(on: false, wait: 0, deciding: nil))
+    #expect(try frame(#"{"groups":[]}"#).taskmaster == nil)
+}
+
+@Test func aTaskmasterTheAppCannotReadIsSetAsideAndNamed() throws {
+    let read = try frame(#"{"groups":[],"taskmaster":{"on":"yes","wait":10,"deciding":null}}"#)
+    #expect(read.taskmaster == nil)
+    #expect(read.unreadableSections == [
+        PanelUnreadableSection(name: "taskmaster", refusal: .wrongType(path: "taskmaster.on", expected: "boolean", value: #""yes""#)),
+    ])
+}
+
+@Test func aRowCarriesWhatTheTaskmasterAnsweredAndWhetherItsQuestionsAreLeftToItsOwner() throws {
+    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","taskmaster":{"answers":[{"id":"toolu_1","at":1789479000.5,"questions":[{"question":"Which cache?","option":"Redis (Recommended)","sure":91}],"reason":"You asked for a shared cache."}]},"taskmaster_left":true}"#))
+    let row = try #require(read.groups.first?.rows.first)
+    #expect(row.taskmasterAnswers == [
+        PanelTaskmasterAnswer(id: "toolu_1", at: 1789479000.5,
+                              questions: [.init(question: "Which cache?", option: "Redis (Recommended)", sure: 91)],
+                              reason: "You asked for a shared cache."),
+    ])
+    #expect(row.leftToOwner)
+    let without = try #require(try frame(rows(#"{"session_id":"s1","depth":0,"label":"api"}"#)).groups.first?.rows.first)
+    #expect(without.taskmasterAnswers == [])
+    #expect(!without.leftToOwner)
+}
+
+// An answer nobody can read is never dropped in silence: the owner would not learn that one was given.
+@Test func anAnswerTheAppCannotReadSetsItsRowAside() throws {
+    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","taskmaster":{"answers":[{"id":"toolu_1","at":5,"questions":[{"question":"Which cache?","option":"Redis"}],"reason":"Shared."}]}}"#))
+    #expect(read.groups.first?.rows == [])
+    #expect(read.groups.first?.unreadable.map(\.refusal) == [
+        .missingField("groups[0].rows[0].taskmaster.answers[0].questions[0].sure"),
     ])
 }
 

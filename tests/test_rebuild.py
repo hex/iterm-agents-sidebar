@@ -2327,3 +2327,16 @@ def test_a_projects_commands_are_read_once_a_minute(monkeypatch, tmp_path):
         clock[0] = now
         asyncio.run(b.read_sessions())
     assert read == [session.path, session.path]
+
+
+def test_the_frames_settings_rev_moves_with_a_saved_setting_and_with_nothing_else(monkeypatch):
+    """The panel's page and the phone's settings read the settings again when this number moves, so a setting changed
+    in one shows in the other; one that moved on every rebuild would have them read without end."""
+    b = bridge(monkeypatch, [])
+    asyncio.run(b.rebuild())
+    asyncio.run(b.rebuild())
+    assert b.latest["settings_rev"] == 0
+    sidebar.save_settings({"taskmaster": True})
+    asyncio.run(b.rebuild())
+    asyncio.run(b.rebuild())
+    assert b.latest["settings_rev"] == 1

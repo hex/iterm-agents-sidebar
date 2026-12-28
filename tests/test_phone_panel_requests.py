@@ -17,6 +17,8 @@ import phone
 import phone_pairing
 import phone_ports
 import sidebar
+import taskmaster
+import taskmaster_duty
 from http_wire import status_line
 from page_source import function
 from test_phone_pairing import access_at, confirmed_phone
@@ -41,9 +43,8 @@ REPORTED_AT = 1789646400
 #: Where the History rows' folders read, in place of the test's own temporary folder, so the answer is the same on
 #: every run and the app's reopen fixtures can name its rows.
 HISTORY_ROOT = "/tmp"
-#: The settings only the Mac's own page may save, which the app has no case for.
-MAC_ONLY = {"phone_access", "phone_networks", "taskmaster", "taskmaster_model", "taskmaster_sureness",
-            "taskmaster_wait", "taskmaster_left"}
+#: Pairing stays on the Mac. The folder list changes through /taskmaster alone.
+MAC_ONLY = {"phone_access", "phone_networks", "taskmaster_left"}
 
 
 def listener(element, event):
@@ -86,6 +87,7 @@ def literals(fields):
 
 #: The text of the page's code for each request: the function or handler that sends it.
 SOURCES = {
+    "readTaskmasterWeek": function(PAGE, "readTaskmasterWeek"), "postTaskmaster": function(PAGE, "postTaskmaster"),
     "refusalLine": function(PAGE, "refusalLine"),
     "act": function(PAGE, "act"), "prompt": function(PAGE, "prompt"), "answerRows": function(PAGE, "answerRows"),
     "tickRows": function(PAGE, "tickRows"), "gateRows": function(PAGE, "gateRows"),
@@ -114,6 +116,9 @@ SENT = {
     "action-answer-ticks": ("POST", "/action", "act", set()),
     "action-answer-submit": ("POST", "/action", "act", set()),
     "action-answer-gate": ("POST", "/action", "act", set()),
+    "taskmaster-week": ("GET", "/taskmaster", "readTaskmasterWeek", set()),
+    "taskmaster-leave": ("POST", "/taskmaster", "postTaskmaster", set()),
+    "taskmaster-go-back": ("POST", "/taskmaster", "postTaskmaster", set()),
     "settings-read": ("GET", "/settings", "push", set()),
     "settings-save-one": ("POST", "/settings", "push", set()),
     "settings-save-hand-order": ("POST", "/settings", "push", set()),
@@ -271,6 +276,41 @@ def written(path, data):
     assert path.read_bytes() == data, f"{path.name} differs: WRITE_PANEL_ANSWERS=1 writes it afresh"
 
 
+class ReportDuty(taskmaster_duty.Duty):
+    """The real activity reading at the fixture's date, with the same stable paths as History."""
+
+    def activity(self, now):
+        week = super().activity(REPORTED_AT)
+        for session in week["sessions"]:
+            if session["folder"] is not None:
+                assert session["folder"] == self.folder(SESSION)
+                session["folder"] = HISTORY_ROOT + "/project"
+        return week
+
+
+def taskmaster_report(folder):
+    project = str(folder / "history/project")
+    duty = ReportDuty(record=folder / "decisions", hook_state=folder / "hooks", links_root=folder / "links",
+                      settings=lambda: {}, away=lambda: False, standing=lambda pane: None,
+                      act=None, changed=lambda: None, log=lambda line: None)
+    duty.cards = {SESSION: {"session_id": SESSION, "conversation": "work", "path": project}}
+    snapshot = taskmaster.Snapshot("refs/agents-sidebar/taskmaster/sample", "abc", project, "topic", "def", "main", "123")
+    chosen = [{"question": "Which approach?", "option": "Small", "sure": 86,
+               "effect": "undoable", "reason": "It fits."}]
+    duty.record.append(taskmaster.Entry("five", REPORTED_AT - 4.5, "closed", "left", [{"question": "Where?"}],
+                                        None, "gone", "Session closed."))
+    duty.record.append(taskmaster.Entry("four", REPORTED_AT - 3.5, "work", "typing", chosen, snapshot))
+    duty.record.append(taskmaster.Entry("three", REPORTED_AT - 2.5, "work", "left",
+                                        [{"question": "Which file?"}, {"question": "Which folder?"}],
+                                        None, "set", "Several questions."))
+    duty.record.append(taskmaster.Entry("two", REPORTED_AT - 1.5, "work", "left",
+                                        [{"question": "Share it?", "option": "Push"}], None, "word", "Owner only."))
+    duty.record.append(taskmaster.Entry("one", REPORTED_AT - 0.5, "work", "answered", chosen, snapshot))
+    with duty.record.path.open("ab") as stream:
+        stream.write(b'{"id":\n')
+    return duty
+
+
 class Recorder:
     """A daemon whose every effect records its call and answers as the real one does when it acts."""
 
@@ -354,6 +394,12 @@ def test_each_request_carries_the_keys_and_target_the_page_sends(name):
         assert f"body: JSON.stringify({change})" in code
         return
     fields = stringified_fields(code)[0]
+    if source == "postTaskmaster":
+        assert fields == [("...act", "...act"), ("session", "sessionId")]
+        op = {"taskmaster-leave": "leave", "taskmaster-go-back": "go_back"}[name]
+        site = PAGE if op == "leave" else function(PAGE, "goBack")
+        literal, = re.findall(rf'postTaskmaster\([^,]+,\s*(\{{op: "{op}"[^}}]*\}})', site)
+        fields = stringified_fields(f"JSON.stringify({literal})")[0] + fields[1:]
     sent = json.loads(body)
     assert sorted(sent) == sorted({key for key, _ in fields} - undefined)
     assert {key: sent[key] for key in literals(fields)} == literals(fields)
@@ -382,6 +428,8 @@ async def test_the_daemon_admits_and_routes_each_request_and_its_answer_is_writt
         asker = phone_pairing.FromPhone(env.access, pairing.pairing_id, env.access.generation)
         (tmp_path / "daemon").mkdir()
         recorder = Recorder(tmp_path / "daemon", monkeypatch)
+        if target == "/taskmaster":
+            recorder.app.duty = taskmaster_report(tmp_path / "daemon")
         reply = recorder.route(method, target, body, asker)
         # As Server.answer reads it: an answer's reply comes once its keys are typed.
         status, content_type, answer = await reply if asyncio.iscoroutine(reply) else reply

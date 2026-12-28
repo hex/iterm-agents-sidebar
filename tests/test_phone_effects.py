@@ -31,9 +31,11 @@ PID, PORT, START = 4242, 5173, 1789646400
 LISTENER_BODY = json.dumps({"pid": PID, "port": PORT, "started_at": START}).encode()
 
 # Route -> (a body that reaches its effect, the effect's recorded call for an asker, its success answer).
-# /settings has no effect function: its effect is the settings file, checked by file.
+# /settings has no effect function: its effect is the settings file, checked by file. So is /taskmaster's, which then
+# tells the taskmaster.
 EFFECTS = {
     "/settings": (b'{"ui_scale":1.3}', None, None),
+    "/taskmaster": (b'{"op":"leave","session":"abc","on":true}', lambda asker: ("/taskmaster",), {"ok": True}),
     "/action": (b'{"verb":"focus","session_id":"abc"}', lambda asker: ("/action", "abc", "focus", None, asker), {"ok": True}),
     "/accounts": (b'{"op":"read"}', lambda asker: ("/accounts", "read", {"op": "read"}, sidebar.AdmissionCheck(asker)), {"ok": True, "account": None}),
     "/update": (b"{}", lambda asker: ("/update", sidebar.AdmissionCheck(asker)), {"ok": True}),
@@ -55,6 +57,7 @@ PATHS = sorted(EFFECTS)
 # Route -> a body its own validation refuses, and the refusal.
 MALFORMED = {
     "/settings": (b"[", "malformed body"),
+    "/taskmaster": (b"{}", "malformed body"),
     "/action": (b"[]", "malformed body"),
     "/accounts": (b"[]", "malformed body"),
     "/context": (b"{}", "a context read needs a session_id"),
@@ -91,6 +94,7 @@ async def two_phones(tmp_path, monkeypatch):
             untie_fn=recording("/untie"), review_fn=recording("/review"), reopen_fn=recording("/reopen"),
             stop_port_fn=recording("/stop-port"), open_port_fn=recording("/open-port"),
             rebuild_fn=recording("/rebuild"), log_fn=recording("/page-error"))
+        env.app.duty = SimpleNamespace(folder={"abc": "/tmp/project"}.get, changed=recording("/taskmaster"))
         yield env
 
 
@@ -113,6 +117,8 @@ def assert_effect_ran(env, path, asker, answer):
     else:
         assert answer == (200, "application/json", json.dumps(success).encode())
         assert env.calls == [call(asker)]
+        if path == "/taskmaster":
+            assert sidebar.load_settings(env.settings)["taskmaster_left"] == ["/tmp/project"]
 
 
 def test_every_post_route_of_the_phone_matrix_has_its_effect_listed():

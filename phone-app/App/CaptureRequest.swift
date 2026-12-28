@@ -16,6 +16,8 @@ struct CaptureRequest {
     let tray: String?
     /// The Mac's answer to GET /settings, which opens the settings sheet at launch.
     let settings: PanelSettings?
+    /// The Mac's answer to GET /taskmaster, which opens the taskmaster's page at launch.
+    let week: PanelTaskmasterWeek?
     /// A toast as a request's outcome draws it: sending, accepted, declined, draft, notSent, noAnswer or unexpected.
     let toast: String?
     /// The destructive tile drawn held, by its title.
@@ -57,27 +59,32 @@ struct CaptureRequest {
         if let status, !["stale", "unreachable", "relocked"].contains(status) {
             fatalError("CAPTURE_STATUS is none of stale, unreachable, relocked: \(status)")
         }
-        var settings: PanelSettings?
-        if let json = environment["CAPTURE_SETTINGS"] {
-            let body = Data(json.utf8)
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
-                + "Connection: close\r\n\r\n"
-            do {
-                guard case let .answered(sheet) = PanelRequest.settings.read(try HTTPReply.parse(Data(head.utf8) + body)) else {
-                    fatalError("CAPTURE_SETTINGS is not a settings answer the app reads")
-                }
-                settings = sheet
-            } catch {
-                fatalError("CAPTURE_SETTINGS is not a reply: \(error)")
-            }
-        }
+        let settings = answer("CAPTURE_SETTINGS", to: PanelRequest.settings, in: environment)
+        let week = answer("CAPTURE_WEEK", to: PanelRequest.taskmasterWeek, in: environment)
         let toast = environment["CAPTURE_TOAST"]
         if let toast, Self.toast(toast) == nil && toast != "sending" {
             fatalError("CAPTURE_TOAST names no toast: \(toast)")
         }
         return CaptureRequest(screen: screen, frame: frame, now: environment["CAPTURE_NOW"].flatMap(Double.init),
-                              pick: pick, status: status, tray: environment["CAPTURE_TRAY"], settings: settings,
+                              pick: pick, status: status, tray: environment["CAPTURE_TRAY"], settings: settings, week: week,
                               toast: toast, hold: environment["CAPTURE_HOLD"])
+    }
+
+    /// The Mac's answer to `request` that the launch carries as JSON under `name`; nil when it carries none.
+    private static func answer<Answer>(_ name: String, to request: PanelRequest<Answer>,
+                                       in environment: [String: String]) -> Answer? {
+        guard let json = environment[name] else { return nil }
+        let body = Data(json.utf8)
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
+            + "Connection: close\r\n\r\n"
+        do {
+            guard case let .answered(answer) = request.read(try HTTPReply.parse(Data(head.utf8) + body)) else {
+                fatalError("\(name) is not an answer the app reads")
+            }
+            return answer
+        } catch {
+            fatalError("\(name) is not a reply: \(error)")
+        }
     }
 
     /// The outcome a capture's toast shows, worded as a real request's result would be.

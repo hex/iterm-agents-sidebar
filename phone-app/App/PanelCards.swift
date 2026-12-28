@@ -205,6 +205,11 @@ struct PanelInk {
     var childName: Color { color(palette.childName) }
     /// The light card edge's pale ring, rgb(205 205 205 / .14); dark draws the rule instead.
     var edgeRing: Color { dark ? rule : Color(.sRGB, red: 205 / 255, green: 205 / 255, blue: 205 / 255, opacity: 0.14) }
+    /// The taskmaster's hood while it is on, and its ON badge, whose words need a darker green in light.
+    var hoodOn: Color { color(dark ? 0x30d158 : 0x1f9d45) }
+    var hoodOff: Color { color(dark ? 0x8e8e93 : 0x8a8a90) }
+    var onBadge: Color { color(dark ? 0x30d158 : 0x1a7f37) }
+    var onBadgeInk: Color { color(dark ? 0x0b2912 : 0xffffff) }
     static let claude = Color(.sRGB, red: 0xd9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
     static let openai = Color(.sRGB, red: 0x10 / 255, green: 0xa3 / 255, blue: 0x7f / 255)
 
@@ -724,6 +729,9 @@ struct PanelCard: View {
     private var details: some View {
         let ink = context.ink
         return VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows.taskmasterLines, id: \.row.sessionID) { line in
+                PanelTaskmasterCardLine(words: line.words, ink: ink)
+            }
             if rows.unreadableLead != nil { PanelUnreadableGate(who: row.label, ink: ink) }
             ForEach(Array(rows.waitingUnreadableMates.enumerated()), id: \.offset) { _, mate in
                 PanelUnreadableGate(who: mate.label ?? mate.sessionID ?? "A teammate", ink: ink)

@@ -18,6 +18,7 @@ struct PanelTopicSummaryTests {
             (.alerts, "Sounds at 40%, macOS notifications"),
             (.waiting, "Sound, notification"),
             (.finished, "Sound, notification, 4 marks"),
+            (.taskmaster, "Off"),
             (.look, "Cards, task first, 1.0×"),
             (.onACard, "All 9 shown"),
             (.rows, "Context over 40%, follow the terminals"),
@@ -41,6 +42,11 @@ struct PanelTopicSummaryTests {
             (.onACard, card.map { .toggle($0, $0 != .showTask) }, "4 of 9 shown"),
             (.onACard, card.map { .toggle($0, false) }, "Nothing shown"),
             (.finished, [.toggle(.finishedWash, true)], "1 mark"),
+            (.taskmaster, [.toggle(.taskmaster, true), .taskmasterModel(.opus), .wholeNumber(.taskmasterSureness, 80),
+                           .wholeNumber(.taskmasterWait, 10)], "On, Opus, 80% sure, after 10 minutes"),
+            (.taskmaster, [.toggle(.taskmaster, true), .taskmasterModel(.fable), .wholeNumber(.taskmasterSureness, 95),
+                           .wholeNumber(.taskmasterWait, 0)], "On, Fable, 95% sure, at once"),
+            (.taskmaster, [.toggle(.taskmaster, false), .wholeNumber(.taskmasterWait, 1)], "Off"),
             (.experimental, [.toggle(.links, true), .projectCommands(.menu)], "Link cards, project commands on"),
             (.experimental, [.toggle(.links, false), .toggle(.commitHeatmap, false), .toggle(.codexMemoryNote, false),
                              .projectCommands(.off)], "All off"),
@@ -50,6 +56,14 @@ struct PanelTopicSummaryTests {
             let values = Dictionary(uniqueKeysWithValues: settings.map { ($0.key, $0) })
             #expect(topic.summary(of: values) == line)
         }
+    }
+
+    @Test func howTheTaskmasterDecidesReadsWhetherOrNotItIsOn() {
+        let settings: [PanelSetting] = [.toggle(.taskmaster, false), .taskmasterModel(.sonnet),
+                                        .wholeNumber(.taskmasterSureness, 85), .wholeNumber(.taskmasterWait, 1)]
+        let values = Dictionary(uniqueKeysWithValues: settings.map { ($0.key, $0) })
+        #expect(PanelSettingsTopic.taskmasterWay(of: values) == "Sonnet, at least 85% sure, after 1 minute")
+        #expect(PanelSettingsTopic.taskmasterWay(of: [:]) == nil)
     }
 
     @Test func anEmptyAnswerHasNoTopicSummaries() {

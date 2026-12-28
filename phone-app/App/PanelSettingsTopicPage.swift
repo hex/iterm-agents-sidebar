@@ -9,6 +9,8 @@ enum PanelSettingRow: Identifiable {
     /// A number with a fraction, from its range in steps; `percent` shows 0 to 1 as 0% to 100%.
     case fraction(PanelNumber, String, step: Double, unit: String, needs: PanelSettingNeed? = nil)
     case whole(PanelWholeNumber, String, low: Int, high: Int, step: Int, unit: String)
+    /// A whole number at a few stops, equally far apart on its rail and each named under it.
+    case stops(PanelWholeNumber, String, PanelStops)
     case choice(PanelChoice, String, note: String? = nil)
     /// page.html's Text size stepper, over ui_scale.
     case textSize
@@ -19,7 +21,7 @@ enum PanelSettingRow: Identifiable {
         switch self {
         case let .toggle(toggle, _, _, _): toggle.rawValue
         case let .fraction(number, _, _, _, _): number.rawValue
-        case let .whole(number, _, _, _, _, _): number.rawValue
+        case let .whole(number, _, _, _, _, _), let .stops(number, _, _): number.rawValue
         case let .choice(choice, _, _): choice.key
         case .textSize: PanelNumber.uiScale.rawValue
         case .offersAgain: "offers"
@@ -36,7 +38,7 @@ enum PanelSettingRow: Identifiable {
     /// Whether the row draws a rail under its name.
     var isRail: Bool {
         switch self {
-        case .fraction, .whole: true
+        case .fraction, .whole, .stops: true
         default: false
         }
     }
@@ -49,6 +51,7 @@ extension PanelSettingsTopic {
         case .alerts: "Alerts"
         case .waiting: "When a session waits for you"
         case .finished: "When one finishes"
+        case .taskmaster: "Taskmaster"
         case .look: "Look"
         case .onACard: "On a card"
         case .rows: "Rows"
@@ -56,22 +59,39 @@ extension PanelSettingsTopic {
         }
     }
 
-    /// The topic's name in its page's bar, between Back and Done, which has no room for the whole of the longest.
-    var title: String { self == .waiting ? "When a session waits" : head }
-
-    var symbol: String {
+    /// The name of the page of the topic's rows, between Back and Done, which has no room for the whole of the longest.
+    /// The taskmaster's rows are a page further, past its switch.
+    var title: String {
         switch self {
-        case .alerts: "bell"
-        case .waiting: "questionmark.bubble"
-        case .finished: "checkmark.circle"
-        case .look: "paintpalette"
-        case .onACard: "rectangle.and.text.magnifyingglass"
-        case .rows: "list.bullet"
-        case .experimental: "flask"
+        case .waiting: "When a session waits"
+        case .taskmaster: "How it decides"
+        default: head
         }
     }
 
-    /// page.html's SETTING_ROWS but Mobile access and the taskmaster, which only the Mac's own page changes.
+    var icon: PanelSettingIcon {
+        switch self {
+        case .alerts: .symbol("bell")
+        case .waiting: .symbol("questionmark.bubble")
+        case .finished: .symbol("checkmark.circle")
+        case .taskmaster: .mark(PanelMark.taskmaster)
+        case .look: .symbol("paintpalette")
+        case .onACard: .symbol("rectangle.and.text.magnifyingglass")
+        case .rows: .symbol("list.bullet")
+        case .experimental: .symbol("flask")
+        }
+    }
+
+    /// What the topic's rows do, under their card, where the rows alone do not say.
+    var foot: String? {
+        guard self == .taskmaster else { return nil }
+        return "While you are away, the model picks the recommended option for a question that has waited. On Instant it "
+            + "answers at once, also while you are at the Mac. Before each answer, the panel saves a snapshot in the "
+            + "project's git repository."
+    }
+
+    /// page.html's SETTING_ROWS but Mobile access, which only the Mac's own page changes, and the taskmaster's switch,
+    /// which its page draws beside its hood.
     var rows: [PanelSettingRow] {
         switch self {
         case .alerts: [
@@ -92,6 +112,11 @@ extension PanelSettingsTopic {
             .toggle(.finishedWash, "Green wash"),
             .toggle(.markBadge, "Done as the pane's badge"),
             .toggle(.tabStatus, "Status under the tab title"),
+        ]
+        case .taskmaster: [
+            .choice(.taskmasterModel, "Model"),
+            .stops(.taskmasterSureness, "How sure it must be", .sureness),
+            .stops(.taskmasterWait, "How long a question waits first", .wait),
         ]
         case .look: [
             .choice(.cardStyle, "Card style"),
@@ -170,7 +195,7 @@ extension PanelSettingsStore {
             if case .toggle? = values[toggle.rawValue] { return true }
         case let .fraction(number, _, _, _, _):
             if case .number? = values[number.rawValue] { return true }
-        case let .whole(number, _, _, _, _, _):
+        case let .whole(number, _, _, _, _, _), let .stops(number, _, _):
             if case .wholeNumber? = values[number.rawValue] { return true }
         case let .choice(choice, _, _):
             return choice.value(values[choice.key]) != nil
@@ -286,6 +311,7 @@ struct PanelSettingsTopicPage: View {
                                      first: index == 0, ink: ink) { row(shown[index]) }
                 }
             }
+            if let foot = topic.foot { PanelSettingFoot(words: foot, ink: ink) }
             let heldOff = shown.compactMap(needElsewhere)
             if !heldOff.isEmpty { PanelSettingFoot(words: heldOff.joined(separator: " "), ink: ink) }
         }
@@ -383,6 +409,18 @@ struct PanelSettingsTopicPage: View {
             if case let .wholeNumber(_, value)? = store.values[number.rawValue] {
                 rail(label, Double(value), range: Double(low)...Double(high), step: Double(step), unit: unit,
                      dimmed: dimmed) { .wholeNumber(number, Int($0.rounded())) }
+            }
+        case let .stops(number, label, stops):
+            if case let .wholeNumber(_, value)? = store.values[number.rawValue] {
+                // The rail counts the stops. Until one is picked the figure is the Mac's own value, which may be between two.
+                let stop = Double(stops.index(nearest: value))
+                PanelSettingRail(label: label, value: stop,
+                                 scale: PanelTickScale(range: 0...Double(stops.values.count - 1), step: 1),
+                                 figure: { stops.figure($0 == stop ? value : stops.values[Int($0)]) },
+                                 stops: stops.names, ink: ink) {
+                    // A drag that comes back to where it set off changes nothing.
+                    if $0 != stop { store.save(.wholeNumber(number, stops.values[Int($0)]), label: label) }
+                }
             }
         case let .choice(choice, label, note):
             if let current = choice.value(store.values[choice.key]) {

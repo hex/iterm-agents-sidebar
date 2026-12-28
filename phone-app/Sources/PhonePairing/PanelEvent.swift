@@ -22,12 +22,17 @@ public struct PanelFrame: Equatable, Sendable {
     public let tabStatusContested: Bool
     /// The partnered cards, each pair once.
     public let pairs: [PanelPair]
+    /// The Mac's taskmaster; absent from the frame a stream opens with before the first rebuild.
+    public let taskmaster: PanelTaskmaster?
+    /// A number that moves when a setting is saved, on the Mac or on a device; nil from a Mac that sends none.
+    public let settingsRev: Int?
     /// The sections the app could not read, each with why: the sessions stay live without them.
     public let unreadableSections: [PanelUnreadableSection]
 
     public init(groups: [PanelGroup], cardSettings: PanelCardSettings? = nil, accounts: [PanelAccount]? = nil,
                 loginToAdd: String? = nil, codex: PanelCodex? = nil, terminalBackground: String? = nil, update: String? = nil,
                 offersStatusline: Bool = false, tabStatusContested: Bool = false, pairs: [PanelPair] = [],
+                taskmaster: PanelTaskmaster? = nil, settingsRev: Int? = nil,
                 unreadableSections: [PanelUnreadableSection] = []) {
         self.groups = groups
         self.cardSettings = cardSettings
@@ -39,6 +44,8 @@ public struct PanelFrame: Equatable, Sendable {
         self.offersStatusline = offersStatusline
         self.tabStatusContested = tabStatusContested
         self.pairs = pairs
+        self.taskmaster = taskmaster
+        self.settingsRev = settingsRev
         self.unreadableSections = unreadableSections
     }
 }
@@ -56,6 +63,52 @@ public struct PanelPair: Equatable, Sendable {
     }
 }
 
+/// The Mac's taskmaster, which answers a waiting question with its recommended option: whether it is on, how many
+/// minutes a question waits for it first, with 0 for at once, and the session id of the card it decides for now.
+public struct PanelTaskmaster: Equatable, Sendable {
+    public let on: Bool
+    public let wait: Int
+    public let deciding: String?
+
+    public init(on: Bool, wait: Int, deciding: String?) {
+        self.on = on
+        self.wait = wait
+        self.deciding = deciding
+    }
+}
+
+/// An answer the taskmaster gave in a session since its owner's last prompt there.
+public struct PanelTaskmasterAnswer: Equatable, Sendable, Identifiable {
+    public struct Question: Equatable, Sendable {
+        public let question: String
+        /// The option it picked, as the agent labelled it.
+        public let option: String
+        /// How sure the model was, in percent.
+        public let sure: Int
+
+        public init(question: String, option: String, sure: Int) {
+            self.question = question
+            self.option = option
+            self.sure = sure
+        }
+    }
+
+    /// The tool call that asked, which a Go back names.
+    public let id: String
+    /// When it was given, epoch seconds.
+    public let at: Double
+    public let questions: [Question]
+    /// Why the model took the option, in its words.
+    public let reason: String
+
+    public init(id: String, at: Double, questions: [Question], reason: String) {
+        self.id = id
+        self.at = at
+        self.questions = questions
+        self.reason = reason
+    }
+}
+
 /// One of a card's listeners: the listener a Stop or an Open names, and what the card calls its process.
 public struct PanelPort: Equatable, Sendable {
     public let listener: PanelListener
@@ -67,8 +120,8 @@ public struct PanelPort: Equatable, Sendable {
     }
 }
 
-/// A section of the frame beside the sessions (accounts, codex, card_settings, terminal_background) that the app
-/// could not read, by its key in the frame, and why.
+/// A section of the frame beside the sessions (accounts, codex, card_settings, terminal_background, taskmaster) that
+/// the app could not read, by its key in the frame, and why.
 public struct PanelUnreadableSection: Equatable, Sendable {
     public let name: String
     public let refusal: PanelEventRefusal
@@ -334,13 +387,18 @@ public struct PanelRow: Equatable, Sendable {
     public let photoSend: PanelPhotoSend?
     public let shots: [PanelShot]
     public let shotReplies: Bool
+    /// What the taskmaster answered here since the owner's last prompt.
+    public let taskmasterAnswers: [PanelTaskmasterAnswer]
+    /// The taskmaster stays out of this card's folder: its questions wait for the owner.
+    public let leftToOwner: Bool
 
     public init(sessionID: String, depth: Int, label: String, state: PanelState?, task: PanelTask?, model: String?,
                 context: Double?, branch: String?, provider: String?, question: PanelQuestion? = nil,
                 subagents: [PanelSubagent] = [], unseen: Bool = false, workingSince: Double? = nil,
                 partner: String? = nil, ports: [PanelPort] = [], linkRefusal: String? = nil, tmuxPane: PanelPane? = nil,
                 host: String? = nil, inFront: String? = nil, vim: String? = nil, photoSend: PanelPhotoSend? = nil,
-                shots: [PanelShot] = [], shotReplies: Bool = false, title: String? = nil, path: String? = nil) {
+                shots: [PanelShot] = [], shotReplies: Bool = false, title: String? = nil, path: String? = nil,
+                taskmasterAnswers: [PanelTaskmasterAnswer] = [], leftToOwner: Bool = false) {
         self.sessionID = sessionID
         self.depth = depth
         self.label = label
@@ -366,6 +424,8 @@ public struct PanelRow: Equatable, Sendable {
         self.photoSend = photoSend
         self.shots = shots
         self.shotReplies = shotReplies
+        self.taskmasterAnswers = taskmasterAnswers
+        self.leftToOwner = leftToOwner
     }
 
     public var offersCamera: Bool { takesPhoto && shotReplies }
@@ -535,11 +595,14 @@ public enum PanelEvent: Equatable, Sendable {
         let pairs = section("partners") { (field) throws(PanelEventRefusal) in
             try field.array().map { (value) throws(PanelEventRefusal) in try value.pair() }
         }
+        let taskmaster = section("taskmaster") { (field) throws(PanelEventRefusal) in try field.taskmaster() }
+        let settingsRev = section("settings_rev") { (field) throws(PanelEventRefusal) in try field.integer() }
         return .snapshot(PanelFrame(groups: groups, cardSettings: cardSettings, accounts: store?.accounts,
                                     loginToAdd: store?.loginToAdd, codex: codex,
                                     terminalBackground: background, update: update,
                                     offersStatusline: statusline ?? false, tabStatusContested: tabStatus ?? false,
-                                    pairs: pairs ?? [], unreadableSections: unreadableSections))
+                                    pairs: pairs ?? [], taskmaster: taskmaster, settingsRev: settingsRev,
+                                    unreadableSections: unreadableSections))
     }
 
     /// The gateway's addresses event, `{"l": ..., "h": ..., "t": ...}` with the QR's fields and rules, each field once
@@ -775,7 +838,9 @@ private struct FrameJSON {
                         shots: (try? row.optional("shots")?.array())?.compactMap { $0.shot() } ?? [],
                         shotReplies: (try? row.optional("shot_replies")?.boolean()) ?? false,
                         title: try? row.optional("title")?.string(),
-                        path: try? row.optional("path")?.string())
+                        path: try? row.optional("path")?.string(),
+                        taskmasterAnswers: try row.optional("taskmaster")?.taskmasterAnswers() ?? [],
+                        leftToOwner: try row.optional("taskmaster_left")?.boolean() ?? false)
     }
 
     private func photoSend() -> PanelPhotoSend? {
@@ -826,6 +891,27 @@ private struct FrameJSON {
             throw wrongType("a listener with a pid above 1 and a port from 1 to 65535")
         }
         return PanelPort(listener: listener, program: try fields.optional("program", nullIsAbsent: true)?.string())
+    }
+
+    func taskmaster() throws(PanelEventRefusal) -> PanelTaskmaster {
+        let fields = try object()
+        return PanelTaskmaster(on: try fields.required("on").boolean(), wait: try fields.required("wait").integer(),
+                               deciding: try fields.optional("deciding", nullIsAbsent: true)?.string())
+    }
+
+    func taskmasterAnswers() throws(PanelEventRefusal) -> [PanelTaskmasterAnswer] {
+        try object().required("answers").array().map { (value) throws(PanelEventRefusal) in
+            let fields = try value.object()
+            return PanelTaskmasterAnswer(
+                id: try fields.required("id").string(), at: try fields.required("at").time(),
+                questions: try fields.required("questions").array().map { (value) throws(PanelEventRefusal) in
+                    let asked = try value.object()
+                    return PanelTaskmasterAnswer.Question(question: try asked.required("question").string(),
+                                                          option: try asked.required("option").string(),
+                                                          sure: try asked.required("sure").integer())
+                },
+                reason: try fields.required("reason").string())
+        }
     }
 
     /// A pair of partnered cards; its open task is read only for whether there is one.

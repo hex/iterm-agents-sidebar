@@ -16,6 +16,9 @@ public enum PanelWords {
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
+    /// A count of minutes in a sentence: "1 minute", "10 minutes".
+    public static func minutes(_ count: Int) -> String { count == 1 ? "1 minute" : "\(count) minutes" }
+
     /// JavaScript's Math.round: halves go up, toward positive infinity.
     private static func jsRound(_ value: Double) -> Double { (value + 0.5).rounded(.down) }
 

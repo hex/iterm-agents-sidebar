@@ -49,6 +49,7 @@ struct PanelTray: View {
     let capturing: Bool
     /// A shell has no conversation, so More offers Close alone.
     let isAgent: Bool
+    let taskmasterOn: Bool
     let links: PanelCardLinks
     let neighbors: (previous: String?, next: String?)
     let onMove: (String) -> Void
@@ -89,6 +90,9 @@ struct PanelTray: View {
                         Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
                     }
                     if let report = facts.report { PanelReportBody(report: report, ink: ink) }
+                    ForEach(card.taskmasterLines, id: \.row.sessionID) { line in
+                        PanelTaskmasterAnswers(line: line, ink: ink, actions: actions)
+                    }
                     if let reading = actions.contexts[row.sessionID] {
                         PanelContextBlock(reading: reading, ink: ink)
                     }
@@ -229,6 +233,7 @@ struct PanelTray: View {
 
     private func bar(_ session: PanelSessionID) -> some View {
         let all = PanelTileAction.offered(for: row, isAgent: isAgent, links: links)
+        let quiet = all.filter { !$0.inBar && !$0.destructive }
         return HStack(spacing: 8) {
             HStack(spacing: 0) {
                 ForEach(all.filter(\.inBar)) { tile in
@@ -241,7 +246,11 @@ struct PanelTray: View {
                     .accessibilityIdentifier("tray.tile")
                 }
                 Menu {
-                    ForEach(all.filter { !$0.inBar && !$0.destructive }) { tile in
+                    ForEach(quiet.filter { !$0.typesCommand }) { tile in
+                        Button(tile.title, systemImage: tile.symbol) { perform(tile, session) }
+                    }
+                    if isAgent, row.offersLeaving(taskmasterOn: taskmasterOn) { leavesQuestions(session) }
+                    ForEach(quiet.filter(\.typesCommand)) { tile in
                         Button(tile.title, systemImage: tile.symbol) { perform(tile, session) }
                     }
                     Divider()
@@ -272,6 +281,24 @@ struct PanelTray: View {
         }
         .buttonStyle(.plain)
         .tint(ink.fg)
+    }
+
+    /// Keeps the taskmaster out of every session in the card's folder while it is ticked. The tick is the frame's, so it
+    /// shows what the Mac keeps.
+    private func leavesQuestions(_ session: PanelSessionID) -> some View {
+        Toggle(isOn: Binding(get: { row.leftToOwner }, set: { left in
+            actions.send(.leaveQuestions(of: session, left), subject: row.label, action: "Leave its questions to me",
+                         accepted: { _ in
+                PanelOutcome(kind: .accepted, text: left ? "questions in this folder wait for you"
+                    : "the taskmaster may answer in this folder")
+            })
+        })) {
+            Label {
+                Text("Leave its questions to me")
+            } icon: {
+                Image(uiImage: PanelMark.taskmaster.menuIcon())
+            }
+        }
     }
 
     /// Each listener of the card, by port: Open, and Stop held to confirm, as page.html's ports list offers them.
@@ -374,6 +401,11 @@ struct PanelTileAction: Identifiable, Equatable {
         case .resume, .terminal, .camera, .photo: true
         default: false
         }
+    }
+
+    /// A slash command, which More lists after the card's other actions.
+    var typesCommand: Bool {
+        if case .command = kind { true } else { false }
     }
 
     /// When Resume occupies the first spot, Show remains available in More.

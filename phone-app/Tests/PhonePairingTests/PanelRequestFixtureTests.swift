@@ -27,6 +27,9 @@ private let fixtures: [(String, Sent)] = {
         ("action-answer-ticks", bytes(.answer(session, ticks: PanelTicks([3, 1])!, question: "Which one?", step: .question(1)))),
         ("action-answer-submit", bytes(.submit(session, question: "Which one?"))),
         ("action-answer-gate", bytes(.answer(session, gate: .yes, id: "toolu_01"))),
+        ("taskmaster-week", bytes(.taskmasterWeek)),
+        ("taskmaster-leave", bytes(.leaveQuestions(of: session, true))),
+        ("taskmaster-go-back", bytes(.goBack(session, on: "one"))),
         ("settings-read", bytes(.settings)),
         ("settings-save-one", bytes(.save(PanelSettingsChange([.toggle(.sound, false)])!))),
         ("settings-save-hand-order", bytes(.save(PanelSettingsChange([.order(.hand), .names(.handOrder, ["api", "web"])])!))),
@@ -72,8 +75,9 @@ private let pastRows = [
 /// not keep leaves the saved sheet different.
 private let everySetting: [PanelSetting] = {
     let offByDefault: Set<PanelToggle> = [.focusBlocked, .autoSwitch, .expandShells, .limitsFolded, .activityCache,
-                                          .links, .commitHeatmap, .codexMemoryNote]
-    let wholeNumbers: [PanelWholeNumber: Int] = [.contextThreshold: 55, .cpuThreshold: 250]
+                                          .links, .commitHeatmap, .codexMemoryNote, .taskmaster]
+    let wholeNumbers: [PanelWholeNumber: Int] = [.contextThreshold: 55, .cpuThreshold: 250,
+                                               .taskmasterSureness: 83, .taskmasterWait: 12]
     let numbers: [PanelNumber: Double] = [.volume: 0.7, .memoryThreshold: 4.5, .diskThreshold: 8,
                                           .lowDiskThreshold: 60, .uiScale: 1.3]
     let lists: [PanelNameList: [String]] = [.handOrder: ["api", "web"], .sheetFolds: ["limits"]]
@@ -82,7 +86,7 @@ private let everySetting: [PanelSetting] = {
         + PanelNumber.allCases.map { .number($0, numbers[$0]!) }
         + PanelNameList.allCases.map { .names($0, lists[$0]!) }
         + [.order(.attention), .providerMark(.corner), .shellFont(.mono), .cardStyle(.air), .cardAnatomy(.name),
-           .historyTab(.activity), .projectCommands(.menu)]
+           .historyTab(.activity), .projectCommands(.menu), .taskmasterModel(.haiku)]
 }()
 
 /// The settings a device may save, by kind, with each number's range and each choice's values.
@@ -103,6 +107,7 @@ private func settingsSchema() throws -> Data {
             "card_style": PanelCardStyle.allCases.map(\.rawValue),
             "card_anatomy": PanelCardAnatomy.allCases.map(\.rawValue),
             "history_tab": PanelHistoryTab.allCases.map(\.rawValue),
+            "taskmaster_model": PanelTaskmasterModel.allCases.map(\.rawValue),
             "project_commands": PanelProjectCommandsPlace.allCases.map(\.rawValue),
         ],
     ]
@@ -117,7 +122,7 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
     let keys = everySetting.map(\.key)
     #expect(Set(keys).count == keys.count)
     #expect(keys.count == PanelToggle.allCases.count + PanelWholeNumber.allCases.count + PanelNumber.allCases.count
-        + PanelNameList.allCases.count + 7)
+        + PanelNameList.allCases.count + 8)
 }
 
 @Test func thePanelRequestFixturesAreTheBytesThisDeviceSends() throws {
@@ -209,6 +214,28 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     try expectAnswer("tab-status", PanelRequest.handOverTabStatus, PanelHandOver(removed: 3))
     try expectAnswer("link", PanelRequest.link(from: PanelSessionID("a")!, to: PanelSessionID("b")!), .partnership)
     try expectAnswer("context", PanelRequest.context(PanelSessionID("s")!), PanelContextRead(json: Data(#"{"rows":[]}"#.utf8)))
+    let session = PanelSessionID("w0t0p0:SESSION")!
+    try expectAnswer("taskmaster-leave", PanelRequest.leaveQuestions(of: session, true), done)
+    try expectAnswer("taskmaster-go-back", PanelRequest.goBack(session, on: "one"), done)
+    let chosen = PanelTaskmasterWeek.Question(question: "Which approach?", option: "Small", sure: 86, reason: "It fits.")
+    let week = PanelTaskmasterWeek(days: 7, unread: 1, sessions: [
+        .init(folder: "/tmp/project", pane: session, decisions: [
+            .init(id: "one", at: 1789646399.5, outcome: .answered, code: nil, reason: nil, pane: session,
+                  questions: [chosen]),
+            .init(id: "two", at: 1789646398.5, outcome: .left, code: "word", reason: "Owner only.", pane: nil,
+                  questions: [.init(question: "Share it?", option: "Push", sure: nil, reason: nil)]),
+            .init(id: "three", at: 1789646397.5, outcome: .left, code: "set", reason: "Several questions.", pane: nil,
+                  questions: [.init(question: "Which file?", option: nil, sure: nil, reason: nil),
+                              .init(question: "Which folder?", option: nil, sure: nil, reason: nil)]),
+            .init(id: "four", at: 1789646396.5, outcome: .typing, code: nil, reason: nil, pane: nil,
+                  questions: [chosen]),
+        ]),
+        .init(folder: nil, pane: nil, decisions: [
+            .init(id: "five", at: 1789646395.5, outcome: .left, code: "gone", reason: "Session closed.", pane: nil,
+                  questions: [.init(question: "Where?", option: nil, sure: nil, reason: nil)]),
+        ]),
+    ])
+    try expectAnswer("taskmaster-week", PanelRequest.taskmasterWeek, week)
     try expectAnswer("past", PanelRequest.past, PanelPastReading(rows: pastRows))
     let report = PanelRequest.activity.read(try answer("activity"))
     guard case let .answered(read) = report else { Issue.record("activity reads as \(report)"); return }
@@ -216,7 +243,8 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     #expect(fields.keys.sorted() == activityKeys)
     let allKeys = Set(PanelToggle.allCases.map(\.rawValue) + PanelWholeNumber.allCases.map(\.rawValue)
         + PanelNumber.allCases.map(\.rawValue) + PanelNameList.allCases.map(\.rawValue)
-        + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands"])
+        + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands",
+           "taskmaster_model"])
     #expect(settingKeys(PanelRequest.settings.read(try answer("settings-read"))) == allKeys)
     let one = PanelRequest.settings.read(try answer("settings-save-one"))
     #expect(settingKeys(one) == allKeys)

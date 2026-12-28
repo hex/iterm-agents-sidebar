@@ -3,7 +3,7 @@
 
 /// The topics of the settings sheet that the Mac's settings fill, in the sheet's order.
 public enum PanelSettingsTopic: String, CaseIterable, Sendable {
-    case alerts, waiting, finished, look, onACard, rows, experimental
+    case alerts, waiting, finished, taskmaster, look, onACard, rows, experimental
 
     /// What the topic is set to, in one line. The line is absent when the Mac supplies none of its settings.
     public func summary(of values: [String: PanelSetting]) -> String? {
@@ -52,6 +52,11 @@ public enum PanelSettingsTopic: String, CaseIterable, Sendable {
             }
             if parts.isEmpty { return "Nothing" }
 
+        case .taskmaster:
+            guard has(.taskmaster) else { return nil }
+            guard on(.taskmaster) else { return "Off" }
+            parts = ["on"] + Self.taskmasterWay(of: values, sure: "")
+
         case .look:
             if let style = words(.cardStyle) { parts.append(style) }
             if let anatomy = words(.cardAnatomy) { parts.append(anatomy) }
@@ -89,5 +94,26 @@ public enum PanelSettingsTopic: String, CaseIterable, Sendable {
             parts[0] = parts[0].prefix(1).uppercased() + parts[0].dropFirst()
         }
         return parts.joined(separator: ", ") + (self == .experimental ? " on" : "")
+    }
+
+    /// How the taskmaster decides, in one line; nil when the Mac supplies none of it.
+    public static func taskmasterWay(of values: [String: PanelSetting]) -> String? {
+        let parts = taskmasterWay(of: values, sure: "at least ")
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    private static func taskmasterWay(of values: [String: PanelSetting], sure: String) -> [String] {
+        var parts: [String] = []
+        if case let .taskmasterModel(model)? = values[PanelChoice.taskmasterModel.key],
+           let name = PanelChoice.taskmasterModel.options.first(where: { $0.value == model.rawValue })?.label {
+            parts.append(name)
+        }
+        if case let .wholeNumber(_, sureness)? = values[PanelWholeNumber.taskmasterSureness.rawValue] {
+            parts.append("\(sure)\(sureness)% sure")
+        }
+        if case let .wholeNumber(_, wait)? = values[PanelWholeNumber.taskmasterWait.rawValue] {
+            parts.append(wait == 0 ? "at once" : "after \(PanelWords.minutes(wait))")
+        }
+        return parts
     }
 }

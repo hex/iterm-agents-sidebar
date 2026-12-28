@@ -257,6 +257,7 @@
  "links": [],
  "partners": [],
  "phone_rev": 0,
+ "settings_rev": 0,
  "statusline": "missing",
  "taskmaster": {
   "deciding": null,

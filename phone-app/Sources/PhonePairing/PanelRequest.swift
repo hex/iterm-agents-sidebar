@@ -3,9 +3,8 @@
 import Foundation
 
 /// One request to the Mac's panel port, built only by the functions below, one per request the panel page sends, and by
-/// those of NoticeRequests.swift. None
-/// builds `POST /uninstall`, which stays on the Mac, or a settings save naming `phone_access` or `phone_networks`,
-/// which only the Mac's own page changes (the spec's authorization matrix).
+/// those of NoticeRequests.swift. Uninstall and pairing stay on the Mac. Only a card's taskmaster request changes
+/// the folders in `taskmaster_left`.
 public struct PanelRequest<Answer: Sendable>: Sendable {
     public let method: String
     public let path: String
@@ -201,6 +200,18 @@ public enum PanelGitHubPage: String, Sendable {
 }
 
 extension PanelRequest where Answer == PanelDone {
+    /// Leaves the questions of all sessions in this folder to the owner while on.
+    public static func leaveQuestions(of session: PanelSessionID, _ on: Bool) -> Self {
+        let fields: [String: JSONBody] = ["op": .text("leave"), "session": .text(session.text), "on": .flag(on)]
+        return PanelRequest("POST", "/taskmaster", body: Data(jsonText(fields).utf8), answer: done)
+    }
+
+    /// Asks the session to go back on one answer. Like the page, this shows a refusal without offering Stash.
+    public static func goBack(_ session: PanelSessionID, on answer: String) -> Self {
+        let fields: [String: JSONBody] = ["op": .text("go_back"), "session": .text(session.text), "id": .text(answer)]
+        return PanelRequest("POST", "/taskmaster", body: Data(jsonText(fields).utf8), answer: done)
+    }
+
     /// Brings the card's pane to the front in iTerm2.
     public static func focus(_ session: PanelSessionID) -> Self { action(session, "focus") }
 
@@ -464,6 +475,13 @@ extension PanelRequest where Answer == PanelSettings {
             }
         }
         return PanelSettings(values: values, unread: unread.sorted())
+    }
+}
+
+extension PanelRequest where Answer == PanelTaskmasterWeek {
+    /// The taskmaster's recent decisions grouped by the folders where the sessions worked.
+    public static var taskmasterWeek: Self {
+        PanelRequest("GET", "/taskmaster", answer: PanelTaskmasterWeek.read)
     }
 }
 

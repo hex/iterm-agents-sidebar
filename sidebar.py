@@ -183,9 +183,6 @@ def version(path=None):
     except OSError:
         return None
 
-#: Why a device's request that would change the taskmaster is refused.
-TASKMASTER_ON_THE_MAC = "the taskmaster is managed on the Mac"
-
 #: The daemon owns the shape. A key the page posts that is not here is a
 #: version mismatch, not a new setting.
 DEFAULT_SETTINGS = {
@@ -288,7 +285,7 @@ DEFAULT_SETTINGS = {
     "phone_networks": [],
     # Answers a Claude Code session's waiting question with the option the agent recommended, once a model judges the
     # owner would: the model asked, how sure it must be in percent, and how many minutes a question waits first, for an
-    # owner who is away. At 0 it answers at once, with the owner at the Mac too. Only the Mac's own page changes these.
+    # owner who is away. At 0 it answers at once, with the owner at the Mac too.
     "taskmaster": False,
     "taskmaster_model": "opus",
     "taskmaster_sureness": 80,
@@ -297,10 +294,8 @@ DEFAULT_SETTINGS = {
     "taskmaster_left": [],
 }
 
-#: What a device is refused to save, since only the Mac's own page changes it -> what the refusal says.
-MAC_SETTINGS = {"phone_access": "pairing is managed on the Mac", "phone_networks": "pairing is managed on the Mac",
-                **{key: TASKMASTER_ON_THE_MAC for key in ("taskmaster", "taskmaster_model", "taskmaster_sureness",
-                                                          "taskmaster_wait", "taskmaster_left")}}
+#: Only the Mac's own page can change pairing and the networks that offer it.
+MAC_SETTINGS = {"phone_access": "pairing is managed on the Mac", "phone_networks": "pairing is managed on the Mac"}
 
 #: The settings that change what a session card shows, which every frame carries so a phone draws its cards as
 #: the panel does. Named one by one: the rest of the settings never reach a phone this way. The frame also says
@@ -4481,8 +4476,6 @@ class Sidebar:
             return self._json(403, {"error": "pairing is managed on the Mac"})
         if method == "POST" and path == "/uninstall" and asker is not FROM_MAC:
             return self._json(403, {"error": "uninstall stays on the Mac"})
-        if path == "/taskmaster" and asker is not FROM_MAC:
-            return self._json(403, {"error": TASKMASTER_ON_THE_MAC})
         if method == "POST" and path == "/page-focus" and asker is not FROM_MAC:
             return self._json(403, {"error": "the panel's focus is the Mac's to report"})
         if method == "POST" and path == "/notice-answer" and isinstance(asker, FromGateway):
@@ -4654,12 +4647,12 @@ class Sidebar:
         return self._json(500, {"error": reason})
 
     def _taskmaster(self, body, asker):
-        """What the Mac's page asks of the taskmaster on one card: leave its folder's questions to the owner or take
+        """What a card asks of the taskmaster: leave its folder's questions to the owner or take
         them back, or go back on an answer."""
         request = self._body(body) or {}
         op, pane = request.get("op"), request.get("session")
         if op == "leave" and isinstance(pane, str) and isinstance(request.get("on"), bool):
-            return self._leave_folder(pane, request["on"])
+            return self._leave_folder(pane, request["on"], asker)
         if op == "go_back" and isinstance(pane, str) and isinstance(request.get("id"), str):
             return self._go_back(pane, request["id"], asker)
         return self._json(400, {"error": "malformed body"})
@@ -4670,7 +4663,7 @@ class Sidebar:
         except taskmaster_duty.Left as why:
             return self._json(500, {"error": why.reason})
 
-    def _leave_folder(self, pane, on):
+    def _leave_folder(self, pane, on, asker):
         folder = self.duty.folder(pane)
         if folder is None:
             return self._json(409, {"error": "the session has gone"})
@@ -4681,7 +4674,7 @@ class Sidebar:
                     left = left + [folder]
                 elif not on:
                     left = [kept for kept in left if not taskmaster_duty.left_to_owner(folder, [kept])]
-                save_settings({"taskmaster_left": left}, self.settings_path)
+                self._effect(asker, save_settings, {"taskmaster_left": left}, self.settings_path)
         except OSError as err:
             return self._settings_save_error(err)
         self.duty.changed()
@@ -4692,7 +4685,11 @@ class Sidebar:
             text = await asyncio.to_thread(self.duty.go_back, pane, answer)
         except taskmaster_duty.Left as why:
             return self._json(409, {"error": why.reason})
-        return await self._answered(self.action_fn(pane, "prompt", text + "\n", asker), asker, "prompt")
+        try:
+            answering = self._effect(asker, self.action_fn, pane, "prompt", text + "\n", asker)
+        except PhoneAccessChanged:
+            return self._json(503, {"error": "phone access changed"})
+        return await self._answered(answering, asker, "prompt")
 
     def _phone_network(self, path, body):
         """Turn on the local network the row showed, or Turn off one turned on: the Mac's page alone reaches
@@ -6320,6 +6317,10 @@ class Bridge:
         #: Bumped whenever the gateway's presence connects, speaks or ends. The frame carries it, and the page
         #: fetches the Settings row again when it moves: frames also reach phones, and the row must not.
         self.phone_rev = 0
+        #: Bumped when a rebuild finds the settings changed since the one before. The frame carries it, so the page
+        #: and a phone's open settings read them again: each changes them, and neither hears of the other's save.
+        self.settings_rev = 0
+        self._settings_seen = None
         self._stop_task = None
         self._stop_parts = {}
         self._status_stop = None
@@ -6792,6 +6793,9 @@ class Bridge:
     async def _rebuild_once(self):
         await self.app.async_refresh()
         settings = load_settings()
+        if self._settings_seen is not None and settings != self._settings_seen:
+            self.settings_rev += 1
+        self._settings_seen = settings
         sessions = await self.read_sessions()
         # What was set on the frame since the last rebuild stays in the frame a phone change pushes during this one.
         if self._complete is not None and not self._frame_under_way:
@@ -6804,6 +6808,7 @@ class Bridge:
         self.latest["version"] = version()
         self.latest["card_settings"] = {key: settings[key] for key in CARD_SETTINGS}
         self.latest["phone_rev"] = self.phone_rev
+        self.latest["settings_rev"] = self.settings_rev
         self.latest["terminal_font"] = self.terminal_font
         label = os.environ.get("AGENTS_SIDEBAR_GATEWAY_LABEL", GATEWAY_LABEL)
         self.latest["gateway_installed"] = (Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").is_file()

@@ -339,7 +339,8 @@ to where it stood and ask you again.
 It starts off. The hooded monk beside the release number turns it on and off,
 and so does Settings > Taskmaster. Right-click the monk for what it did in the
 last 7 days: each question it answered or left to you, and why. While it's on, it
-also sits on your list, on the card that asks, and turns its face to the pointer. See [docs/usage.md](docs/usage.md#taskmaster).
+also sits on your list, on the card that asks, and turns its face to the pointer.
+A paired phone has the same switch, settings, list and **Go back**. See [docs/usage.md](docs/usage.md#taskmaster).
 
 ### Restoring closed windows
 
@@ -677,8 +678,7 @@ with Bonjour, as `_agents-sidebar._tcp` at 47821 under the hash of this Mac's
 public key, a name any device on that network can see. The gateway hands each paired device's request to the daemon over a
 Unix socket in `~/.local/share/agents-sidebar/link`, a folder only your user
 can open. No device reaches the daemon any other way. A paired device may ask the daemon for what
-the panel's own page asks, except Uninstall, Mobile access itself, the
-taskmaster and showing a
+the panel's own page asks, except Uninstall, Mobile access itself and showing a
 path in Finder, which stay on this Mac. The app also has no `Disk` chip or
 low-disk warning, no Restore or Dismiss for closed windows, no project command chips
 or menu entries, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice

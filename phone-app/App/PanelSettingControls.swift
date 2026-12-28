@@ -60,9 +60,14 @@ struct PanelSettingLine<Content: View>: View {
     }
 }
 
-/// A row that opens a page of the sheet: its symbol, its name over what it is set to, and a chevron.
+/// What stands before a row that opens a page: a system symbol, or a mark of the panel's own.
+enum PanelSettingIcon {
+    case symbol(String), mark(PanelMark.Glyph)
+}
+
+/// A row that opens a page of the sheet: its icon, its name over what it is set to, and a chevron.
 struct PanelSettingPageRow: View {
-    let symbol: String
+    let icon: PanelSettingIcon
     let name: String
     /// What the page's settings are now, in one line; nil for a page with none to tell.
     var summary: String?
@@ -71,12 +76,15 @@ struct PanelSettingPageRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 20, height: 20)
-                .frame(width: 22)
-                .foregroundStyle(ink.dim)
+            Group {
+                switch icon {
+                case let .symbol(name): Image(systemName: name).resizable().scaledToFit()
+                case let .mark(glyph): glyph
+                }
+            }
+            .frame(width: 20, height: 20)
+            .frame(width: 22)
+            .foregroundStyle(ink.dim)
             VStack(alignment: .leading, spacing: 0) {
                 Text(name).panelFont(12.5, .medium).foregroundStyle(ink.fg)
                 if let summary {
@@ -179,7 +187,7 @@ struct PanelSettingSwitch: View {
 }
 
 /// A number setting as page.html draws it: its name with the value beside it, a rail filled up to the knob, and the
-/// range's ends under the rail. A drag that sets off from the knob along the rail moves the value in the rail's steps,
+/// range's ends under the rail, or the name of every stop where it has few. A drag that sets off from the knob along the rail moves the value in the rail's steps,
 /// by as far as the finger has come, and saves it once let go. A drag that sets off up or down, from the knob or
 /// anywhere else on the row, scrolls the page, and a touch that goes nowhere changes nothing.
 struct PanelSettingRail: View {
@@ -190,6 +198,8 @@ struct PanelSettingRail: View {
     let value: Double
     let scale: PanelTickScale
     let figure: (Double) -> String
+    /// The stops by name, one to each step of the scale, each marked on the rail; empty for a long range.
+    var stops: [String] = []
     let ink: PanelInk
     let save: (Double) -> Void
     @State private var dragged: Double?
@@ -213,10 +223,16 @@ struct PanelSettingRail: View {
             GeometryReader { row in rail(shown, travel: row.size.width - knob) }
                 .frame(height: px(24))
                 .padding(.horizontal, 1)
-            HStack {
-                Text(figure(scale.range.lowerBound))
-                Spacer()
-                Text(figure(scale.range.upperBound))
+            Group {
+                if stops.isEmpty {
+                    HStack {
+                        Text(figure(scale.range.lowerBound))
+                        Spacer()
+                        Text(figure(scale.range.upperBound))
+                    }
+                } else {
+                    stopNames(at: scale.nearest(shown))
+                }
             }
             .panelFont(10)
             .foregroundStyle(ink.dim)
@@ -242,12 +258,34 @@ struct PanelSettingRail: View {
         }
     }
 
+    /// Each stop's name under its mark, the two ends' names flush with the rail's.
+    private func stopNames(at stop: Double) -> some View {
+        GeometryReader { row in
+            let travel = row.size.width - 2 - knob
+            ForEach(stops.indices, id: \.self) { index in
+                let edge: Alignment = index == 0 ? .leading : index == stops.count - 1 ? .trailing : .center
+                let middle = 1 + knob / 2 + travel * scale.fraction(of: Double(index))
+                Text(stops[index])
+                    .fontWeight(Double(index) == stop ? .semibold : .regular)
+                    .foregroundStyle(Double(index) == stop ? ink.fg : ink.dim)
+                    .fixedSize()
+                    .frame(width: 0, alignment: edge)
+                    .offset(x: edge == .leading ? 1 : edge == .trailing ? row.size.width - 1 : middle)
+            }
+        }
+        .frame(height: px(13))
+    }
+
     /// The rail, its fill and its knob, which has `travel` points to go from one end of the range to the other.
     private func rail(_ shown: Double, travel: CGFloat) -> some View {
         let along = travel * scale.fraction(of: shown)
         return ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: px(2)).fill(ink.fg.opacity(0.14)).frame(height: px(4))
             RoundedRectangle(cornerRadius: px(2)).fill(ink.lit).frame(width: along + knob / 2, height: px(4))
+            ForEach(stops.indices, id: \.self) { index in
+                Circle().fill(ink.fg.opacity(0.45)).frame(width: 3, height: 3)
+                    .offset(x: knob / 2 - 1.5 + travel * scale.fraction(of: Double(index)))
+            }
             Circle()
                 .fill(.white)
                 .overlay(Circle().stroke(.black.opacity(0.2), lineWidth: 0.5))

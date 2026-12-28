@@ -138,11 +138,12 @@ def admit_peer(port: Port, certificate_sha256: bytes | None, pairings: Iterable[
 #: The panel routes the gateway forwards to the daemon. The terminal routes, served in the gateway, are matched apart.
 ROUTES = {
     ("GET", "/settings"): RouteKind.DATA,
+    ("GET", "/taskmaster"): RouteKind.DATA,
     ("GET", "/past"): RouteKind.DATA,
     ("GET", "/activity"): RouteKind.DATA,
     ("GET", "/live"): RouteKind.LIVE,
     **{("POST", path): RouteKind.ACTION for path in (
-        "/settings", "/action", "/accounts", "/update", "/statusline", "/tab-status",
+        "/settings", "/taskmaster", "/action", "/accounts", "/update", "/statusline", "/tab-status",
         "/context", "/reopen", "/link", "/untie", "/review", "/stop-port", "/open-port",
         "/github", "/rebuild", "/page-error",
     )},

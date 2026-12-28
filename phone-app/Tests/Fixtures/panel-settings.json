@@ -38,6 +38,12 @@
       "system",
       "mono",
       "terminal"
+    ],
+    "taskmaster_model" : [
+      "opus",
+      "fable",
+      "sonnet",
+      "haiku"
     ]
   },
   "name_lists" : [
@@ -98,6 +104,7 @@
     "tab_colour",
     "links",
     "commit_heatmap",
+    "taskmaster",
     "codex_memory_note"
   ],
   "whole_numbers" : {
@@ -108,6 +115,14 @@
     "cpu_threshold" : [
       25,
       1600
+    ],
+    "taskmaster_sureness" : [
+      60,
+      95
+    ],
+    "taskmaster_wait" : [
+      0,
+      120
     ]
   }
 }

@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 1129
+Cache-Control: no-store
+Connection: close
+
+{"days": 7, "unread": 1, "sessions": [{"folder": "/tmp/project", "decisions": [{"id": "one", "at": 1789646399.5, "outcome": "answered", "code": null, "reason": null, "questions": [{"question": "Which approach?", "option": "Small", "sure": 86, "effect": "undoable", "reason": "It fits."}], "pane": "w0t0p0:SESSION"}, {"id": "two", "at": 1789646398.5, "outcome": "left", "code": "word", "reason": "Owner only.", "questions": [{"question": "Share it?", "option": "Push"}], "pane": null}, {"id": "three", "at": 1789646397.5, "outcome": "left", "code": "set", "reason": "Several questions.", "questions": [{"question": "Which file?"}, {"question": "Which folder?"}], "pane": null}, {"id": "four", "at": 1789646396.5, "outcome": "typing", "code": null, "reason": null, "questions": [{"question": "Which approach?", "option": "Small", "sure": 86, "effect": "undoable", "reason": "It fits."}], "pane": null}], "pane": "w0t0p0:SESSION"}, {"folder": null, "decisions": [{"id": "five", "at": 1789646395.5, "outcome": "left", "code": "gone", "reason": "Session closed.", "questions": [{"question": "Where?"}], "pane": null}], "pane": null}]}

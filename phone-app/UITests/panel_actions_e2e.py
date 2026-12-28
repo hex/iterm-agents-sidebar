@@ -31,6 +31,7 @@ import pytest  # noqa: E402
 
 import phone_photo  # noqa: E402
 import sidebar  # noqa: E402
+import taskmaster  # noqa: E402
 from e2e_teardown import attempted, ran  # noqa: E402
 from gateway_peer import TOKEN, StandInLaunchd, until  # noqa: E402
 from gateway_process import free_port, launched_gateway, link_folder, spare_home  # noqa: E402
@@ -49,6 +50,14 @@ PHOTO_TAKEN = b"2031:07:15 09:41:00"
 #: The conversation the exited card resumes, and the one its History row opens again.
 RESUMED = "0c4d1e2f-0000-4000-8000-000000000001"
 REOPENED = "0c4d1e2f-0000-4000-8000-000000000002"
+#: The conversation on the api-review card, in which the taskmaster answered the question of one tool call.
+ANSWERED = "0c4d1e2f-0000-4000-8000-000000000003"
+ANSWER = "toolu_answered"
+#: What its Go back types there, from the snapshot the record keeps with the answer.
+WENT_BACK = ("The owner disagrees with the taskmaster's answer to “Which client goes first?” (The web client (Recommended)). "
+             "Before that answer, /work/api was on branch feat/clients at 1111111. The snapshot is refs/agents-sidebar/one "
+             "(2222222). Local main stood at 3333333. Go back to that state and ask again. Explain any work done since "
+             "before discarding it.")
 #: The listener the api card shows, as its Open and Stop name it.
 LISTENER = {"pid": 4242, "port": 5173, "started_at": 1789479000}
 #: The login Claude Code uses once no stored account is active, which Add stores.
@@ -280,7 +289,7 @@ async def panel_down(env):
 
 
 #: The steps the UI test asks the host for, in its order: the panel goes down for the held update, then for Rebuild.
-STEPS = ("link", "accounts-off", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
+STEPS = ("link", "accounts-off", "taskmaster-on", "taskmaster-off-on-the-mac", "taskmaster-on-again", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
 
 
 def no_account_active(env):
@@ -293,9 +302,42 @@ def no_account_active(env):
     env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
 
 
+def with_taskmaster(env, folder):
+    """The daemon's own taskmaster over a record of the run's: one question it answered on the api-review card, whose
+    session sits in a folder of its own, and one it left to the owner there."""
+    project, transcript = folder / "api-review", folder / "api-review.jsonl"
+    project.mkdir()
+    transcript.touch()
+    duty = env.app.duty = env.bridge.duty
+    duty.record = taskmaster.Record(folder / "taskmaster.jsonl")
+    duty.changed = lambda: asyncio.ensure_future(taskmaster_framed(env))
+    kept = dict(session=ANSWERED, transcript=str(transcript), folder=str(project))
+    duty.record.append(taskmaster.Entry(
+        id="toolu_left", at=time.time() - 900, outcome="left", code="owner", reason="It deletes data.", snapshot=None,
+        questions=[{"question": "Drop the old table?"}], **kept))
+    duty.record.append(taskmaster.Entry(
+        id=ANSWER, at=time.time() - 600, outcome="answered",
+        questions=[{"question": "Which client goes first?", "option": "The web client (Recommended)", "sure": 91,
+                    "effect": "undoable", "reason": "It has the tests."}],
+        snapshot=taskmaster.Snapshot(ref="refs/agents-sidebar/one", commit="2222222", root="/work/api",
+                                     branch="feat/clients", head="1111111", main="main", main_at="3333333"), **kept))
+    env.reviewer = {"session_id": "s-review", "provider": "claude", "conversation": ANSWERED, "path": str(project),
+                    "transcript": str(transcript)}
+
+
+async def taskmaster_framed(env):
+    """Puts the taskmaster on the frame as a rebuild does, from the settings and its record, and pushes the frame."""
+    rows = env.bridge.latest["groups"][0]["rows"]
+    for row in rows:
+        row.pop("taskmaster", None)
+        row.pop("taskmaster_left", None)
+    await env.app.duty.step(env.bridge.latest, rows, [env.reviewer], sidebar.load_settings(env.settings))
+    env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
+
+
 async def take_steps(env, steps, listeners):
     """Takes each step the UI test asks for: the pairing link once the app can take it, every stored account made
-    inactive, then the daemon's link to the gateway down, then up again, twice."""
+    inactive, the taskmaster's setting on the frame, as the phone saves it and once as the Mac does, then the daemon's link to the gateway down, then up again, twice."""
     for name in STEPS:
         while not (steps / name).exists():
             await asyncio.sleep(0.1)
@@ -308,6 +350,12 @@ async def take_steps(env, steps, listeners):
             continue
         if name == "accounts-off":
             no_account_active(env)
+        elif name in ("taskmaster-on", "taskmaster-on-again"):
+            await taskmaster_framed(env)
+        elif name == "taskmaster-off-on-the-mac":
+            sidebar.save_settings({"taskmaster": False, "taskmaster_sureness": 90}, env.settings)
+            env.bridge.latest["settings_rev"] += 1
+            await taskmaster_framed(env)
         elif name in ("panel-off", "panel-off-again"):
             await panel_down(env)
             await until(lambda: env.presence.current() is None, 20)
@@ -683,6 +731,8 @@ async def main(derived, logs):
             done.append(("panel", "rebuilt"))
 
         bridge.rebuild = no_rebuild
+        with_taskmaster(env, folder)
+        await taskmaster_framed(env)
         env.sampling = asyncio.ensure_future(sample_load(logs / "load.log"))
         try:
             env.udid = new_simulator(listeners)
@@ -749,6 +799,13 @@ def check(env, done, received, calls):
         ("/accounts", {"op": "rename", "account_id": "acct-2", "alias": "laptop"}, 200),
         ("/accounts", {"op": "read"}, 200),
         ("/accounts", {"op": "add"}, 200),
+        ("/settings", {"taskmaster": True}, 200),
+        ("/settings", {"taskmaster_wait": 30}, 200),
+        ("/taskmaster", {"op": "go_back", "session": "s-review", "id": ANSWER}, 200),
+        # On again after the Mac switched it off under the open page.
+        ("/settings", {"taskmaster": True}, 200),
+        ("/taskmaster", {"op": "leave", "session": "s-review", "on": True}, 200),
+        ("/taskmaster", {"op": "leave", "session": "s-review", "on": False}, 200),
         # The update held while the panel was down never reached it, and a tap on its toast sent nothing: the hold once
         # the panel was back sent it, once.
         ("/update", None, 200),
@@ -772,10 +829,12 @@ def check(env, done, received, calls):
     want = [(path, {**body, "text": json.loads(body["text"])} if body and body.get("verb") == "answer" else body, status)
             for path, body, status in expected]
     assert got == want, f"the daemon received\n{json.dumps(got, indent=1)}\nnot\n{json.dumps(want, indent=1)}"
-    # The settings are read each time the sheet opens; the other reads once each.
+    # The settings are read each time the sheet opens, and the taskmaster's days again while its page is open; the
+    # other reads once each.
     reads = [(path, status) for method, path, body, status in received if method == "GET"]
-    assert ("/settings", 200) in reads, reads
-    assert [read for read in reads if read[0] != "/settings"] == [("/past", 200), ("/activity?days=7", 200)], reads
+    repeated = [("/settings", 200), ("/taskmaster", 200)]
+    assert all(read in reads for read in repeated), reads
+    assert [read for read in reads if read not in repeated] == [("/past", 200), ("/activity?days=7", 200)], reads
     # The keys are tests/test_answer.py's, test_pick_any.py's and test_question_set.py's for the same clicks; the photo
     # chosen from the api card's tray is typed after its context read, as one stroke.
     photo = photo_typed(done, "s-api")
@@ -794,6 +853,7 @@ def check(env, done, received, calls):
         ("s-draft", "typed", "\x13"),
         *[("s-ticks", "typed", key) for key in (left, "1", "3", "\t", "\r")],
         *[("s-set", "typed", key) for key in (left, left, "2", left, left, right, "1", right, right, "1")],
+        ("s-review", "typed", WENT_BACK), ("s-review", "typed", "\r"),
     ], f"the daemon did {done}"
     assert calls == [
         ("link", "s-luna", "s-gate"),
@@ -812,6 +872,8 @@ def check(env, done, received, calls):
     assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, ["on_card"], 80), \
         env.settings.read_text()
     assert saved["project_commands"] == "off", env.settings.read_text()
+    assert (saved["taskmaster"], saved["taskmaster_wait"], saved["taskmaster_sureness"], saved["taskmaster_left"]) == \
+        (True, 30, 90, []), env.settings.read_text()
     assert env.taken == list(STEPS), env.taken
 
 

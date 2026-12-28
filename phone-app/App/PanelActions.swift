@@ -413,6 +413,33 @@ final class PanelActions {
                 retryAnswer: retry)
     }
 
+    /// The taskmaster's answers a Go back is out for, and those whose session took one, by the answer's id.
+    private(set) var goingBack: Set<String> = []
+    private(set) var wentBack: Set<String> = []
+
+    /// Asks `session` to go back on one of the taskmaster's answers. Its button waits while the request is out and stays
+    /// spent once the Mac typed it; any other end gives the button back.
+    func goBack(_ session: PanelSessionID, on answer: String, subject: String) {
+        guard !goingBack.contains(answer), !wentBack.contains(answer) else { return }
+        goingBack.insert(answer)
+        let id = toast(subject: subject, action: "Go back", progress: nil)
+        deliver(.goBack(session, on: answer), toast: id, subject: subject, action: "Go back", quietWhenAccepted: false,
+                heldToConfirm: false, accepted: nil, countsBytes: false,
+                answered: { [weak self] _ in self?.wentBack.insert(answer) },
+                ended: { [weak self] in self?.goingBack.remove(answer) },
+                retryAnswer: Resend { [weak self] in self?.goBack(session, on: answer, subject: subject) })
+    }
+
+    /// The Mac's settings, with no toast: a reading behind an open sheet tells its owner nothing. Nil once cancelled.
+    func settings() async -> PanelResult<PanelSettings>? {
+        try? await panel.send(.settings)
+    }
+
+    /// The taskmaster's last days, with no toast: the page that shows them says how a read ended. Nil once cancelled.
+    func taskmasterWeek() async -> PanelResult<PanelTaskmasterWeek>? {
+        try? await panel.send(.taskmasterWeek)
+    }
+
     var terminalFrame: PanelFrame { panel.frame ?? PanelFrame(groups: []) }
 
     /// A terminal on `pane`, for the card named `label`, opened through the panel's look for the Mac.

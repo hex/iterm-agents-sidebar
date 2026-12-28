@@ -635,8 +635,8 @@ owner.
 | pairing | `POST /pair` | none asked | Needs the open window and the live code; JSON body: code, polling secret, certificate PEM, label |
 | pairing | `GET /pair/<pending id>` | none asked | `X-Pair-Poll` with the polling secret; waits up to 25 s |
 | pairing | anything else | | Refused; no route fallback |
-| panel | `GET /settings`, `GET /past`, `GET /activity` | a live pairing's | `GET /settings` answers without `phone_networks` (ruled 2026-12-02) |
-| panel | `POST /settings`, `/action`, `/accounts`, `/update`, `/statusline`, `/tab-status`, `/context`, `/reopen`, `/link`, `/untie`, `/review`, `/stop-port`, `/open-port`, `/github`, `/rebuild`, `/page-error` | a live pairing's | Every action the Mac's panel has (ruled 2026-11-08) but `/uninstall`; a `/settings` save that names `phone_access` or `phone_networks` gets a 403 and saves nothing, and the answer to a save leaves out `phone_networks` (ruled 2026-12-02); `Content-Type: application/json` |
+| panel | `GET /settings`, `GET /taskmaster`, `GET /past`, `GET /activity` | a live pairing's | `GET /settings` answers without `phone_networks` (ruled 2026-12-02) |
+| panel | `POST /settings`, `/taskmaster`, `/action`, `/accounts`, `/update`, `/statusline`, `/tab-status`, `/context`, `/reopen`, `/link`, `/untie`, `/review`, `/stop-port`, `/open-port`, `/github`, `/rebuild`, `/page-error` | a live pairing's | Every action the Mac's panel has (ruled 2026-11-08) but `/uninstall`; a `/settings` save that names `phone_access` or `phone_networks` gets a 403 and saves nothing, and the answer to a save leaves out `phone_networks` (ruled 2026-12-02); `Content-Type: application/json` |
 | panel | `POST /uninstall` | | Refused: removing the panel stays on the Mac (ruled 2026-11-08) |
 | panel | `POST /api-fallback` | | Not found: the panel dropped the API fallback on 2026-12-01, and with it this route and the `api_fallback` setting, which a phone could neither change nor reach from 2026-11-30 |
 | panel | `WS /live` | a live pairing's | |

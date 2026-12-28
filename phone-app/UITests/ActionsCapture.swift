@@ -10,6 +10,14 @@ final class ActionsCapture: XCTestCase {
     private static let ticks = #"{"question": "Which caches?", "options": ["Redis", "Memcached", "None"], "multi": true, "more": 0}"#
     /// Each state: its launch, and the question it stands on atlas in place of the fixture's, as JSON.
     private static let states: [(name: String, launch: [String: String], question: String?)] = [
+        ("taskmasterList", [:], nil),
+        ("taskmasterOff", [:], nil),
+        ("taskmasterDeciding", [:], nil),
+        ("taskmasterFilter", [:], nil),
+        ("taskmasterTray", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("taskmasterMenu", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("taskmasterPage", ["CAPTURE_SETTINGS": "taskmaster", "CAPTURE_WEEK": week], nil),
+        ("taskmasterHow", ["CAPTURE_SETTINGS": "taskmaster", "CAPTURE_WEEK": week], nil),
         ("trayGate", ["CAPTURE_TRAY": "s9"], nil),
         ("trayChoice", ["CAPTURE_TRAY": "s-ask"], nil),
         ("trayTicks", ["CAPTURE_TRAY": "s-ask"], ticks),
@@ -36,6 +44,24 @@ final class ActionsCapture: XCTestCase {
         ("toastUnexpected", ["CAPTURE_TOAST": "unexpected"], nil),
         ("terminalWaiting", ["CAPTURE_TRAY": "s9"], nil),
     ]
+    /// The Mac's answer to GET /taskmaster: two sessions' decisions, one of each kind among them.
+    private static let week = #"""
+        {"days": 7, "unread": 0, "sessions": [
+          {"folder": "/work/cache", "pane": "s-luna", "decisions": [
+            {"id": "toolu_2", "at": 1789479420, "outcome": "answered", "code": null, "reason": null, "pane": "s-luna", "questions": [
+              {"question": "Where should the size limit live?", "option": "In config.toml (Recommended)", "sure": 88, "reason": "The other limits of this service are read from there."}]},
+            {"id": "toolu_1", "at": 1789479120, "outcome": "answered", "code": null, "reason": null, "pane": "s-luna", "questions": [
+              {"question": "Which entries should leave the cache first?", "option": "The least recently used (Recommended)", "sure": 94, "reason": "You asked for the smallest change, and the store already keeps the time of each read."}]},
+            {"id": "toolu_0", "at": 1789477920, "outcome": "left", "code": "owner", "reason": "It deletes data.", "pane": null, "questions": [
+              {"question": "Drop the old cache table now?", "option": "Drop it (Recommended)", "sure": 71, "reason": "It deletes data that no backup holds."}]}]},
+          {"folder": "/work/atlas", "pane": null, "decisions": [
+            {"id": "a2", "at": 1789322640, "outcome": "answered", "code": null, "reason": null, "pane": null, "questions": [
+              {"question": "Keep the old endpoint for one release?", "option": "Keep it (Recommended)", "sure": 91, "reason": "Two clients still call it."}]},
+            {"id": "a1", "at": 1789320000, "outcome": "typing", "code": null, "reason": null, "pane": null, "questions": [
+              {"question": "Which test runner?", "option": "The one the repo uses (Recommended)", "sure": 97, "reason": "It is configured already."}]},
+            {"id": "a0", "at": 1789213560, "outcome": "left", "code": "recommendation", "reason": "No option is recommended.", "pane": null, "questions": [
+              {"question": "Which name for the public method?"}]}]}]}
+        """#
     /// The settings page each state opens from the first page, by its row's identifier: its title, a row it shows, and
     /// what VoiceOver reads on the card it previews.
     private static let pages: [String: (id: String, title: String, shows: String, preview: String?)] = [
@@ -57,7 +83,8 @@ final class ActionsCapture: XCTestCase {
     /// The controls this work adds, by identifier.
     private static let controls = ["tray.compose", "tray.more", "tray.answer", "tray.tick", "tray.tile", "tray.hold", "tray.send", "tray.replyBox",
                                    "toast.retry", "toast.stash", "panel.settings", "settings.alerts", "settings.waiting",
-                                   "settings.finished", "settings.look", "settings.onACard", "settings.rows",
+                                   "panel.taskmaster", "taskmaster.howItDecides", "taskmaster.decision", "taskmaster.goBack",
+                                   "settings.finished", "settings.taskmaster", "settings.look", "settings.onACard", "settings.rows",
                                    "settings.experimental", "settings.history", "settings.activity", "settings.panel"]
 
     @MainActor
@@ -85,6 +112,10 @@ final class ActionsCapture: XCTestCase {
                 let asked = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(question.utf8)) as? [String: Any])
                 frame = Self.asking(frame, "s-ask", asked)
             }
+            if state.name.hasPrefix("taskmaster") {
+                frame = Self.answered(frame, "s-luna", on: state.name != "taskmasterOff",
+                                      deciding: state.name == "taskmasterDeciding" ? "s-ask" : nil)
+            }
             if Self.paned.contains(state.name) { frame = Self.inPane(frame, "s9") }
             if Self.onlyWaiting.contains(state.name) { frame = Self.waiting(frame) }
             if state.name == "settingsManyAgents" { frame = Self.manyAgents(frame, "s-luna") }
@@ -92,7 +123,11 @@ final class ActionsCapture: XCTestCase {
                                    as: UTF8.self)
             var launch = ["CAPTURE_SCREEN": "panel", "CAPTURE_FRAME": frameJSON, "CAPTURE_NOW": Self.now]
             launch.merge(state.launch) { $1 }
-            if launch["CAPTURE_SETTINGS"] != nil { launch["CAPTURE_SETTINGS"] = settings }
+            if let kind = launch["CAPTURE_SETTINGS"] {
+                var shown = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any])
+                if kind == "taskmaster" { shown["taskmaster"] = true }
+                launch["CAPTURE_SETTINGS"] = String(decoding: try JSONSerialization.data(withJSONObject: shown), as: UTF8.self)
+            }
             let app = XCUIApplication()
             app.launchEnvironment = launch
             if accessible {
@@ -154,6 +189,30 @@ final class ActionsCapture: XCTestCase {
             groups[g]["rows"] = rows
         }
         frame["groups"] = groups
+        return frame
+    }
+
+    /// The frame with the taskmaster on or off, waiting ten minutes, the card it decides for, and two questions it answered
+    /// on session `id`'s row, which is a Claude Code session here: the taskmaster answers no other.
+    private static func answered(_ frame: [String: Any], _ id: String, on: Bool, deciding: String?) -> [String: Any] {
+        var frame = frame
+        let answers: [[String: Any]] = [
+            ["id": "toolu_1", "at": 1789479120,
+             "questions": [["question": "Which entries should leave the cache first?",
+                            "option": "The least recently used (Recommended)", "sure": 94]],
+             "reason": "You asked for the smallest change, and the store already keeps the time of each read."],
+            ["id": "toolu_2", "at": 1789479420,
+             "questions": [["question": "Where should the size limit live?", "option": "In config.toml (Recommended)", "sure": 88]],
+             "reason": "The other limits of this service are read from there."],
+        ]
+        // The fixture frame is the daemon's, read from the repository: groups of rows, or the capture stops here.
+        frame["groups"] = (frame["groups"] as! [[String: Any]]).map { group in
+            group.merging(["rows": (group["rows"] as! [[String: Any]]).map { row in
+                guard row["session_id"] as? String == id else { return row }
+                return row.merging(["provider": "claude", "model": "Fable 5.1", "taskmaster": ["answers": answers]]) { $1 }
+            }]) { $1 }
+        }
+        frame["taskmaster"] = ["on": on, "wait": 10, "deciding": deciding ?? NSNull()] as [String: Any]
         return frame
     }
 
@@ -223,6 +282,31 @@ final class ActionsCapture: XCTestCase {
             app.descendants(matching: .any).matching(identifier: identifier).allElementsBoundByIndex.map(\.label)
         }
         switch state {
+        case "taskmasterList", "taskmasterOff", "taskmasterDeciding":
+            XCTAssertTrue(any("panel.taskmaster").waitForExistence(timeout: 10), "\(name) has no hood")
+            XCTAssertEqual(any("panel.taskmaster").value as? String,
+                           ["taskmasterList": "On", "taskmasterOff": "Off", "taskmasterDeciding": "On, deciding on a question"][state])
+        case "taskmasterFilter":
+            XCTAssertTrue(any("panel.find.filter").waitForExistence(timeout: 10), "\(name) has no filter")
+            any("panel.find.filter").tap()
+            XCTAssertTrue(any("panel.find.chip.blocked").waitForExistence(timeout: 10), "\(name) has no Needs you")
+            any("panel.find.chip.blocked").tap()
+        case "taskmasterTray":
+            XCTAssertTrue(any("tray.taskmaster").waitForExistence(timeout: 10), "\(name) shows no answers")
+            XCTAssertEqual(labels("taskmaster.goBack"), ["Go back", "Go back"])
+        case "taskmasterMenu":
+            XCTAssertTrue(any("tray.more").waitForExistence(timeout: 10))
+            any("tray.more").tap()
+            XCTAssertTrue(app.buttons["Leave its questions to me"].waitForExistence(timeout: 10), "\(name) offers no Leave")
+        case "taskmasterPage":
+            let line = app.buttons.matching(identifier: "taskmaster.decision").element(boundBy: 1)
+            XCTAssertTrue(line.waitForExistence(timeout: 15), "\(name) lists no decisions")
+            line.tap()
+            XCTAssertTrue(any("taskmaster.goBack").waitForExistence(timeout: 10), "\(name) opens to no Go back")
+        case "taskmasterHow":
+            XCTAssertTrue(any("taskmaster.howItDecides").waitForExistence(timeout: 15), "\(name) has no How it decides")
+            any("taskmaster.howItDecides").tap()
+            XCTAssertTrue(app.navigationBars["How it decides"].waitForExistence(timeout: 10), "\(name) never opens it")
         case "trayGate":
             XCTAssertTrue(any("tray.answer").waitForExistence(timeout: 10), "\(name) shows no answers")
             XCTAssertEqual(labels("tray.answer"), ["Yes", "No"])

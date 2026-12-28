@@ -1,12 +1,22 @@
 // ABOUTME: The Mac's settings on the phone: a first page with the panel's offers, the settings' topics, each with what it
-// ABOUTME: is set to and a page of its own, this device's own setting, and the pages for History, activity and setup.
+// ABOUTME: is set to and a page of its own, this device's own setting, and the pages for History, activity and setup. It
+// ABOUTME: can also open on the taskmaster's page alone.
 import PhonePairing
 import SwiftUI
 
 struct PanelSettingsSheet: View {
-    /// `captured` is a capture's own answer from the Mac, which the sheet then does not read.
-    init(actions: PanelActions, notices: NoticeSwitch, frame: PanelFrame?, preview: PanelCardRows?,
-         context: PanelContext, captured: PanelSettings?, onDone: @escaping () -> Void) {
+    /// The page the sheet opens on: the list's gear opens the settings, its hood the taskmaster.
+    enum Start: String, Identifiable {
+        case settings, taskmaster
+
+        var id: String { rawValue }
+    }
+
+    /// `captured` and `capturedWeek` are a capture's own answers from the Mac, which the sheet then does not read.
+    init(start: Start, actions: PanelActions, notices: NoticeSwitch, frame: PanelFrame?, preview: PanelCardRows?,
+         context: PanelContext, captured: PanelSettings?, capturedWeek: PanelTaskmasterWeek?, onDone: @escaping () -> Void) {
+        self.start = start
+        self.capturedWeek = capturedWeek
         self.actions = actions
         self.notices = notices
         self.frame = frame
@@ -16,6 +26,8 @@ struct PanelSettingsSheet: View {
         _store = State(initialValue: PanelSettingsStore(actions: actions, captured: captured))
     }
 
+    let start: Start
+    private let capturedWeek: PanelTaskmasterWeek?
     let actions: PanelActions
     let notices: NoticeSwitch
     /// The frame the offers come from: the update, the statusline bridge and the tab status hand-over.
@@ -26,24 +38,33 @@ struct PanelSettingsSheet: View {
     let onDone: () -> Void
     @State private var store: PanelSettingsStore
 
-    /// The pages the first page opens.
-    private enum Page: Hashable {
-        case topic(PanelSettingsTopic), history, activity, panel
+    /// The pages the first page opens, and the one the taskmaster's opens.
+    enum Page: Hashable {
+        case topic(PanelSettingsTopic), howItDecides, history, activity, panel
     }
 
     /// The topics as the first page's cards group them.
-    private static let topics: [[PanelSettingsTopic]] = [[.alerts, .waiting, .finished],
+    private static let topics: [[PanelSettingsTopic]] = [[.alerts, .waiting, .finished, .taskmaster],
                                                          [.look, .onACard, .rows, .experimental]]
 
     private var ink: PanelInk { context.ink }
 
     var body: some View {
         NavigationStack {
-            withDone(firstPage)
+            withDone(startPage)
                 .navigationDestination(for: Page.self) { page in withDone(destination(page)) }
         }
         .presentationBackground(ink.bg)
-        .task { if store.read == .reading { store.load() } }
+        .task(id: Reading(rev: frame?.settingsRev, unanswered: store.unanswered)) {
+            if store.read == .read { await store.follow() } else { store.load() }
+        }
+    }
+
+    /// What a reading of the settings covers: it is due again once the frame says one was saved, here or elsewhere, and
+    /// once the Mac did not answer a save.
+    private struct Reading: Equatable {
+        let rev: Int?
+        let unanswered: Int
     }
 
     private func withDone(_ page: some View) -> some View {
@@ -54,8 +75,22 @@ struct PanelSettingsSheet: View {
         }
     }
 
+    @ViewBuilder private var startPage: some View {
+        switch start {
+        case .settings: firstPage
+        case .taskmaster: taskmasterPage
+        }
+    }
+
+    private var taskmasterPage: some View {
+        PanelTaskmasterPage(store: store, actions: actions, frame: frame, context: context, captured: capturedWeek)
+    }
+
     @ViewBuilder private func destination(_ page: Page) -> some View {
         switch page {
+        case .topic(.taskmaster): taskmasterPage
+        case .howItDecides:
+            PanelSettingsTopicPage(topic: .taskmaster, store: store, preview: nil, context: context)
         case let .topic(topic):
             PanelSettingsTopicPage(topic: topic, store: store, preview: topic == .onACard ? preview : nil,
                                    context: context)
@@ -86,7 +121,7 @@ struct PanelSettingsSheet: View {
         if !shown.isEmpty {
             PanelSettingCard(ink: ink) {
                 ForEach(shown, id: \.self) { topic in
-                    opens(.topic(topic), as: topic.rawValue, topic.symbol, topic.head,
+                    opens(.topic(topic), as: topic.rawValue, topic.icon, topic.head,
                           summary: topic.summary(of: store.values), first: topic == shown.first)
                 }
             }
@@ -94,10 +129,10 @@ struct PanelSettingsSheet: View {
     }
 
     /// A row that opens `page`, which the UI tests know as `settings.<id>`.
-    private func opens(_ page: Page, as id: String, _ symbol: String, _ name: String, summary: String? = nil,
+    private func opens(_ page: Page, as id: String, _ icon: PanelSettingIcon, _ name: String, summary: String? = nil,
                        first: Bool = false) -> some View {
         NavigationLink(value: page) {
-            PanelSettingPageRow(symbol: symbol, name: name, summary: summary, first: first, ink: ink)
+            PanelSettingPageRow(icon: icon, name: name, summary: summary, first: first, ink: ink)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
@@ -211,9 +246,9 @@ struct PanelSettingsSheet: View {
     /// What the Mac keeps that the panel's foot opens, its History sessions and its activity, and the panel's own setup.
     private var macCard: some View {
         PanelSettingCard(ink: ink) {
-            opens(.history, as: "history", "clock.arrow.circlepath", "History", first: true)
-            opens(.activity, as: "activity", "chart.bar", "Activity")
-            opens(.panel, as: "panel", "macwindow", "The panel", summary: "Rebuild, repository, releases")
+            opens(.history, as: "history", .symbol("clock.arrow.circlepath"), "History", first: true)
+            opens(.activity, as: "activity", .symbol("chart.bar"), "Activity")
+            opens(.panel, as: "panel", .symbol("macwindow"), "The panel", summary: "Rebuild, repository, releases")
         }
     }
 

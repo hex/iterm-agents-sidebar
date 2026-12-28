@@ -349,14 +349,6 @@ async def test_a_loopback_request_with_the_pages_token_is_the_mac(short_folder, 
     ("POST", "/settings", b'{"phone_access":false,"ui_scale":1.3}', "pairing is managed on the Mac"),
     ("POST", "/settings", b'{"phone_networks":[]}', "pairing is managed on the Mac"),
     ("POST", "/settings", b'{"phone_networks":[],"ui_scale":1.3}', "pairing is managed on the Mac"),
-    ("POST", "/settings", b'{"taskmaster":true}', "the taskmaster is managed on the Mac"),
-    ("POST", "/settings", b'{"taskmaster_model":"haiku"}', "the taskmaster is managed on the Mac"),
-    ("POST", "/settings", b'{"taskmaster_sureness":60}', "the taskmaster is managed on the Mac"),
-    ("POST", "/settings", b'{"taskmaster_wait":5}', "the taskmaster is managed on the Mac"),
-    ("POST", "/settings", b'{"taskmaster_left":[],"ui_scale":1.3}', "the taskmaster is managed on the Mac"),
-    ("GET", "/taskmaster", b"", "the taskmaster is managed on the Mac"),
-    ("POST", "/taskmaster", b'{"op":"leave","session":"abc","on":false}', "the taskmaster is managed on the Mac"),
-    ("POST", "/taskmaster", b'{"op":"go_back","session":"abc","id":"toolu_1"}', "the taskmaster is managed on the Mac"),
     ("POST", "/phone/networks/on", b'{"hardware":"02:00:5e:10:00:01","router":"192.0.2.30"}',
      "pairing is managed on the Mac"),
     ("POST", "/phone/networks/off", b'{"hardware":"02:00:5e:10:00:01","router":"192.0.2.30"}',
@@ -396,6 +388,76 @@ async def test_a_lease_is_never_shown_the_networks_turned_on_and_its_save_keeps_
         after = json.loads(env.app.handle("GET", f"/settings?token={TOKEN}", b"")[2])
         assert after == {**before, "ui_scale": 1.3}
     assert json.loads(settings.read_text())["phone_networks"] == [entry]
+
+
+@pytest.mark.asyncio
+async def test_a_lease_saves_taskmaster_settings_but_cannot_replace_the_folder_list(short_folder):
+    async with daemon_at(short_folder, gateway=True) as env:
+        expected = without_networks(sidebar.DEFAULT_SETTINGS)
+        for change in ({"taskmaster": True}, {"taskmaster_model": "haiku"}, {"taskmaster_sureness": 60},
+                       {"taskmaster_wait": 5}):
+            expected.update(change)
+            with connected(env.path) as client:
+                client.sendall(request_bytes("POST", "/settings", json.dumps(change).encode()))
+                assert await read_to_end(client) == answer_bytes(200, expected)
+            with connected(env.path) as client:
+                client.sendall(request_bytes("GET", "/settings"))
+                assert await read_to_end(client) == answer_bytes(200, expected)
+        settings = short_folder / "settings.json"
+        before = settings.read_bytes()
+        with connected(env.path) as client:
+            client.sendall(request_bytes("POST", "/settings", b'{"taskmaster_left":["/work"],"taskmaster":false}'))
+            assert await read_to_end(client) == answer_bytes(
+                400, {"error": "taskmaster_left changes only through /taskmaster"})
+        assert settings.read_bytes() == before
+
+
+class WaitingDuty:
+    def __init__(self):
+        self.inside, self.release = threading.Event(), threading.Event()
+
+    def go_back(self, pane, answer):
+        self.inside.set()
+        assert self.release.wait(10)
+        return "Ask again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect", [True, False])
+async def test_a_lease_lost_while_go_back_reads_the_answer_types_nothing(short_folder, disconnect):
+    duty = WaitingDuty()
+    calls = []
+    async with daemon_at(short_folder, gateway=True, action_fn=lambda *args: calls.append(args)) as env:
+        env.app.duty = duty
+        with connected(env.path) as client:
+            client.sendall(request_bytes("POST", "/taskmaster", b'{"op":"go_back","session":"abc","id":"one"}'))
+            assert await asyncio.to_thread(duty.inside.wait, 10)
+            if disconnect:
+                client.shutdown(socket.SHUT_WR)
+            else:
+                # The gateway still holds the lease open to read the refusal.
+                env.phone_on.value = False
+            duty.release.set()
+            reply = await read_to_end(client)
+            if not disconnect:
+                assert reply == answer_bytes(503, {"error": "phone access changed"})
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_lease_lost_before_leave_saves_keeps_the_settings(short_folder):
+    settings = short_folder / "settings.json"
+    settings.write_bytes(b'{"taskmaster":true}')
+    async with daemon_at(short_folder, gateway=True) as env:
+        def folder(pane):
+            env.phone_on.value = False
+            return str(short_folder)
+
+        env.app.duty = SimpleNamespace(folder=folder, changed=lambda: None)
+        with connected(env.path) as client:
+            client.sendall(request_bytes("POST", "/taskmaster", b'{"op":"leave","session":"abc","on":true}'))
+            assert await read_to_end(client) == answer_bytes(503, {"error": "phone access changed"})
+        assert settings.read_bytes() == b'{"taskmaster":true}'
 
 
 class WaitingAccounts:

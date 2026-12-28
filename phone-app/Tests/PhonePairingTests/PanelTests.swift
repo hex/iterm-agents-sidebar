@@ -411,6 +411,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
     ])
     // A rebuild with the statusline bridge missing offers it; no release, hand-over or pair is in this frame.
     #expect(frame.offersStatusline)
+    #expect(frame.settingsRev == 0)
     #expect(frame.update == nil)
     #expect(!frame.tabStatusContested)
     #expect(frame.pairs == [])

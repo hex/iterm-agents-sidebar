@@ -96,7 +96,7 @@ for (const taskmaster of [undefined, {on: false, wait: 10, deciding: null}, {on:
 
 
 def test_a_click_saves_the_opposite_of_the_frame_and_a_refused_save_says_why_beside_the_version():
-    assert run(["switchTaskmaster", "push", "syncSettings", "paintVersion"], """
+    assert run(["switchTaskmaster", "push", "adoptSettings", "followSettings", "syncSettings", "paintVersion"], """
 for (const [on, status, body] of [[false, 200, {taskmaster: true}], [true, 500, {error: "could not save settings"}],
                                   [true, 200, {taskmaster: false}]]) {
   LATEST = {groups: [], version: "2027.1.1", taskmaster: {on, wait: 10, deciding: null}};
@@ -108,6 +108,7 @@ for (const [on, status, body] of [[false, 200, {taskmaster: true}], [true, 500, 
 }
 """, """
 const applyScale = () => {}, SETTING_SYNC = [], tiny = false;
+let settingsSaves = 0, settingsAnswered = 0, settingsRevSeen;
 let settingsNotice = "", releaseShown = null, releaseState = null, barRefusal = null;
 """) == [
         [[["POST", "/settings?token=t0k", {"taskmaster": True}]], True, ["2027.1.1"], []],

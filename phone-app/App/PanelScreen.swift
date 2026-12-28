@@ -43,9 +43,23 @@ private struct PanelFindBar: View {
     @Binding var text: String
     @Binding var chip: PanelFindChip
     let counts: [PanelFindChip: Int]
+    /// The Mac's taskmaster; nil until a frame says how it is.
+    let taskmaster: PanelTaskmaster?
     let ink: PanelInk
     let settings: () -> Void
+    let openTaskmaster: () -> Void
     @FocusState private var focused: Bool
+    /// Whether the bar is as narrow as the list beside a card on iPad, where the badge would leave the field no room.
+    @State private var narrow = false
+
+    /// As much of the prompt as the field has room for beside a filter, the hood and its badge.
+    private var prompt: String {
+        guard let taskmaster else { return "Search sessions" }
+        return chip != .all || narrow ? "" : taskmaster.on ? "Search" : "Search sessions"
+    }
+
+    /// The hood wears its ON badge while the search field has the room to spare; the green says it alone otherwise.
+    private var badged: Bool { taskmaster?.on == true && chip == .all && text.isEmpty && !focused && !narrow }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -54,7 +68,7 @@ private struct PanelFindBar: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(ink.dim)
                     .accessibilityHidden(true)
-                TextField("Search sessions", text: $text, prompt: Text("Search sessions").foregroundColor(ink.dim))
+                TextField("Search sessions", text: $text, prompt: Text(prompt).foregroundColor(ink.dim))
                     .focused($focused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -82,6 +96,7 @@ private struct PanelFindBar: View {
             .padding(.trailing, text.isEmpty ? 12 : 0)
             .frame(maxWidth: .infinity, minHeight: 50)
             .glass(in: .capsule, interactive: false)
+            if let taskmaster { hood(taskmaster) }
             Button(action: settings) {
                 Image(systemName: "gearshape").font(.title3).foregroundStyle(ink.fg)
                     .frame(width: 50, height: 50).contentShape(.circle)
@@ -93,6 +108,28 @@ private struct PanelFindBar: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 360 } action: { narrow = $0 }
+    }
+
+    private func hood(_ taskmaster: PanelTaskmaster) -> some View {
+        Button(action: openTaskmaster) {
+            HStack(spacing: 6) {
+                TaskmasterIcon(mood: .init(taskmaster), ink: ink, unit: 28 / 24)
+                if badged {
+                    Text("ON").font(.system(size: 12, weight: .bold)).tracking(0.3)
+                        .foregroundStyle(ink.onBadgeInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(ink.onBadge, in: .rect(cornerRadius: 6))
+                }
+            }
+            .frame(width: badged ? 88 : 50, height: 50)
+            .contentShape(.capsule)
+        }
+        .glass(in: .capsule)
+        .accessibilityLabel("Taskmaster")
+        .accessibilityValue(!taskmaster.on ? "Off" : taskmaster.deciding == nil ? "On" : "On, deciding on a question")
+        .accessibilityIdentifier("panel.taskmaster")
     }
 
     private var filter: some View {
@@ -197,8 +234,10 @@ struct PanelScreen: View {
     @State private var findChip = PanelFindChip.all
     /// The card whose tray is open, by session id: a sheet on iPhone, the detail column on iPad.
     @State private var tray: PanelTrayPick?
-    @State private var settingsShown: Bool
+    /// The settings sheet's first page while it is open: the settings, or the taskmaster's page.
+    @State private var settingsOpen: PanelSettingsSheet.Start?
     private let capturedSettings: PanelSettings?
+    private let capturedWeek: PanelTaskmasterWeek?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The iOS text size as a factor of the default's body: the panel's type and its line boxes grow by it.
@@ -206,19 +245,21 @@ struct PanelScreen: View {
 
     init(panel: PanelSession, notices: NoticeSwitch, tap: NoticeTap, onScanAgain: @escaping () -> Void,
          fixedNow: Double? = nil, initialPick: PanelPick? = nil, initialTray: String? = nil,
-         capturedSettings: PanelSettings? = nil, actions captureActions: PanelActions? = nil) {
+         capturedSettings: PanelSettings? = nil, capturedWeek: PanelTaskmasterWeek? = nil,
+         actions captureActions: PanelActions? = nil) {
         self.panel = panel
         self.notices = notices
         self.tap = tap
         self.onScanAgain = onScanAgain
         self.fixedNow = fixedNow
         self.capturedSettings = capturedSettings
+        self.capturedWeek = capturedWeek
         _selection = State(initialValue: initialPick)
         _column = State(initialValue: initialPick == nil ? .sidebar : .detail)
         capturing = captureActions != nil
         _actions = State(initialValue: captureActions ?? PanelActions(panel: panel))
         _tray = State(initialValue: initialTray.map { PanelTrayPick(id: $0) })
-        _settingsShown = State(initialValue: capturedSettings != nil)
+        _settingsOpen = State(initialValue: capturedWeek != nil ? .taskmaster : capturedSettings != nil ? .settings : nil)
     }
 
     private var palette: PanelPalette {
@@ -251,7 +292,7 @@ struct PanelScreen: View {
     private func openTapped() {
         guard let session = tap.session, let frame = panel.frame, frame.noticeRows != nil else { return }
         tap.session = nil
-        settingsShown = false
+        settingsOpen = nil
         open(PanelBuckets(frame, now: Date().timeIntervalSince1970).card(holding: session)?.id ?? session)
     }
 
@@ -280,6 +321,7 @@ struct PanelScreen: View {
                             .padding(.horizontal, px(8))
                     }
                 }
+                .taskmasterFigure(frame?.taskmaster, on: buckets?.taskmasterSeat(frame?.taskmaster), ink: context.ink)
                 .padding(.bottom, px(16))
                 .coordinateSpace(name: "panelListContent")
                 .background {
@@ -306,9 +348,9 @@ struct PanelScreen: View {
                 if let buckets { summaryItem(buckets.summary, context.ink) }
             }
             .modifier(FootBar {
-                PanelFindBar(text: $findText, chip: $findChip, counts: buckets?.counts ?? [:], ink: context.ink) {
-                    settingsShown = true
-                }
+                PanelFindBar(text: $findText, chip: $findChip, counts: buckets?.counts ?? [:], taskmaster: frame?.taskmaster,
+                             ink: context.ink, settings: { settingsOpen = .settings },
+                             openTaskmaster: { settingsOpen = .taskmaster })
             })
         } detail: {
             NavigationStack { detail(context) }
@@ -317,10 +359,10 @@ struct PanelScreen: View {
         .environment(\.panelScale, textScale)
         // A sheet shows the toasts over itself; the panel beneath keeps none, so each toast is on screen once.
         .overlay(alignment: .bottom) {
-            if !compactTray.wrappedValue && !settingsShown { PanelToasts(actions: actions, ink: context.ink) }
+            if !compactTray.wrappedValue && settingsOpen == nil { PanelToasts(actions: actions, ink: context.ink) }
         }
         .sheet(isPresented: compactTray) { if let tray { traySheet(tray.id, context) } }
-        .sheet(isPresented: $settingsShown) { settingsSheet(context) }
+        .sheet(item: $settingsOpen) { settingsSheet($0, context) }
     }
 
     /// The slim top bar's one line: how many sessions the list holds and how many need you, in place of a title. From
@@ -370,7 +412,7 @@ struct PanelScreen: View {
             if let card = buckets?.card(id) {
                 let visible = panel.frame.map { PanelBuckets($0, now: context.now, text: findText, chip: findChip) }
                 PanelTray(card: card, context: context, actions: actions, capturing: capturing,
-                          isAgent: isAgent(id), links: links(card),
+                          isAgent: isAgent(id), taskmasterOn: panel.frame?.taskmaster?.on == true, links: links(card),
                           neighbors: visible?.neighbors(of: id) ?? (nil, nil), onMove: open,
                           onClose: { tray = nil }, onQuestionEnded: inSheet ? { closeAfterAnswer(id) } : nil,
                           terminal: terminal)
@@ -389,11 +431,11 @@ struct PanelScreen: View {
         .id(id)
     }
 
-    private func settingsSheet(_ context: PanelContext) -> some View {
-        PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame,
+    private func settingsSheet(_ start: PanelSettingsSheet.Start, _ context: PanelContext) -> some View {
+        PanelSettingsSheet(start: start, actions: actions, notices: notices, frame: panel.frame,
                            preview: panel.frame.flatMap { PanelBuckets($0, now: context.now).previewCard },
-                           context: context, captured: capturedSettings) {
-            settingsShown = false
+                           context: context, captured: capturedSettings, capturedWeek: capturedWeek) {
+            settingsOpen = nil
         }
         .overlay(alignment: .bottom) { PanelToasts(actions: actions, ink: context.ink) }
     }
@@ -536,6 +578,7 @@ extension PanelUnreadableSection {
         case "codex": "Codex limits"
         case "card_settings": "Card settings"
         case "terminal_background": "Terminal colour"
+        case "taskmaster": "Taskmaster"
         default: name
         }
     }
@@ -644,6 +687,7 @@ struct PanelListRows: View {
         } else if buckets.isEmpty && buckets.unreadable.isEmpty {
             Text("No sessions").foregroundStyle(context.ink.dim).padding(.horizontal, px(4))
         }
+        let seat = buckets.taskmasterSeat(frame.taskmaster)
         ForEach(buckets.sections, id: \.word) { section in
             BucketHead(word: section.word, count: section.cards.count, ink: context.ink)
                 .padding(.top, px(4))
@@ -651,6 +695,7 @@ struct PanelListRows: View {
             ForEach(section.cards) { card in
                 PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id,
                           actions: actions, open: open.map { show in { show(card.id) } })
+                    .taskmasterSeat(card.id == seat)
                     .onGeometryChange(for: CGFloat.self) { geometry in
                         geometry.frame(in: .named("panelListContent")).minY
                     } action: { top in

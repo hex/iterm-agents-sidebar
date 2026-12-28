@@ -466,16 +466,17 @@ Working, Idle and Exited. A checkmark marks the current choice. Choose a
 state to narrow the list. Tap the × beside its name to return to All.
 **Search sessions** has its own × to clear the words. Escape clears the
 words first, then the state when the field is empty. The bar stays above
-the keyboard, with **Settings** on the right. On iPad it sits in the sidebar.
+the keyboard, with [the taskmaster](#on-a-phone)'s hood and **Settings** on the
+right. On iPad it sits in the sidebar.
 Each device keeps its own search. Relaunching starts with an empty field and All.
 
 A paired device may ask the panel for what the app's screens offer, such as a
 card's actions and answers, a settings save, an account change, an update, and
 the History and activity readings. Uninstall and showing a path in Finder stay
 on this Mac, and so does Mobile access itself: the panel refuses a settings save from a device that names
-`phone_access` or `phone_networks`. The [taskmaster](#taskmaster) stays on this
-Mac too: a device can't change its settings, leave a folder's questions to you or
-send **Go back**.
+`phone_access` or `phone_networks`. A device may also turn the
+[taskmaster](#on-a-phone) on and off, change how it decides, leave a folder's
+questions to you and send **Go back**.
 
 A paired device can open a terminal on a card whose session runs in a pane of
 this Mac's own tmux server, in a tab of iTerm2's tmux integration
@@ -909,9 +910,9 @@ Tap a finished note to dismiss it.
 At most three show at once, the newest last.
 
 The gear at the foot of the card list opens Settings. Its first page lists the
-topics of the panel's settings sheet except Mobile access, Taskmaster and
-Uninstall: Alerts, When a session waits for you, When one finishes, Look, On a
-card, Rows and Experimental. Each shows some of its current values, and a
+topics of the panel's settings sheet except Mobile access and
+Uninstall: Alerts, When a session waits for you, When one finishes,
+[Taskmaster](#on-a-phone), Look, On a card, Rows and Experimental. Each shows some of its current values, and a
 tap opens a page with its rows. The Mac saves each change as you make it. To set a number,
 drag the knob along its rail. The On a card page pins a card that redraws as you
 change what a card shows. Sound and Notification on the two When pages need Play
@@ -942,7 +943,6 @@ account's figures again.
 Uninstall, Mobile access, **Restore** and **Dismiss** for the windows iTerm2
 closed, running a project command from a card's chips or menu, the **Disk** chip
 with its list, the low-disk warning, **Auto-switch**, dragging cards into order,
-the taskmaster's icon, settings and answers,
 and Activity's **Uncached** and **+ cache** toggle stay on the Mac, with no
 control in the app. The app's Settings still has Disk heavy at and Low disk
 under, which set the two limits for the Mac's panel.
@@ -1839,7 +1839,7 @@ They are in Settings > Taskmaster. The last three hide while the first is off.
 | How sure it must be | 80% | 60 to 95%, in steps of 5 |
 | How long a question waits first | 10 minutes | [Instant](#instant), 5, 10, 15 or 30 minutes, 1 or 2 hours |
 
-Only this Mac changes them. The model runs through `claude -p` on the login
+You change them on this Mac or on [a paired device](#on-a-phone). The model runs through `claude -p` on the login
 Claude Code uses. It gets no tools, hooks or settings of yours, and no API key
 from your environment.
 The README says what the model gets, under
@@ -1896,7 +1896,8 @@ Lines written before the panel recorded folders sit under `No folder recorded`
 when nothing else names their project.
 
 Close the view with its X, Escape, a click outside it or another right-click. It
-shows the same with the taskmaster off, and only on this Mac.
+shows the same with the taskmaster off. A paired phone lists it on
+[its own page](#on-a-phone).
 
 ### Its answers on the card
 
@@ -1930,6 +1931,32 @@ The panel keeps the choice by folder, not by session. Two sessions in one folder
 share it, and a session you open there later has it too. It holds in the folders
 below as well, and taking it back on a card below takes it back for the whole
 folder. A worktree is a folder of its own.
+
+### On a phone
+
+The iPhone and iPad app has the same controls, and a change made on either shows
+on both.
+
+- The hood sits in the bar at the foot of the list, between the search field and
+  Settings: grey while the taskmaster is off, green with an **ON** badge while
+  it's on, with a light along the visor while it decides. The badge gives its
+  room to the search field while you type there or have a filter on.
+- A tap on the hood opens the taskmaster's page. It never turns the taskmaster on
+  or off: the switch at the top of the page does. The same page is under
+  Settings > Taskmaster.
+- **How it decides** has the model, how sure it must be and how long a question
+  waits first. You can change them while the taskmaster is off too.
+- Below it are [the last 7 days](#what-it-did), a card per project folder. Tap a
+  question for the other questions asked with it, the reason and **Go back**. The
+  page reads them again every 5 seconds while it's open. When a read fails it
+  says why and keeps what it read before.
+- A card says `Taskmaster answered 2`, and its tray lists each answer with
+  **Go back**.
+- **Leave its questions to me** is under More in a card's tray, for the same cards
+  as on the Mac.
+- The figure sits on your list too, on the card that asks. With no question open it
+  sits on the list's first card, which can be another one than on the Mac, since the
+  app groups cards by what they are doing. It blinks but doesn't turn to follow you.
 
 ### What the agent hears
 

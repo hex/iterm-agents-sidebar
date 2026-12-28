@@ -6197,6 +6197,7 @@ function paintAll(snapshot) {
   paintVersion();
   paintRepository();
   paintOffers(snapshot);
+  followSettings(snapshot);
   syncPhone(snapshot);
   // Work crossing a pair: a new landing starts, and one already playing draws onto the badge, which the paint left at rest, at once.
   for (const id of landingNow.keys()) stepLanding(id);
@@ -10640,10 +10641,25 @@ function settingRow(row, kind) {
     const chosen = () => row.stops ? row.stops[slider.value] : Number(slider.value);
     slider.addEventListener("input", () => show(chosen()));
     slider.addEventListener("change", () => push({[row.k]: chosen()}));
-    SETTING_SYNC.push(() => {
+    // A drag holds the slider: a setting saved elsewhere meanwhile shows once it is let go. WebKit says the pointer
+    // is up before the slider says what it was left at, so the hold ends after both.
+    let held = false;
+    const paint = () => {
+      if (held) return;
       slider.value = show(Number(SETTINGS[row.k]));
       slider.disabled = off();
+    };
+    const letGo = () => {
+      window.removeEventListener("pointerup", letGo);
+      window.removeEventListener("pointercancel", letGo);
+      setTimeout(() => { held = false; paint(); });
+    };
+    slider.addEventListener("pointerdown", () => {
+      held = true;
+      window.addEventListener("pointerup", letGo);
+      window.addEventListener("pointercancel", letGo);
     });
+    SETTING_SYNC.push(paint);
     line.append(read, rail, names);
   } else {
     line.append(settingSwitch(row));
@@ -11692,6 +11708,7 @@ function tabStatusNote(note, snapshot) {
 
 // -> a Promise, once the daemon's answer is in: settingsNotice says why when it refused.
 function push(change) {
+  settingsSaves++;
   SETTINGS = {...SETTINGS, ...change};
   syncSettings();
   render(LATEST);
@@ -11707,8 +11724,34 @@ function push(change) {
       if (!stored.ok) throw new Error(`settings reload failed (${stored.status})`);
       return stored.json();
     })
-    .then(s => { SETTINGS = s; applyScale(s.ui_scale); syncSettings(); render(LATEST); })
-    .catch(err => console.log("sidebar: settings save failed", err));
+    .then(adoptSettings)
+    .catch(err => console.log("sidebar: settings save failed", err))
+    .finally(() => { settingsAnswered++; followSettings(LATEST); });
+}
+function adoptSettings(s) {
+  SETTINGS = s;
+  applyScale(s.ui_scale);
+  syncSettings();
+  render(LATEST);
+}
+
+// The settings change elsewhere too, on a paired phone or in another window's
+// panel: a frame says so by a moved settings_rev, and they are read again. A
+// save of this page's own that has no answer yet comes first, and one sent
+// during the read outdates it. A read that fails is due again at the next
+// frame.
+let settingsRevSeen;
+let settingsSaves = 0;
+let settingsAnswered = 0;
+function followSettings(snapshot) {
+  if (settingsSaves !== settingsAnswered || snapshot.settings_rev === settingsRevSeen) return;
+  const before = settingsRevSeen, saves = settingsSaves;
+  settingsRevSeen = snapshot.settings_rev;
+  if (before === undefined) return;
+  fetch(`/settings?token=${encodeURIComponent(TOKEN)}`)
+    .then(r => { if (!r.ok) throw new Error(`settings read failed (${r.status})`); return r.json(); })
+    .then(s => { if (saves === settingsSaves) adoptSettings(s); })
+    .catch(err => { settingsRevSeen = before; console.log("sidebar: settings read failed", err); });
 }
 
 // The panel only re-reads page.html when it is opened; this saves the reopen.

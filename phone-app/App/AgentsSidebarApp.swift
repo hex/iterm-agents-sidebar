@@ -12,6 +12,7 @@ struct AgentsSidebarApp: App {
     private let panelPick: PanelPick?
     private let panelTray: String?
     private let panelSettings: PanelSettings?
+    private let panelWeek: PanelTaskmasterWeek?
     private let panelActions: PanelActions?
     private let panelHold: String?
 
@@ -24,6 +25,7 @@ struct AgentsSidebarApp: App {
             panelPick = capture.pick
             panelTray = capture.tray
             panelSettings = capture.settings
+            panelWeek = capture.week
             panelHold = capture.hold
             let actions = PanelActions(panel: flow.panel)
             if let toast = capture.toast {
@@ -41,6 +43,7 @@ struct AgentsSidebarApp: App {
         panelPick = nil
         panelTray = nil
         panelSettings = nil
+        panelWeek = nil
         panelActions = nil
         panelHold = nil
     }
@@ -80,7 +83,7 @@ struct AgentsSidebarApp: App {
         case .panel:
             PanelScreen(panel: flow.panel, notices: flow.notices, tap: delegate.tap, onScanAgain: flow.scanAgain,
                         fixedNow: panelNow, initialPick: panelPick, initialTray: panelTray,
-                        capturedSettings: panelSettings, actions: panelActions)
+                        capturedSettings: panelSettings, capturedWeek: panelWeek, actions: panelActions)
                 .environment(\.panelHeldTile, panelHold)
         case .unlocking:
             LockFrame(snapshot: flow.panel.frame ?? flow.lockFrame) {

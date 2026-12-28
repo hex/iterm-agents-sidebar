@@ -202,6 +202,73 @@ final class PanelActionUITests: XCTestCase {
         try await toast("Accounts · Add jane.roe@example.com sent to the Mac", in: app)
         app.navigationBars["Limits"].buttons.element(boundBy: 0).tap()
 
+        // A rail's row holds its name, the rail and what is under it: the rail's middle is 32 pt above the row's foot, and
+        // the knob, 16 of page.html's lengths wide, goes from one end of the row, less a point, to the other.
+        let knob = 16.0 * 14 / 13
+        let place = { (row: XCUIElement, percent: CGFloat) in
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: row.frame.minX + 1 + knob / 2 + (row.frame.width - 2 - knob) * percent / 100,
+                                     dy: row.frame.maxY - 32))
+        }
+
+        // The taskmaster: the list's hood says it is off and opens its page, whose switch turns it on; a rail keeps the
+        // stop a drag ends on; the last days list what it answered, and Go back types into that session.
+        let hood = app.buttons["panel.taskmaster"]
+        XCTAssertEqual(hood.value as? String, "Off")
+        try await touch(hood, in: app)
+        let power = app.switches["Taskmaster"]
+        try await until("the taskmaster's page", upTo: .seconds(20)) { power.exists && power.value as? String == "0" }
+        try await touch(power.switches.firstMatch, in: app)
+        try await until("the taskmaster to read on", upTo: .seconds(10)) { power.value as? String == "1" }
+        try await step("taskmaster-on", in: steps)
+        let how = app.buttons["taskmaster.howItDecides"]
+        try await touch(how, in: app)
+        let waits = labelled("How long a question waits first", in: app)
+        try await until("how it decides", upTo: .seconds(10)) { waits.exists && waits.value as? String == "10 min" }
+        place(waits, 200.0 / 6).press(forDuration: 0.2, thenDragTo: place(waits, 400.0 / 6), withVelocity: .slow,
+                                      thenHoldForDuration: 0.3)
+        try await until("the wait to read 30 min", upTo: .seconds(10)) { waits.value as? String == "30 min" }
+        app.navigationBars["How it decides"].buttons.element(boundBy: 0).tap()
+        try await until("the row to say how it decides", upTo: .seconds(10)) {
+            how.exists && how.value as? String == "Opus, at least 80% sure, after 30 minutes"
+        }
+        let decisions = app.buttons.matching(identifier: "taskmaster.decision")
+        try await until("the last days' decisions", upTo: .seconds(20)) { decisions.count == 2 }
+        let answered = decisions.element(boundBy: 0)
+        XCTAssertTrue(answered.label.contains("Which client goes first?, The web client · 91%"), answered.label)
+        XCTAssertTrue(decisions.element(boundBy: 1).label.contains("The model says it is yours to decide"),
+                      decisions.element(boundBy: 1).label)
+        try await touch(answered, in: app)
+        let goBack = app.buttons["taskmaster.goBack"]
+        try await until("the answer to open", upTo: .seconds(10)) { goBack.exists }
+        try await touch(goBack, in: app)
+        try await toast("api-review · Go back sent to the Mac", in: app)
+        XCTAssertEqual(goBack.label, "Asked to go back")
+        XCTAssertFalse(goBack.isEnabled)
+        // What the Mac changes meanwhile shows on the open page.
+        try await step("taskmaster-off-on-the-mac", in: steps)
+        try await until("the page to show the Mac's change", upTo: .seconds(10)) {
+            power.value as? String == "0" && how.value as? String == "Opus, at least 90% sure, after 30 minutes"
+        }
+        try await touch(power.switches.firstMatch, in: app)
+        try await until("the taskmaster to read on again", upTo: .seconds(10)) { power.value as? String == "1" }
+        try await step("taskmaster-on-again", in: steps)
+        app.buttons["settings.done"].tap()
+        try await until("the hood to say on", upTo: .seconds(10)) { hood.exists && hood.value as? String == "On" }
+        // The card's tray shows the same answer, spent, and its menu leaves the folder's questions to the owner. The
+        // tick is the Mac's.
+        try await openTray(of: "api-review", in: app)
+        try await until("the answer in the tray", upTo: .seconds(10)) { goBack.exists }
+        XCTAssertEqual(goBack.label, "Asked to go back")
+        try await more("Leave its questions to me", in: app)
+        try await toast("api-review · questions in this folder wait for you", in: app)
+        try await touch(app.buttons["tray.more"], in: app)
+        let leave = app.buttons["Leave its questions to me"].firstMatch
+        try await until("a tick at Leave its questions to me", upTo: .seconds(10)) { leave.exists && leave.isSelected }
+        try await pick(leave, "Leave its questions to me")
+        try await toast("api-review · the taskmaster may answer in this folder", in: app)
+        try await closeTray(in: app)
+
         // Settings: the panel's offers, the update held while the panel is down not sent, with no Retry, and sent once
         // held again; toggles and pickers that save at once, one leaving the row that needs it out of reach; History's
         // reopen and the week's activity; a GitHub page; Rebuild that the Mac takes too long over may have happened;
@@ -279,14 +346,6 @@ final class PanelActionUITests: XCTestCase {
         scroll(settingsPage, until: warn, in: app)
         XCTAssertEqual(warn.value as? String, "40%")
         try await uncover(warn, in: app)
-        // The row holds the name, the rail and the range's ends: the rail's middle is 32 pt above the row's foot, and the
-        // knob, 16 of page.html's lengths wide, goes from one end of the row, less a point, to the other.
-        let knob = 16.0 * 14 / 13
-        let place = { (row: XCUIElement, percent: CGFloat) in
-            app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: row.frame.minX + 1 + knob / 2 + (row.frame.width - 2 - knob) * percent / 100,
-                                     dy: row.frame.maxY - 32))
-        }
         place(warn, 40).press(forDuration: 0.2, thenDragTo: place(warn, 60), withVelocity: .slow, thenHoldForDuration: 0.3)
         try await until("Warn above to read 60%", upTo: .seconds(10)) { warn.value as? String == "60%" }
         // A quick flick to the right is the knob's too, not a swipe back to the first page.
@@ -359,7 +418,18 @@ final class PanelActionUITests: XCTestCase {
         try await touch(rebuild, in: app)
         try await toast("Panel · Rebuild may have happened: The Mac did not reply before the connection deadline.",
                         in: app, upTo: .seconds(30))
+        // A switch whose save never left goes back, and its page keeps what it read.
+        try await leavePage("The panel", in: app)
+        try await openPage("taskmaster", "Taskmaster", in: app)
+        try await until("the last days' decisions again", upTo: .seconds(20)) { decisions.count == 2 }
         try await step("panel-off-again", in: steps)
+        try await touch(power.switches.firstMatch, in: app)
+        try await toast("Settings · Taskmaster not sent: The Mac's panel is not running.", in: app, upTo: .seconds(30))
+        XCTAssertEqual(power.value as? String, "1", "the switch shows a change the Mac never got")
+        XCTAssertEqual(decisions.count, 2, "a save that failed took the last days away")
+        try await leavePage("Taskmaster", in: app)
+        try await openPage("panel", "The panel", in: app)
+        scroll(settingsPage, until: rebuild, in: app)
         try await touch(rebuild, in: app)
         let rebuildNotSent = "Panel · Rebuild not sent: The Mac's panel is not running."
         try await toast(rebuildNotSent, in: app, upTo: .seconds(30), keep: true)
