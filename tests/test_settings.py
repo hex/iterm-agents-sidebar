@@ -128,6 +128,27 @@ def test_values_are_clamped_to_something_sane(tmp_path):
     assert got["volume"] == 1.0 and got["context_threshold"] == 0
 
 
+def test_the_taskmaster_starts_off_and_its_settings_stay_within_what_the_sheet_offers(tmp_path):
+    store = tmp_path / "settings.json"
+    ours = lambda: {key: value for key, value in load_settings(store).items() if key.startswith("taskmaster")}
+    assert ours() == {"taskmaster": False, "taskmaster_model": "opus", "taskmaster_sureness": 80, "taskmaster_wait": 10,
+                      "taskmaster_left": []}
+    save_settings({"taskmaster_model": "haiku", "taskmaster_sureness": 59, "taskmaster_wait": 121}, store)
+    assert ours() == {"taskmaster": False, "taskmaster_model": "haiku", "taskmaster_sureness": 60, "taskmaster_wait": 120,
+                      "taskmaster_left": []}
+    save_settings({"taskmaster_model": "another", "taskmaster_sureness": 96, "taskmaster_wait": -1}, store)
+    assert ours() == {"taskmaster": False, "taskmaster_model": "opus", "taskmaster_sureness": 95, "taskmaster_wait": 0,
+                      "taskmaster_left": []}
+
+
+def test_every_folder_left_to_the_owner_is_kept(tmp_path):
+    """A folder that fell off the list would have its questions answered."""
+    store = tmp_path / "settings.json"
+    folders = [f"/Users/x/project-{number}" for number in range(201)]
+    save_settings({"taskmaster_left": folders}, store)
+    assert load_settings(store)["taskmaster_left"] == folders
+
+
 def _server(tmp_path):
     from sidebar import Sidebar
     page = tmp_path / "page.html"
@@ -471,6 +492,14 @@ def test_the_mac_changes_the_turned_on_networks_only_through_their_routes(tmp_pa
         "error": "phone_networks changes only through /phone/networks/on and /phone/networks/off"})
     assert load_settings(store)["phone_networks"] == [ROUTER]
     assert load_settings(store)["ui_scale"] == DEFAULT_SETTINGS["ui_scale"]
+
+
+def test_the_mac_leaves_a_folder_to_the_owner_only_through_the_taskmasters_route(tmp_path):
+    server, store = _server(tmp_path)
+    save_settings({"taskmaster_left": ["/Users/x/atlas"]}, store)
+    status, _, body = server.handle("POST", "/settings?token=t", b'{"taskmaster_left": [], "taskmaster": true}')
+    assert (status, json.loads(body)) == (400, {"error": "taskmaster_left changes only through /taskmaster"})
+    assert (load_settings(store)["taskmaster"], load_settings(store)["taskmaster_left"]) == (False, ["/Users/x/atlas"])
 
 
 def test_turn_off_writes_the_file_with_no_phone_gateway_to_ask(tmp_path):

@@ -7,6 +7,7 @@ import os
 import pty
 import secrets
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import time
 import pytest
 
 import phone_terminal
-from phone_terminal import Refused, Terminals
+from phone_terminal import Look, NotRunning, Refused, Terminals
 
 TMUX = next(path for path in phone_terminal.TMUX_PATHS if os.path.exists(path))
 #: The suite may itself run inside tmux; nothing it starts may talk to that server.
@@ -393,6 +394,30 @@ async def open_phone(server, terminals, pane="%1"):
     return terminal, session
 
 
+def phone_device(server, terminal):
+    """The terminal device of the phone's tmux client."""
+    rows = server.run("list-clients", "-F", "#{client_pid} #{client_tty}").splitlines()
+    [device] = [row.split()[1] for row in rows if row.startswith(f"{terminal.pid} ")]
+    return device
+
+
+@contextlib.asynccontextmanager
+async def person_on(server, session):
+    """The person's own tmux client on `session` -> the terminal device it runs on."""
+    master, slave = pty.openpty()
+    device = os.ttyname(slave)
+    client = subprocess.Popen([*server.prefix, "attach-session", "-t", session], stdin=slave, stdout=slave, stderr=slave,
+                              env={**server.env, "TERM": "xterm-256color"}, start_new_session=True)
+    os.close(slave)
+    try:
+        await settle(lambda: client.pid in server.clients())
+        yield device
+    finally:
+        client.terminate()
+        client.wait(timeout=10)
+        os.close(master)
+
+
 async def test_control_client_hears_no_window_close_on_either_phone_end(server):
     terminals = Terminals(server.prefix)
     async with control_client(server) as closes:
@@ -606,6 +631,101 @@ async def test_a_session_another_gateway_left_is_taken_up_by_the_next_attach(ser
         assert server.sessions() == ["main", session]
 
 
+@pytest.mark.parametrize("leaving", ["the-macs", "another-sessions"])
+async def test_a_client_detached_beside_the_phone_takes_nothing_of_the_phones_with_it(server, leaving):
+    """tmux runs the hook of a client that was detached in the session used last, which is the phone's."""
+    server.run("new-session", "-d", "-s", "other", "cat")
+    session = {"the-macs": "main", "another-sessions": "other"}[leaving]
+    async with person_on(server, session):
+        terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+        await terminal.write(b"y")
+        await settle(lambda: server.screen("%0") == ["y"])
+        server.run("detach-client", "-s", session)
+        await settle(lambda: list(server.clients()) == [terminal.pid])
+        await asyncio.sleep(0.3)
+        assert layout(server)[1]
+        assert await terminal.look() is Look.SHOWN
+        await terminal.end()
+
+
+@pytest.mark.parametrize("leaving", ["ended", "in-the-macs-session", "detached", "killed"])
+async def test_nothing_of_a_phone_that_has_gone_stays_on_its_kept_session(server, leaving):
+    """The person can get into that session, and their terminal can have the device the phone's had."""
+    async with control_client(server):
+        terminal, session = await open_phone(server, Terminals(server.prefix), "%0")
+        device = phone_device(server, terminal)
+        if leaving == "in-the-macs-session":
+            server.run("switch-client", "-c", device, "-t", "main")
+        if leaving == "detached":
+            server.run("detach-client", "-t", device)
+        if leaving == "killed":  # as with a gateway that died: tmux alone cleans up
+            os.kill(terminal.pid, signal.SIGKILL)
+        else:
+            await terminal.end()
+        await settle(lambda: server.run("show-hooks", "-t", session) == "", 3)
+        assert server.run("show-options", "-t", session) == "@agents-sidebar-phone 1\ndestroy-unattached off\n"
+        assert server.run("show-options", "-w", "-t", "main:0") == ""
+        await terminal.end()
+
+
+async def test_the_pane_before_a_pick_is_the_phones_once_it_has_gone(server):
+    """tmux's C-b ; on the Mac goes there, as it does without a phone."""
+    server.run("split-window", "-d", "-h", "-t", "%1", "cat")  # with two panes tmux takes the other one, last or not
+    async with MacClient(server):
+        terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+        server.run("select-pane", "-t", "%1")
+        await terminal.end()
+        await settle(lambda: server.run("show-options", "-w", "-t", "main:0") == "")
+        server.run("last-pane", "-t", "main:0")
+        assert server.run("display-message", "-p", "-t", "main:0", "#{pane_id}") == "%0\n"
+
+
+async def test_a_phones_pane_that_is_killed_leaves_nothing_on_its_window_and_no_error_on_the_persons_screen(server):
+    async with person_on(server, "main") as device:
+        terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+        server.run("kill-pane", "-t", "%0")
+        await terminal.end()
+        await settle(lambda: server.run("show-options", "-w", "-t", "main:0") == "", 3)
+        shown = server.run("show-messages", "-t", device).splitlines()
+        assert [line for line in shown if f" {device} message: " in line] == []
+
+
+@pytest.mark.parametrize("elsewhere", ["off", "previous", "next"])
+async def test_keys_typed_as_the_last_pane_of_its_session_ends_reach_no_other_session(server, tmp_path, elsewhere):
+    """With these settings of the person's tmux takes a client whose session ends to another one."""
+    server.run("set-option", "-g", "detach-on-destroy", elsewhere)
+    typed = tmp_path / "typed"
+    server.run("new-session", "-d", "-s", "other", f"stty raw -echo; exec cat -u > {typed}")
+    await settle(typed.exists)
+    server.run("kill-pane", "-a", "-t", "%0")
+    server.run("kill-window", "-a", "-t", "main:0")
+    terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+    server.run("kill-pane", "-t", "%0")
+    await settle(lambda: terminal.pid not in server.clients(), 3)
+    with contextlib.suppress(NotRunning):
+        await terminal.write(b"yes\r")
+    await asyncio.sleep(0.3)
+    assert typed.read_bytes() == b""
+    await terminal.end()
+
+
+async def test_a_tab_put_before_the_phones_ends_its_terminal(server):
+    """The phone's session keeps its place in the row of tabs, which is another tab's then."""
+    terminal, _ = await open_phone(server, Terminals(server.prefix), "%2")
+    assert await terminal.look() is Look.SHOWN
+    server.run("new-window", "-d", "-a", "-t", "main:0", "cat")
+    assert await terminal.look() is Look.ANOTHER_PICKED
+    await terminal.end()
+
+
+async def test_a_phone_that_went_to_the_macs_own_session_is_no_longer_on_its_terminal(server):
+    """What the person picks there takes its keys along, also while it still shows the same pane."""
+    terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+    server.run("switch-client", "-c", phone_device(server, terminal), "-t", "main")
+    assert await terminal.look() is Look.ANOTHER_PICKED
+    await terminal.end()
+
+
 async def test_a_kept_session_renamed_as_the_next_terminal_takes_it_up_still_shows_the_pane(server, monkeypatch):
     """A rename typed in a pane can land between the choice of the kept session and the attach to it."""
     claim = phone_terminal._PhoneSessions.claim
@@ -815,17 +935,35 @@ async def test_a_server_left_with_no_session_stops_the_looks_and_reports_nothing
 async def test_a_pairing_holds_four_terminals_and_an_end_frees_a_place(server):
     terminals = Terminals(server.prefix)
     held = [terminals.create("pairing-a", "%1", server.socket) for _ in range(4)]
-    assert all(isinstance(terminal, phone_terminal.Terminal) for terminal in held)
+    for terminal in held:
+        assert await terminal.attach() is None
     assert terminals.create("pairing-a", "%2", server.socket) == Refused("limit")
     other = terminals.create("pairing-b", "%2", server.socket)
     assert isinstance(other, phone_terminal.Terminal)
-    await held[0].attach()
     await held[0].end()
     fifth = terminals.create("pairing-a", "%2", server.socket)
     assert isinstance(fifth, phone_terminal.Terminal)
+    assert await fifth.attach() is None
     assert terminals.create("pairing-a", "%2", server.socket) == Refused("limit")
     for terminal in [*held[1:], other, fifth]:
         await terminal.end()
+
+
+async def test_a_fifth_terminal_ends_its_pairings_oldest_one_never_attached(server):
+    terminals = Terminals(server.prefix)
+    another_phones = terminals.create("pairing-b", "%1", server.socket)
+    attached = terminals.create("pairing-a", "%1", server.socket)
+    assert await attached.attach() is None
+    await settle(lambda: attached.pid in server.clients())
+    waiting = [terminals.create("pairing-a", "%2", server.socket) for _ in range(3)]
+    fifth = terminals.create("pairing-a", "%2", server.socket)
+    assert isinstance(fifth, phone_terminal.Terminal)
+    assert await waiting[0].attach() == Refused("ended")
+    assert [terminals.get(terminal.id, "pairing-a") for terminal in [attached, *waiting, fifth]] == [
+        attached, None, waiting[1], waiting[2], fifth]
+    assert terminals.get(another_phones.id, "pairing-b") is another_phones
+    assert attached.pid in server.clients()
+    await terminals.end_all()
 
 
 async def test_a_terminal_nobody_attaches_in_time_is_ended(server):
@@ -913,6 +1051,135 @@ async def test_two_terminals_on_one_pane_both_reach_it(server):
     await second.write(b"from-second\r")
     await settle(lambda: server.screen("%1") == ["from-first", "from-first", "from-second", "from-second"])
     await terminals.end_all()
+
+
+def layout(server):
+    """[(pane, width, height), whether the window shows one pane alone] of main's first window."""
+    rows = [line.split() for line in server.run("list-panes", "-t", "main:0", "-F", "#{pane_id} #{pane_width} "
+                                                "#{pane_height} #{window_zoomed_flag}").splitlines()]
+    return [(pane, int(width), int(height)) for pane, width, height, _ in rows], rows[0][3] == "1"
+
+
+@pytest.mark.parametrize("ending", ["the terminal ends", "its client is killed", "its client goes to another session first",
+                                    "its session is ended"])
+async def test_the_phone_sees_its_pane_alone_and_the_split_comes_back_as_it_was(server, ending):
+    server.run("select-layout", "-t", "main:0", "even-horizontal")
+    server.run("resize-pane", "-t", "%1", "-x", "29")
+    async with MacClient(server):
+        before = layout(server)
+        assert before == ([("%0", 90, 39), ("%1", 29, 39)], False)
+        terminal, session = await open_phone(server, Terminals(server.prefix), "%0")
+        assert terminal.resize(46, 30) is None
+        await settle(lambda: layout(server)[1] and layout(server)[0][0] == ("%0", 46, 29))
+        if ending == "its client is killed":
+            os.kill(terminal.pid, signal.SIGKILL)
+        elif ending == "its session is ended":
+            server.run("kill-session", "-t", session)
+        elif ending == "its client goes to another session first":
+            server.run("new-session", "-d", "-s", "elsewhere", "cat")
+            tty = next(line.split()[1] for line in server.run("list-clients", "-F", "#{client_pid} #{client_tty}").splitlines()
+                       if line.split()[0] == str(terminal.pid))
+            server.run("switch-client", "-c", tty, "-t", "elsewhere")
+        await terminal.end()
+        await settle(lambda: layout(server) == before)
+        assert server.run("show-options", "-w", "-t", "main:0") == ""
+
+
+async def test_a_pane_the_person_shows_alone_stays_so_when_the_phone_leaves(server):
+    async with MacClient(server):
+        server.run("resize-pane", "-Z", "-t", "%1")
+        terminal, _ = await open_phone(server, Terminals(server.prefix))
+        await terminal.end()
+        await settle(lambda: [row[0] for row in server.clients().values()] == ["main"])
+        assert layout(server)[1] and server.run("display-message", "-p", "-t", "main:0", "#{pane_id}") == "%1\n"
+
+
+async def test_a_pane_stays_alone_until_the_last_terminal_on_it_leaves(server):
+    """The app opens the next pane's terminal while the one before still ends, and two devices can be on one pane."""
+    server.run("resize-pane", "-t", "%1", "-y", "9")
+    async with MacClient(server):
+        before = layout(server)
+        assert before == ([("%0", 120, 29), ("%1", 120, 9)], False)
+        terminals = Terminals(server.prefix)
+        first, _ = await open_phone(server, terminals, "%0")
+        assert first.resize(46, 10) is None
+        await settle(lambda: layout(server)[0][0] == ("%0", 46, 9))
+        second, _ = await open_phone(server, terminals, "%1")
+        third, _ = await open_phone(server, terminals, "%1")
+        for leaving, left in ((first, 3), (second, 2)):
+            await leaving.end()
+            await settle(lambda: len(server.clients()) == left)
+            assert layout(server)[1], f"{leaving.pane_id}'s end gave {third.pane_id} its neighbour back"
+        await third.end()
+        await settle(lambda: layout(server) == before)
+
+
+async def test_a_person_in_the_phones_kept_session_does_not_keep_the_pane_alone(server):
+    """A plain `tmux attach` can land in the session the gateway keeps for the next terminal."""
+    async with control_client(server):
+        terminals = Terminals(server.prefix)
+        before = layout(server)
+        gone, kept = await open_phone(server, terminals, "%0")
+        await gone.end()
+        await settle(lambda: layout(server) == before)
+        async with MacClient(server, kept):
+            terminal, session = await open_phone(server, terminals, "%0")
+            assert session != kept and layout(server)[1]
+            await terminal.end()
+            await settle(lambda: not layout(server)[1])
+
+
+@pytest.mark.parametrize("change", ["a pane opens", "a hidden pane closes"])
+async def test_a_pane_opened_or_closed_beside_the_phones_leaves_it_alone(server, change):
+    """An agent opens a pane for a teammate, or a teammate's closes: tmux ends the zoom for either."""
+    server.run("split-window", "-d", "-t", "%1", "cat")
+    terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+    watching = asyncio.ensure_future(terminal.keep_pane_alone())
+    if change == "a pane opens":
+        server.run("split-window", "-d", "-t", "%0", "cat")
+    else:
+        server.run("kill-pane", "-t", "%1")
+    assert not layout(server)[1]
+    await settle(lambda: layout(server)[1])
+    assert server.run("display-message", "-p", "-t", "main:0", "#{pane_id}") == "%0\n"
+    await terminal.end()
+    await settle(lambda: not layout(server)[1])
+    assert server.run("show-options", "-w", "-t", "main:0") == ""
+    watching.cancel()
+
+
+async def test_a_pane_the_person_goes_to_ends_the_phones_zoom_for_good(server):
+    """The person at the Mac splits the tab and types into the new pane, which must not vanish under them."""
+    terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+    watching = asyncio.ensure_future(terminal.keep_pane_alone())
+    opened = server.run("split-window", "-t", "%0", "-P", "-F", "#{pane_id}", "cat").strip()
+    await asyncio.sleep(phone_terminal.PANE_CHECK_SECONDS + 1)
+    assert not layout(server)[1] and server.run("display-message", "-p", "-t", "main:0", "#{pane_id}").strip() == opened
+    server.run("select-pane", "-t", "%0")
+    await asyncio.sleep(phone_terminal.PANE_CHECK_SECONDS + 1)
+    assert not layout(server)[1]
+    await terminal.end()
+    watching.cancel()
+
+
+async def test_sizes_the_person_gives_the_panes_while_the_phone_is_on_stay_when_they_go_to_the_other_pane(server):
+    server.run("select-layout", "-t", "main:0", "even-horizontal")
+    server.run("resize-pane", "-t", "%1", "-x", "29")
+    mac = MacClient(server)
+    async with mac:
+        terminal, _ = await open_phone(server, Terminals(server.prefix), "%0")
+        watching = asyncio.ensure_future(terminal.keep_pane_alone())
+        os.write(mac.master, b"\x02z")  # tmux's own keys, typed on the Mac: the window takes the Mac's size again
+        await settle(lambda: layout(server) == ([("%0", 90, 39), ("%1", 29, 39)], False))
+        server.run("resize-pane", "-t", "%0", "-x", "50")
+        given = layout(server)
+        assert given == ([("%0", 50, 39), ("%1", 69, 39)], False)
+        await asyncio.sleep(phone_terminal.PANE_CHECK_SECONDS + 1)
+        server.run("select-pane", "-t", "%1")
+        assert await asyncio.wait_for(watching, 5) is phone_terminal.Look.ANOTHER_PICKED
+        await terminal.end()
+        await settle(lambda: server.run("show-options", "-w", "-t", "main:0") == "")
+        assert layout(server) == given
 
 
 async def test_an_end_while_the_attach_looks_for_a_kept_session_starts_no_client(server):

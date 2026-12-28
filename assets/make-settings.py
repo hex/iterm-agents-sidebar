@@ -14,6 +14,9 @@ GUIDE = mix(FG, CARD, .14) # color-mix(--fg 14%, transparent) over the card
 TITLE_H, PLAIN_H, CHILD_H = 33, 31, 27
 # A row's note: 11px type in lines 15px apart, under the row's name and across the card.
 NOTE_SIZE, NOTE_LINE = 11, 15
+# A slider's row is RAIL_H taller than a switch's. The rail's middle is RAIL_AT under the name's, and the names of
+# its stops or its two ends are NAMES_AT under it.
+RAIL_H, RAIL_AT, NAMES_AT = 36, 21, 38
 PAGE_TEXT = PAGE.read_text()
 # The notes the sheet writes at defaults on rows that carry none in SETTING_ROWS: Mobile access off says what
 # it is for, and Follow the terminal's background names the colour it read, here the panel's own background.
@@ -52,10 +55,16 @@ def note_lines(row):
     return lines
 
 
+def slides(row):
+    """Whether the row sets a value on a rail."""
+    return "range" in row or "stops" in row
+
+
 def row_height(row):
     """The row's name and control, and under them its note if it has one."""
     notes = note_lines(row)
-    return (CHILD_H if row.get("needs") else PLAIN_H) + (len(notes) * NOTE_LINE + 4 if notes else 0)
+    return ((CHILD_H if row.get("needs") else PLAIN_H) + (RAIL_H if slides(row) else 0)
+            + (len(notes) * NOTE_LINE + 4 if notes else 0))
 
 
 def switch(right, mid, on):
@@ -67,14 +76,27 @@ def switch(right, mid, on):
     A(f'  <circle cx="{kx + 6.5}" cy="{mid}" r="6.5" fill="#ffffff"/>')
 
 
-def ticks(right, mid, p, words):
-    """The slider: the task bar's ticks, lit up to p, and its read-out."""
-    vx = right - 26
-    text(right, mid + 3.5, words, fill=DIM, size=10, weight=600, family=MONO, extra=' text-anchor="end"')
-    x = vx - 8 - 108
-    A(f'  <g mask="url(#tick)">'
-      f'<rect x="{x}" y="{mid-2}" width="108" height="4" fill="{FG}" opacity="0.16"/>'
-      f'<rect x="{x}" y="{mid-2}" width="{108*p:.1f}" height="4" fill="{LIT}"/></g>')
+def rail(left, right, mid, row, v):
+    """The value beside the name, and under both a rail lit up to its knob, over the names of every stop, spaced
+    evenly, or of the range's two ends."""
+    text(right, mid + 4, worded(row, v), fill=FG, size=12, weight=600, extra=' text-anchor="end"')
+    stops = row.get("stops")
+    lo, hi = (0, len(stops) - 1) if stops else row["range"][:2]
+    x, end = (left + 11, right - 2) if stops else (left + 1, right - 1)
+    at = lambda value: round(x + 8 + (value - lo) / (hi - lo) * (end - x - 16), 1)
+    here, y = at(stops.index(v) if stops else v), mid + RAIL_AT
+    A(f'  <rect x="{x}" y="{y-2}" width="{end-x}" height="4" rx="2" fill="{mix(FG, CARD, .14)}"/>')
+    A(f'  <rect x="{x}" y="{y-2}" width="{here-x:.1f}" height="4" rx="2" fill="{LIT}"/>')
+    if stops:
+        for i, stop in enumerate(stops):
+            A(f'  <circle cx="{at(i)}" cy="{y}" r="4" fill="{LIT if at(i) < here else mix(FG, CARD, .24)}"/>')
+            name = worded(row, stop).replace("%", "").replace(" min", "m").replace(" h", "h")
+            text(at(i), mid + NAMES_AT + 3.5, name, fill=FG if stop == v else DIM, size=10,
+                 weight=600 if stop == v else 400, extra=' text-anchor="middle"')
+    else:
+        text(left, mid + NAMES_AT + 3.5, worded(row, lo), fill=DIM, size=10)
+        text(right, mid + NAMES_AT + 3.5, worded(row, hi), fill=DIM, size=10, extra=' text-anchor="end"')
+    A(f'  <circle cx="{here}" cy="{y}" r="8" fill="#ffffff"/>')
 
 
 def pick(right, mid, words):
@@ -99,42 +121,44 @@ def step(right, mid, words):
     text(x + 70, mid + 4.5, "+", fill=FG, size=13, weight=500, extra=' text-anchor="middle"')
 
 
-def reading(row):
-    """The value the control shows for the default, as the sheet words it."""
-    v = DEFAULT_SETTINGS[row["k"]]
-    if "range" in row:
-        lo, hi, _ = row["range"]
-        words = f"{round(v * (100 if hi <= 1 else 1))}%" if row.get("pct") else f"{v:g}{row.get('unit', '')}"
-        return (v - lo) / (hi - lo), words
-    if "steps" in row:
-        # As the drawer writes it: two decimals, one trailing zero dropped.
-        return None, f"{v:.2f}"[:-1] + "×"
-    if "choices" in row:
-        return None, dict(row["choices"])[v]
-    return None, bool(v)
+def worded(row, v):
+    """A slider's value as the sheet words it."""
+    if row.get("minutes"):
+        return "Instant" if v == 0 else f"{v} min" if v % 60 else f"{v // 60} h"
+    if row.get("pct"):
+        return f"{round(v * (100 if row.get('range', [0, 100])[1] <= 1 else 1))}%"
+    return f"{v:g}{row.get('unit', '')}"
 
 
-def control(row, right, mid, kind):
+def control(row, left, right, mid):
+    """The row's control at its default."""
     if "action" in row:
         return
-    p, words = reading(row)
-    if "range" in row:
-        ticks(right, mid, p, words)
+    v = DEFAULT_SETTINGS[row["k"]]
+    if slides(row):
+        rail(left, right, mid, row, v)
     elif "steps" in row:
-        step(right, mid, words)
+        # As the drawer writes it: two decimals, one trailing zero dropped.
+        step(right, mid, f"{v:.2f}"[:-1] + "×")
     elif "choices" in row:
-        pick(right, mid, words)
+        pick(right, mid, dict(row["choices"])[v])
     else:
-        switch(right, mid, words)
+        switch(right, mid, bool(v))
 
 
-def card_height(kids):
-    return TITLE_H + sum(row_height(r) for r in kids) + (8 if kids and kids[-1].get("needs") else 0)
+def about_height(master):
+    """The room under a card's title for what its switch does, 2px into the title's own padding."""
+    return len(note_lines(master)) * NOTE_LINE + 6 if master and master.get("note") else 0
+
+
+def card_height(master, kids):
+    return (TITLE_H + about_height(master) + sum(row_height(r) for r in kids)
+            + (8 if kids and kids[-1].get("needs") else 0))
 
 
 def sheet_card(x, y, head, master, kids):
     """One topic as a card: the title with its switch, then its rows."""
-    h = card_height(kids)
+    h = card_height(master, kids)
     A(f'  <rect x="{x}" y="{y}" width="{COL_W}" height="{h}" rx="8" fill="{CARD}" stroke="{CARD_BORDER}"/>')
     text(x + 10, y + 21, master["label"] if master else head["head"], fill=FG, size=12.5, weight=600)
     right = x + COL_W - 10
@@ -142,7 +166,9 @@ def sheet_card(x, y, head, master, kids):
         A(f'  <path d="M{right-8} {y+14} l4 4 l4 -4" fill="none" stroke="{FG}" stroke-width="1.2"/>')
     if master:
         switch(right, y + 16.5, bool(DEFAULT_SETTINGS[master["k"]]))
-    ry = y + TITLE_H
+        for k, words in enumerate(note_lines(master)):
+            text(x + 10, y + TITLE_H - 2 + NOTE_SIZE + k * NOTE_LINE, words, fill=DIM, size=NOTE_SIZE)
+    ry = y + TITLE_H + about_height(master)
     for i, row in enumerate(kids):
         child = bool(row.get("needs"))
         rh = row_height(row)
@@ -153,16 +179,18 @@ def sheet_card(x, y, head, master, kids):
         if child:
             # The guide: down from the title, an elbow into each option.
             last = i + 1 == len(kids) or not kids[i + 1].get("needs")
-            A(f'  <line x1="{x+12}" y1="{ry}" x2="{x+12}" y2="{mid if last else ry + rh}" stroke="{GUIDE}"/>')
-            A(f'  <line x1="{x+12}" y1="{mid}" x2="{x+18}" y2="{mid}" stroke="{GUIDE}"/>')
+            elbow = ry + rh / 2 if slides(row) else mid
+            A(f'  <line x1="{x+12}" y1="{ry}" x2="{x+12}" y2="{elbow if last else ry + rh}" stroke="{GUIDE}"/>')
+            A(f'  <line x1="{x+12}" y1="{elbow}" x2="{x+18}" y2="{elbow}" stroke="{GUIDE}"/>')
         # A row the sheet hides at defaults is greyed: the figure shows every setting.
         dimmed = hidden_at_defaults(row)
         if dimmed:
             A('  <g opacity="0.4">')
-        text(x + (22 if child else 10), mid + 4, row["label"], fill=FG, size=12)
-        control(row, right, mid, "child" if child else "plain")
+        left = x + (22 if child else 10)
+        text(left, mid + 4, row["label"], fill=FG, size=12)
+        control(row, left, right, mid)
         for k, words in enumerate(note_lines(row)):
-            text(x + (22 if child else 10), ry + line_h - 4 + NOTE_SIZE + k * NOTE_LINE, words, fill=DIM, size=NOTE_SIZE)
+            text(left, ry + line_h - 4 + NOTE_SIZE + k * NOTE_LINE, words, fill=DIM, size=NOTE_SIZE)
         if dimmed:
             A('  </g>')
         ry += rh
@@ -206,31 +234,25 @@ while i < len(rows):
     else:
         cards[-1][2].append(row)
 
-# The tallest card on the right; every other card and Repository on the left.
-tallest = max(cards, key=lambda card: card_height(card[2]))
-left, right = [card for card in cards if card is not tallest], [tallest]
-H = 24 + 20 + max(sum(card_height(kids) + 9 for _, _, kids in col)
-                  + (REPOSITORY_H + 9 + UNINSTALL_H if col is left else 0)
-                  for col in (left, right)) + 30
+# Two columns in the sheet's order, parted where the longer one is shortest. Repository and the button end the second.
+heights = [card_height(master, kids) + 9 for _, master, kids in cards]
+longer = lambda n: max(sum(heights[:n]), sum(heights[n:]) + REPOSITORY_H + 9 + UNINSTALL_H)
+parted = min(range(len(cards) + 1), key=longer)
+left, right = cards[:parted], cards[parted:]
+H = 24 + 20 + longer(parted) + 30
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
-  f'aria-label="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository, '
+  f'aria-label="The settings drawer: Alerts, When a session waits for you, When one finishes, Taskmaster, Look, On a card, Rows, Experimental and Repository, '
   f'then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, '
   f'the button that shows the foot\'s offers again among them">')
 A('  <title>Settings</title>')
-A(f'''  <defs>
-    <pattern id="tickmask" width="6" height="4" patternUnits="userSpaceOnUse">
-      <rect width="3" height="4" fill="#ffffff"/>
-    </pattern>
-    <mask id="tick"><rect width="{W}" height="{H}" fill="url(#tickmask)"/></mask>
-  </defs>''')
 A(f'  <rect width="{W}" height="{H}" rx="16" fill="{SHEET}"/>')
 text(GUT + 2, 30, "Settings", fill=FG, size=11.5, weight=600)
 for col, x in ((left, COLS[0]), (right, COLS[1])):
     y = 44
     for title, master, kids in col:
         y += sheet_card(x, y, title, master, kids) + 9
-    if col is left:
+    if col is right:
         y += repository_card(x, y) + 9
         # A plain button under the cards, in the dim 11px type, padded 10px in.
         text(x + 11, y + UNINSTALL_H / 2 + 4, UNINSTALL, fill=DIM, size=11)

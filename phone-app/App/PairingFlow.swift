@@ -27,36 +27,6 @@ final class PairingFlow {
         case linkRefused(PairingLinkRefusal)
     }
 
-    /// Every address the QR gave, saved with the pairing. A pairing saved before version 2 decodes with none of
-    /// them, and PanelEndpoint refuses it as having no address.
-    private struct SavedMac: Codable {
-        let local: String?
-        let hostname: String?
-        let tailnet: String?
-        let pairingPort: UInt16
-        let panelPort: UInt16
-        let macKeySHA256: Data
-
-        init(_ link: PairingLink) {
-            local = link.addresses.local?.dotted
-            hostname = link.addresses.hostname?.name
-            tailnet = link.addresses.tailnet?.dotted
-            pairingPort = link.pairingPort
-            panelPort = link.panelPort
-            macKeySHA256 = link.macKey.sha256
-        }
-
-        /// This pairing at the addresses the Mac sent on a /live that passed its key pin; ports and key stay.
-        init(_ saved: SavedMac, at addresses: MacAddresses) {
-            local = addresses.local?.dotted
-            hostname = addresses.hostname?.name
-            tailnet = addresses.tailnet?.dotted
-            pairingPort = saved.pairingPort
-            panelPort = saved.panelPort
-            macKeySHA256 = saved.macKeySHA256
-        }
-    }
-
     private struct Attempt {
         let link: PairingLink
         let secret: PollSecret
@@ -103,7 +73,6 @@ final class PairingFlow {
         }
     }
 
-    private static let savedMacKey = "paired-mac"
     private let defaults = UserDefaults.standard
     /// Whether iOS's Local Network prompt was answered, kept across launches: until then a local dial has 30 s.
     private let prompt = LocalNetworkPrompt(answered: UserDefaults.standard.bool(forKey: localNetworkAnsweredKey)) {
@@ -118,7 +87,9 @@ final class PairingFlow {
     @ObservationIgnored private var inactivity = ForegroundInactivity()
     @ObservationIgnored private var inactivityTimer: Task<Void, Never>?
 
-    let panel = PanelSession()
+    let panel: PanelSession
+    /// Whether this phone takes the Mac's notices and answers them, which the settings sheet shows.
+    let notices: NoticeSwitch
     /// Only for the blurred lock backdrop. Never restore this to the live panel or save it on disk.
     private(set) var lockFrame: PanelFrame?
     private(set) var screen: Screen = .unlocking
@@ -133,6 +104,9 @@ final class PairingFlow {
             defaults.set(installationID.uuidString, forKey: installationKey)
         }
         keychain = PhoneIdentity(installationID: installationID)
+        let panel = PanelSession()
+        self.panel = panel
+        notices = NoticeSwitch(panel: panel)
     }
 
     #if targetEnvironment(simulator)
@@ -257,10 +231,8 @@ final class PairingFlow {
             startInactivityTimer()
             if attempt != nil {
                 await runExchange(using: foregroundContext)
-            } else if let data = defaults.data(forKey: Self.savedMacKey) {
-                await restorePairing(data, using: foregroundContext)
             } else {
-                screen = .scan(nil)
+                await restorePairing(using: foregroundContext)
             }
         }
     }
@@ -281,15 +253,18 @@ final class PairingFlow {
         guard context != nil else { unlock(); return }
         operation?.cancel()
         operation = nil
-        defaults.removeObject(forKey: Self.savedMacKey)
+        SavedMac.remove()
         lockFrame = nil
         panel.reset()
         screen = .scan(nil)
     }
 
-    private func restorePairing(_ data: Data, using context: LAContext) async {
+    private func restorePairing(using context: LAContext) async {
         do {
-            let saved = try PropertyListDecoder().decode(SavedMac.self, from: data)
+            guard let saved = try SavedMac.read() else {
+                screen = .scan(nil)
+                return
+            }
             await openPanel(saved, using: context)
         } catch {
             screen = .scanAgain("The saved pairing could not be read. \(error)")
@@ -299,16 +274,17 @@ final class PairingFlow {
     private func openPanel(_ saved: SavedMac, using context: LAContext) async {
         do {
             try checkActive(context)
-            let endpoint = try PanelEndpoint(local: saved.local, hostname: saved.hostname, tailnet: saved.tailnet,
-                                             port: saved.panelPort, macKeySHA256: saved.macKeySHA256)
+            let endpoint = try saved.endpoint
             let identity = try keychain.clientIdentity(using: context)
             screen = .panel
             var current = saved
-            try await panel.run(endpoint, identity: identity, prompt: prompt) { [weak self] addresses in
+            try await panel.run(endpoint, identity: identity, prompt: prompt, proven: { [weak self] in
+                self?.notices.registerAgain()
+            }, learned: { addresses in
                 // Saved only from a /live that passed the key pin, in place of the addresses saved before.
                 current = SavedMac(current, at: addresses)
-                try self?.save(current)
-            }
+                try current.save()
+            })
         } catch PhoneIdentityError.keychain(_, errSecItemNotFound) {
             // The pairing stays saved until the owner's Scan again, as every reading leaves it (§3, TLS).
             screen = .scanAgain("This device’s key is missing. Forget this device on your Mac before pairing again.")
@@ -437,13 +413,10 @@ final class PairingFlow {
     private func saveAndOpenPanel(_ link: PairingLink, using context: LAContext) async throws {
         try checkActive(context)
         let saved = SavedMac(link)
-        try save(saved)
+        try saved.save()
+        notices.paired()
         attempt = nil
         await openPanel(saved, using: context)
-    }
-
-    private func save(_ saved: SavedMac) throws {
-        defaults.set(try PropertyListEncoder().encode(saved), forKey: Self.savedMacKey)
     }
 
     private func wait(upTo maximum: Duration, before deadline: ContinuousClock.Instant) throws -> Duration {

@@ -99,17 +99,17 @@ at the bottom of Settings and confirm. Both stop the phone gateway and remove
 its LaunchAgent, Python, copies and link folder and the photos phones sent,
 then the script, the hook,
 our entries from Codex's hooks, the `agents-sidebar` MCP server from Codex's config, the omp extension,
-the notifier, the `agents-sidebar` command, an `apiKeyHelper` the panel once put
+the notifier, `agents-push`, the `agents-sidebar` command, an `apiKeyHelper` the panel once put
 in `~/.claude/settings.json` (another tool's stays, and uninstall says so), and the
 panel's settings, state and account store with the Keychain items
 behind it, the account logins and any saved API keys, by default. To keep saved logins, turn on **Keep my account logins**
 in the confirmation, or run `agents-sidebar uninstall --keep-accounts`.
 This keeps `~/.config/agents-sidebar/accounts.json` and its Keychain items;
 the other panel data still goes. With or without it, uninstall deletes the
-pairing records and this Mac's pairing key, so every device pairs again after
+pairing records, this Mac's pairing key and the copies of your Apple push keys, so every device pairs again after
 a reinstall. The exception is a gateway still loaded 10 seconds after
 uninstall stops it: uninstall then leaves its LaunchAgent, Python, copies,
-link folder and log, the photos, the pairing records and the key for another
+link folder and log, `agents-push`, the photos, the pairing records and the keys for another
 uninstall, names them on its `gateway` line and exits with status 1. It leaves the checkout, the `.before-agents-sidebar` backups and
 the writable directory line in `~/.codex/config.toml`. The command prints a
 quoted command to delete the checkout. Settings shows the uninstall log's path,
@@ -118,12 +118,27 @@ Uninstall restores your saved statusline unless its absolute script path is
 missing; then it removes `statusLine` and warns with that path. You can also
 run `./uninstall.sh` from the checkout, with `--keep-accounts` to keep logins.
 
+Uninstall deletes the taskmaster's record, `taskmaster.jsonl`, and leaves its
+snapshots, since they sit in your projects' own repositories. In each of those,
+the first command lists them and the second deletes them:
+
+```sh
+git for-each-ref refs/agents-sidebar/taskmaster
+git for-each-ref --format='delete %(refname)' refs/agents-sidebar/taskmaster | git update-ref --stdin
+```
+
+The record names each repository, as `root` under `snapshot`, so read it before
+you uninstall if you want them gone. Git drops the files themselves later, when
+it next clears out what nothing points at.
+
 Notifications need `swiftc`, from the Xcode Command Line Tools
 (`xcode-select --install`). Without it the panel works as usual and posts
 nothing. With it, `install.sh` builds
 `~/.local/share/agents-sidebar/Agents.app`, macOS asks once to allow its
 notifications, and the app gets its own entry in System Settings where you set
-its sound and banner style.
+its sound and banner style. It also builds
+`~/.local/share/agents-sidebar/agents-push`, which sends a waiting question to
+your phone once you [set that up](docs/usage.md#answering-from-a-notification).
 
 ## Using it
 
@@ -304,6 +319,28 @@ without buttons says why, unless you are looking at that session. Phone photos
 alone in the prompt hold the buttons, Other and Allow too. A Reply goes in after
 them when the session's plugin checks prompts.
 
+### The taskmaster
+
+While you're away, a question can hold a session up for hours. With the
+taskmaster on, a Claude model looks at a lone Claude Code question that has waited
+10 minutes, or as long as you set, and says whether you would take the option
+the agent marked as recommended. When it's sure enough, the panel picks that
+option on the card. It never picks another one and never writes an answer of
+its own. Two or more questions asked together wait for you. Set the wait to
+Instant and it answers at once, also while you're at the Mac.
+
+Pushes, releases, deletions, spending, credentials, messages in your name and
+permission prompts stay with you. Before each answer the panel saves the
+project's files as a git commit, and the agent hears that the taskmaster
+answered, not you. The card then says `Taskmaster answered 2`: click it for
+each answer, the model's reason and **Go back**, which asks the agent to return
+to where it stood and ask you again.
+
+It starts off. The hooded monk beside the release number turns it on and off,
+and so does Settings > Taskmaster. Right-click the monk for what it did in the
+last 7 days: each question it answered or left to you, and why. While it's on, it
+also sits on your list, on the card that asks, and turns its face to the pointer. See [docs/usage.md](docs/usage.md#taskmaster).
+
 ### Restoring closed windows
 
 When iTerm2 quits or crashes with windows open, the panel offers them at its
@@ -315,7 +352,7 @@ cs session in its pane. Nothing opens without the click. See
 
 ### Settings
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/settings.svg" width="100%" alt="The settings drawer: Alerts, When a session waits for you, When one finishes, Look, On a card, Rows, Experimental and Repository, then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, the button that shows the foot's offers again among them">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/settings.svg" width="100%" alt="The settings drawer: Alerts, When a session waits for you, When one finishes, Taskmaster, Look, On a card, Rows, Experimental and Repository, then the Uninstall button. Every setting with its default and the note under it, On a card expanded, and greyed, the rows the defaults hide, the button that shows the foot's offers again among them">
 
 The gear opens the drawer. On a card starts folded and remembers whether you
 open it; the figure shows it expanded. Sound and notification options hide
@@ -329,6 +366,7 @@ an offer stays dismissed.
 | Alerts | Play sounds, Volume, Show macOS notifications |
 | When a session waits for you | Sound, Notification, Bring it forward; under it Go back once it resumes |
 | When one finishes | Sound, Notification, Lift its card first, Green wash, Done as the pane's badge, Status under the tab title: see [The status under a tab](docs/usage.md#the-status-under-a-tab) |
+| Taskmaster | Taskmaster, off until you turn it on; under it Model, How sure it must be, How long a question waits first: see [Taskmaster](docs/usage.md#taskmaster) |
 | Look | Card style, Card anatomy, Follow the terminal's background, Session colour on the tab, Text size, Shell names, Provider badge: see [Card style](docs/usage.md#card-style) and [The session's colour on its tab](docs/usage.md#the-sessions-colour-on-its-tab) |
 | On a card | Branch, Task (under it What it is doing, How old the report is (Name first), Progress bar, Task list), Model, Subagents, Background shells (under it Start expanded) |
 | Rows | Warn above, CPU heavy at, Memory heavy at, Disk heavy at, Low disk under, Order, Show the foot's offers again (while an offer stays dismissed) |
@@ -339,6 +377,8 @@ Some have limits the picture doesn't show:
 
 | Setting | Range |
 | --- | --- |
+| How sure it must be, for a taskmaster answer | 60 to 95% |
+| How long a question waits first, before the taskmaster looks at it | Instant, 5, 10, 15 or 30 minutes, 1 or 2 hours |
 | Warn above, the context figure a row starts to show | 0 to 100% |
 | CPU heavy at | 25 to 400%, of one core |
 | Memory heavy at | 0.5 to 8 GB |
@@ -378,7 +418,10 @@ passes over a model limit full on every account for the next limit with room,
 and its hover says when that model returns. See [docs/accounts.md](docs/accounts.md).
 
 The bar at the bottom names the release you run, and two buttons: reload and
-the gear. Click the release to read the release notes on GitHub. A right-click on reload offers Rebuild the panel, which opens it afresh in every window, for a panel that stopped answering the pointer or stopped drawing. At start, once a day and on every reload press, the daemon lists
+the gear. Click the release to read the release notes on GitHub. Before the
+release sits the [taskmaster](#the-taskmaster)'s switch, a hooded monk: grey
+while it's off, green with an ON badge while it's on, with a light along its
+visor while the model decides. A right-click on it lists what it did. A right-click on reload offers Rebuild the panel, which opens it afresh in every window, for a panel that stopped answering the pointer or stopped drawing. At start, once a day and on every reload press, the daemon lists
 the releases on the repository it was cloned from; when one is
 newer, the bar adds an Update button that names it in its tooltip. Pressing it takes that
 release only if a release key the installed copy already trusts signed it,
@@ -391,7 +434,8 @@ needs reopening from View > Toolbelt. See
 Right-click an agent row, or press Shift+F10 on a selected one, for
 Details, `/compact`, `/rotate`, `/clear` and Close. A card linked to a
 partner also offers to ask its partner for a review, and Untie from its
-partner. Details opens the row's
+partner. While the taskmaster is on, a Claude Code card on this Mac also has
+**Leave its questions to me**. Details opens the row's
 details card and keeps it open until Escape or a click elsewhere; nothing
 else opens the card. Close and `/clear` ask for a second
 click. The menu stays where it opened while the cards under it grow, shrink,
@@ -465,7 +509,8 @@ named, and 1 on a timeout, a closed session or no panel. See
 
 ## What it reads, and where it goes
 
-Everything stays on your Mac unless you store an account, turn on Hand Codex
+Everything stays on your Mac unless you store an account, turn on the
+taskmaster, turn on Hand Codex
 Claude's memory index, or turn on Mobile access. The daemon reads:
 
 - iTerm2, through its API: every session's title, working directory and
@@ -547,6 +592,17 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
   it also runs `git rev-parse`, `git config user.email`, `git log` and
   `git rev-list` in each folder those sessions ran in, for the commits per
   day by that repository's `user.email`.
+- With Mobile access on, while a session waits for an answer that has not gone
+  to your phones, the screen's lock and the time since the last keyboard or
+  pointer input, never which key.
+- While the taskmaster is on: the same lock and time once a Claude Code question
+  has waited, but not on Instant, and then the whole question from the record its hook keeps, and that
+  session's transcript, for your last three prompts, the agent's last text and
+  when you last typed a prompt or answered a question there. For a session it
+  has answered in, or whose answer broke off when the panel or iTerm2 stopped,
+  the daemon goes on reading what the transcript gains, also with the taskmaster
+  off: to take the answers off the card at your next prompt, and to see whether
+  that one landed.
 
 The phone gateway, a process of its own beside the daemon, reads five things more:
 
@@ -583,20 +639,25 @@ Outside them, the daemon also writes the uninstall log and Update's temporary
 folder in `$TMPDIR`, `~/.claude/settings.json`, iTerm2's settings as below,
 the Keychain, `~/.claude.json` and Claude Code's lock files on an account
 switch ([docs/accounts.md](docs/accounts.md#switching)), and through Update,
-the checkout and what `install.sh` writes.
+the checkout and what `install.sh` writes. The taskmaster saves its snapshots in
+each project's own git repository, as below.
 An earlier release may have left `tab-underline.json`, its record of whether it
 hid iTerm2's line under the selected tab. Where it did, the daemon puts that line
 back once at its start, with `defaults write` or `defaults delete` on
 `com.googlecode.iterm2`, unless you changed it since. Uninstall does the same
 ([docs/integrations.md](docs/integrations.md#uninstall)).
 The daemon serves the panel on `127.0.0.1` behind a random token minted at
-every start. It sends nothing anywhere, with three exceptions: the update
+every start. It sends nothing anywhere, with five exceptions: the update
 check fetches this repository from GitHub, and an update that changes the
 gateway's pinned Python downloads it from GitHub's releases; `ssh` reaches the hosts your panes
 already reach; once you store an account, the panel keeps that login's
 refresh token in its own Keychain item and calls Anthropic's token and usage
 endpoints with it, which [docs/accounts.md](docs/accounts.md#before-you-store-anything)
-explains before you do.
+explains before you do; while the taskmaster is on, a question it judges goes to
+Claude, as below; and once a phone turns on **Answer from notifications**,
+a session's question goes to Apple's push service while you are away from the
+Mac, sealed so that only your phone can read it
+([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 The panel sends no telemetry.
 
 The iPhone and iPad app is not available yet.
@@ -616,7 +677,8 @@ with Bonjour, as `_agents-sidebar._tcp` at 47821 under the hash of this Mac's
 public key, a name any device on that network can see. The gateway hands each paired device's request to the daemon over a
 Unix socket in `~/.local/share/agents-sidebar/link`, a folder only your user
 can open. No device reaches the daemon any other way. A paired device may ask the daemon for what
-the panel's own page asks, except Uninstall, Mobile access itself and showing a
+the panel's own page asks, except Uninstall, Mobile access itself, the
+taskmaster and showing a
 path in Finder, which stay on this Mac. The app also has no `Disk` chip or
 low-disk warning, no Restore or Dismiss for closed windows, no project command chips
 or menu entries, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice
@@ -626,7 +688,7 @@ tab of iTerm2's tmux integration: the
 gateway runs a tmux client of that pane for it, and what the device types goes
 straight into the pane ([docs/usage.md](docs/usage.md#mobile-access)). The app
 shows the pane at the phone's size, with a key bar (Esc, ^C, Tab, Shift-Tab, the
-arrows, Enter and next window) and a composer that sends a whole line at once. That
+arrows, Enter and next, which opens the next session's terminal) and a composer that sends a whole line at once. That
 client is a full tmux client: tmux's own keys reach the server's other sessions
 and panes too. The gateway keeps this Mac's pairing key and the paired devices under
 `~/.config/agents-sidebar` ([docs/usage.md](docs/usage.md#mobile-access)).
@@ -643,6 +705,11 @@ turn ends; a photo it could not send stays in the prompt for **Reply** or the
 Mac, and one it never typed, such as when the session closed, shows as not sent
 on the card. Once sent, the image stays in Claude Code's
 transcript after the file goes.
+
+With **Answer from notifications** on, a question that waits while you are
+away from the Mac arrives as a notification with its answers as buttons. Its
+button works without opening the app, so anyone holding the unlocked phone can
+answer ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 
 The **Camera** tile sends a JPEG with your drawing and text already in it.
 The gateway keeps these shots in
@@ -664,6 +731,20 @@ on, makes the Codex hook read the project's Claude Code memory index,
 and sends it to OpenAI with the rest of the session. It can also read the rest
 of the file and the notes the index lists
 ([docs/usage.md](docs/usage.md#claudes-memory-index-in-codex)).
+
+The taskmaster, off until you turn it on, asks Claude about each question it
+judges, through `claude -p` and the login Claude Code uses. Claude gets your
+last three prompts in that session, up to 2,500 characters of each, the agent's
+last text, up to 3,000, and the question with its options and their
+descriptions. They go as written: a token or a password in them isn't masked.
+With the switch off, it sends nothing.
+
+It writes each decision, answered or left to you, to
+`~/.local/share/agents-sidebar/taskmaster.jsonl`, readable by your user alone,
+with the question, the project's folder, the option, the model's reason and where the snapshot is.
+The snapshots are commits under `refs/agents-sidebar/taskmaster/` in each
+project's own repository, the last 50 in each. They hold every file git doesn't
+ignore, untracked ones too ([docs/usage.md](docs/usage.md#the-snapshot)).
 
 ## More
 

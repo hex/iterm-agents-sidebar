@@ -200,9 +200,12 @@ class Session:
 
 
 class App:
-    def __init__(self, *sids):
-        self.sessions = {sid: Session(sid) for sid in sids}
-        self.terminal_windows = [type("W", (), {"tabs": [type("T", (), {"sessions": list(self.sessions.values())})()]})()]
+    """One tab with `sids` in view, and `hidden` behind the one that is maximized."""
+    def __init__(self, *sids, hidden=()):
+        self.sessions = {sid: Session(sid) for sid in (*sids, *hidden)}
+        self.terminal_windows = [type("W", (), {"tabs": [type("T", (), {
+            "sessions": [self.sessions[sid] for sid in sids],
+            "minimized_sessions": [self.sessions[sid] for sid in hidden]})()]})()]
 
     def get_session_by_id(self, sid):
         return self.sessions.get(sid)
@@ -283,11 +286,12 @@ def test_a_word_a_dead_daemon_left_is_corrected_on_an_owned_tab_and_cleared_on_a
 
 def test_an_unchanged_word_a_dead_daemon_left_is_adopted_without_a_write():
     left = {"status": "working", "detail": "Reading", "dot_color": "#ff9501", "text_color": "#ff9501", "background_tasks": 1}
-    term, logged = ITerm(x=left), []
-    w, app = tabstatus.Writer(invoke=term.invoke), term.app()
-    run(w, app, [card("x", "working", provider="openai", doing="Reading", agents=1)], set(), ON, "absent", logged.append)
-    assert term.calls == [(GET, {"session_id": "x"})]
-    assert w.have == {"x": Status("working", "Reading", 1)}
+    for app in (App("x"), App(hidden=["x"])):  # hidden: behind the tab's maximized pane
+        term, logged = ITerm(x=left), []
+        w = tabstatus.Writer(invoke=term.invoke)
+        run(w, app, [card("x", "working", provider="openai", doing="Reading", agents=1)], set(), ON, "absent", logged.append)
+        assert term.calls == [(GET, {"session_id": "x"})]
+        assert w.have == {"x": Status("working", "Reading", 1)}
 
 
 def test_a_cc_status_word_on_a_claude_tab_is_taken_once_its_hooks_are_gone():

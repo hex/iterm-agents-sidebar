@@ -23,6 +23,8 @@ import phone_gateway
 import phone_identity
 import phone_pairing
 import phone_photo
+from phone_push_records import read_json
+from phone_push_sender import valid_id, valid_pick
 import phone_terminal
 from http_wire import (LIVE_BINARY, LIVE_CLOSE, LIVE_PING, LIVE_PONG, LIVE_TEXT, REQUEST_BODY_LIMIT, REQUEST_HEAD_LIMIT,
                        DeclaredLengthRefusal, RequestClosed, body_limit, live_accept, live_close, live_message,
@@ -41,6 +43,8 @@ PHONE_HANDSHAKE_SECONDS = 10
 PHONE_CLOSE_SECONDS = 5
 #: How often a terminal's socket pings its phone; a phone that sent nothing since the last ping is gone.
 TERMINAL_PING_SECONDS = 15.0
+#: The reason of a terminal's close (code 1000) once the phone's keys no longer go to its pane.
+PANE_LEFT = {phone_terminal.Look.ANOTHER_PICKED: b"another pane picked", phone_terminal.Look.GONE: b"exited"}
 #: How long a forwarded request may wait for the daemon's reply, and then for the daemon to end what it ran
 #: under the lease. The daemon's slowest route, an update, is a handful of steps of at most 120 s each; past
 #: this the daemon is not answering, and without it each retry of a phone would hold a connection and a lease
@@ -570,12 +574,28 @@ class PhonePorts:
             await self._pairing(connection, admission, body)
             return
         assert isinstance(admission, phone.Admitted), admission
-        asker = phone_pairing.FromPhone(self.access, pairing_id, generation)
+        answer = admission.kind is phone.RouteKind.NOTICE_ANSWER
+        asker = phone_pairing.FromPhone(self.access, pairing_id, generation, digest if answer else None)
         if not asker.admits():
             refusal = self._error(503, "phone access changed")
             await self._reply(connection.writer, refusal.status, refusal.body)
             return
         self.access.seen(pairing_id)
+        if admission.kind in (phone.RouteKind.NOTICES, phone.RouteKind.NOTICE_ANSWER):
+            try:
+                payload = read_json(body)
+            except (ValueError, RecursionError):
+                payload = None
+            if not answer:
+                status, result = self.access.register(pairing_id, payload)
+                await self._reply(connection.writer, status, json.dumps(result, separators=(",", ":")).encode())
+                return
+            if (not isinstance(payload, dict) or payload.keys() != {"notice", "pick"}
+                    or not valid_id(payload["notice"]) or not valid_pick(payload["pick"])):
+                refusal = self._error(400, "malformed body")
+                await self._reply(connection.writer, refusal.status, refusal.body)
+                return
+            body = json.dumps({"notice": payload["notice"], "pick": payload["pick"]}).encode()
         if admission.kind is phone.RouteKind.TERM:
             await self._open_terminal(connection.writer, body, asker)
             return
@@ -907,7 +927,10 @@ class PhonePorts:
         """One admitted panel request, on a lease of its own: the daemon's reply goes to the phone as it came,
         and the lease is held until the daemon has ended everything it ran under it. Runs as a task of its own
         under the phone's pairing, so it outlives the phone's connection."""
-        if shot is not None:
+        if asker.answer_sha256 is not None:
+            method, target = "POST", "/notice-answer?" + urlencode({"pairing": asker.pairing_id})
+            content_type, seconds = "application/json", PHONE_FORWARD_SECONDS
+        elif shot is not None:
             method, target, content_type = "POST", "/shot-reply", "application/json"
             session, name = shot
             body = json.dumps({"session_id": session, "photo": name}).encode()
@@ -1200,9 +1223,8 @@ class PhonePorts:
 
     @staticmethod
     async def _pane_end(terminal) -> bytes:
-        """Waits for the pane to end -> the close that says the attach is over."""
-        await terminal.wait_pane_gone()
-        return live_close(1000, b"exited")
+        """Waits for the pane to end, or for another to be picked -> the close that says which."""
+        return live_close(1000, PANE_LEFT[await terminal.keep_pane_alone()])
 
     async def _terminal_input(self, reader, writer, terminal, pairing_id, heard) -> bytes | None:
         """The phone's messages into the terminal until one ends it -> the close to answer with, or None once the
@@ -1301,6 +1323,7 @@ class PhonePorts:
                                                                separators=(",", ":")).encode())
             return
         status, reason = {
+            phone_pairing.PairRefusal.ANSWER_CERTIFICATE: (409, "certificate already used"),
             phone_pairing.PairRefusal.NO_WINDOW: (403, "no pairing window"),
             phone_pairing.PairRefusal.WRONG_CODE: (403, "wrong code"),
             phone_pairing.PairRefusal.CODE_USED: (403, "code already used"),

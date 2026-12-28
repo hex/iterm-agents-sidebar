@@ -5,6 +5,7 @@ import UIKit
 
 @main
 struct AgentsSidebarApp: App {
+    @UIApplicationDelegateAdaptor(NoticeDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var flow: PairingFlow
     private let panelNow: Double?
@@ -53,6 +54,9 @@ struct AgentsSidebarApp: App {
                         PanelAccessibilityProbe().frame(width: 1, height: 1)
                     }
                 }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { ReachProbe.write(as: "app") }
+                }
                 #endif
                 .background {
                     TouchActivityMonitor(onTouch: flow.touched)
@@ -74,8 +78,9 @@ struct AgentsSidebarApp: App {
     @ViewBuilder private var screen: some View {
         switch flow.screen {
         case .panel:
-            PanelScreen(panel: flow.panel, onScanAgain: flow.scanAgain, fixedNow: panelNow, initialPick: panelPick,
-                        initialTray: panelTray, capturedSettings: panelSettings, actions: panelActions)
+            PanelScreen(panel: flow.panel, notices: flow.notices, tap: delegate.tap, onScanAgain: flow.scanAgain,
+                        fixedNow: panelNow, initialPick: panelPick, initialTray: panelTray,
+                        capturedSettings: panelSettings, actions: panelActions)
                 .environment(\.panelHeldTile, panelHold)
         case .unlocking:
             LockFrame(snapshot: flow.panel.frame ?? flow.lockFrame) {

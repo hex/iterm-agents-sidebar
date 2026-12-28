@@ -27,7 +27,7 @@ import threading
 import time
 import unicodedata
 from collections import deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -48,12 +48,15 @@ from http_wire import (LIVE_CLOSE, LIVE_PING, LIVE_PONG, REQUEST_HEAD_LIMIT,  # 
                        read_request, sse_frame, status_line)
 import layout  # noqa: E402
 import links  # noqa: E402
+import mac_presence  # noqa: E402
 import omp  # noqa: E402
 import partners  # noqa: E402
 import past  # noqa: E402
 import phone_link  # noqa: E402
 import phone_network  # noqa: E402
 import phone_photo  # noqa: E402
+import phone_push  # noqa: E402
+from phone_push import standing_question  # noqa: E402
 import ports  # noqa: E402
 import project_commands  # noqa: E402
 import remote  # noqa: E402
@@ -62,11 +65,13 @@ from sidebar_rules import (VIM_NORMAL, connection_refusal, prompt_refusal, remot
                            remote_question_refusal, typing_refusal)
 import sound  # noqa: E402
 import marks  # noqa: E402
+import tab_panes  # noqa: E402
 import statusline  # noqa: E402
 import tabcolour  # noqa: E402
 import tabstatus  # noqa: E402
 import tabunderline  # noqa: E402
 import tailscale_cli  # noqa: E402
+import taskmaster_duty  # noqa: E402
 import update  # noqa: E402
 
 #: Where the `cs` tool keeps its managed sessions. A terminal sitting anywhere
@@ -178,6 +183,9 @@ def version(path=None):
     except OSError:
         return None
 
+#: Why a device's request that would change the taskmaster is refused.
+TASKMASTER_ON_THE_MAC = "the taskmaster is managed on the Mac"
+
 #: The daemon owns the shape. A key the page posts that is not here is a
 #: version mismatch, not a new setting.
 DEFAULT_SETTINGS = {
@@ -278,10 +286,25 @@ DEFAULT_SETTINGS = {
     # The local networks the owner turned on for mobile access, each known by its router's hardware and IP
     # address, with when it was turned on: [{"hardware", "router", "since"}]. Only the Mac's own page changes it.
     "phone_networks": [],
+    # Answers a Claude Code session's waiting question with the option the agent recommended, once a model judges the
+    # owner would: the model asked, how sure it must be in percent, and how many minutes a question waits first, for an
+    # owner who is away. At 0 it answers at once, with the owner at the Mac too. Only the Mac's own page changes these.
+    "taskmaster": False,
+    "taskmaster_model": "opus",
+    "taskmaster_sureness": 80,
+    "taskmaster_wait": 10,
+    # The folders whose cards keep their questions for the owner, changed only through /taskmaster.
+    "taskmaster_left": [],
 }
 
+#: What a device is refused to save, since only the Mac's own page changes it -> what the refusal says.
+MAC_SETTINGS = {"phone_access": "pairing is managed on the Mac", "phone_networks": "pairing is managed on the Mac",
+                **{key: TASKMASTER_ON_THE_MAC for key in ("taskmaster", "taskmaster_model", "taskmaster_sureness",
+                                                          "taskmaster_wait", "taskmaster_left")}}
+
 #: The settings that change what a session card shows, which every frame carries so a phone draws its cards as
-#: the panel does. Named one by one: the rest of the settings never reach a phone this way.
+#: the panel does. Named one by one: the rest of the settings never reach a phone this way. The frame also says
+#: whether the taskmaster is on and how long a question waits for it (taskmaster_duty.Duty.step).
 CARD_SETTINGS = ("context_threshold", "show_branch", "show_model", "show_task", "show_task_activity",
                  "show_task_age", "show_task_bar", "show_agents", "finished_wash")
 
@@ -291,7 +314,8 @@ SETTING_RANGES = {"volume": (0.0, 1.0), "context_threshold": (0, 100),
                   "disk_threshold": (1.0, 50.0), "low_disk_threshold": (10.0, 200.0),
                   # Below 0.8 the 9px metadata stops being readable; above 1.6
                   # a row no longer fits the 250px the Toolbelt gives us.
-                  "ui_scale": (0.8, 1.6)}
+                  "ui_scale": (0.8, 1.6),
+                  "taskmaster_sureness": (60, 95), "taskmaster_wait": (0, 120)}
 
 #: How many card names the hand order remembers, closed sessions included.
 HAND_ORDER_MAX = 200
@@ -309,7 +333,8 @@ SETTING_CHOICES = {"provider_mark": ("tag", "corner", "groups", "off"),
                    "card_style": ("cards", "hairlines", "air", "inset", "outlines", "serenity"),
                    "card_anatomy": ("task", "name"),
                    "history_tab": ("sessions", "activity"),
-                   "project_commands": ("off", "menu", "card", "both")}
+                   "project_commands": ("off", "menu", "card", "both"),
+                   "taskmaster_model": ("opus", "fable", "sonnet", "haiku")}
 
 
 def _clean(settings):
@@ -326,8 +351,9 @@ def _clean(settings):
             continue
         if isinstance(default, list):
             if isinstance(value, list):
-                names = [name for name in value if isinstance(name, str) and name]
-                out[key] = list(dict.fromkeys(names))[:HAND_ORDER_MAX]
+                names = list(dict.fromkeys(name for name in value if isinstance(name, str) and name))
+                # A folder that fell off taskmaster_left would have its questions answered.
+                out[key] = names if key == "taskmaster_left" else names[:HAND_ORDER_MAX]
             continue
         if isinstance(default, bool):
             out[key] = bool(value)
@@ -609,7 +635,7 @@ GATE_KEYS = {None: {"yes": "1", "no": "\x1b"}, "claude": {"yes": "1", "no": "\x1
 ANSWER_REFUSALS = ("malformed", "not_on_card", "no_question", "no_gate", "no_gate_id", "not_yes_or_no", "replaced",
                    "answered", "wrong_step", "not_an_option", "remote_pane", "tmux_synchronized", "tmux_unread",
                    "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered", "takes_no_prompt",
-                   "not_claude", "nothing_to_stash", "stash_held")
+                   "not_claude", "nothing_to_stash", "stash_held", "unknown_notice")
 
 
 @dataclass(frozen=True)
@@ -631,6 +657,7 @@ class AnswerRefused:
 MALFORMED_ANSWER = AnswerRefused("malformed", "malformed answer")
 NO_QUESTION = AnswerRefused("no_question", "no question is waiting")
 ANSWERED_FROM_CARD = AnswerRefused("answered", "already answered from the card")
+UNKNOWN_NOTICE = AnswerRefused("unknown_notice", "this notification is out of date")
 DRAFT_HELD = AnswerRefused(
     "draft", "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)")
 LEFT_HELD = AnswerRefused(
@@ -1063,12 +1090,6 @@ def find_row(snapshot, session_id):
             if row.get("session_id") == session_id:
                 return row
     return None
-
-
-def standing_question(row):
-    # A row can keep its question once the wait is over: a Codex prompt
-    # seen answered, an agent that exited while asking.
-    return row.get("question") if row and row.get("state") == "blocked" else None
 
 
 def checks_draft(row, verb):
@@ -3149,6 +3170,8 @@ def question_shape(asked, local=False):
             return None
         shaped = {"question": question, "options": [option[:OPTION_LIMIT] for option in options],
                   "multi": False, "more": 0, **({"preview": True} if preview else {})}
+        if phone_push.valid_id(asked.get("id")):
+            shaped["id"] = asked["id"]
         return dict({"header": text("header", HEADER_LIMIT) or ""}, **shaped) if "header" in asked else shaped
     tool, gate = text("tool", HEADER_LIMIT), text("id", HEADER_LIMIT)
     if tool and gate:
@@ -3283,7 +3306,7 @@ def _local_question_holds(asked, in_set=False):
     options = asked["options"]
     more, steps = asked.get("more", 0), asked.get("set")
     # A question Claude Code asks with no options arrives with an empty list, and its text still stands.
-    return (texts("header", "question") and isinstance(options, list)
+    return (texts("header", "question", "id") and isinstance(options, list)
             and all(isinstance(option, str) for option in options)
             and isinstance(asked.get("multi", False), bool) and isinstance(asked.get("preview", False), bool)
             and isinstance(more, int) and not isinstance(more, bool) and more >= 0
@@ -4409,6 +4432,9 @@ class Sidebar:
         self.phone_on = PhoneOnFlag(load_settings(settings_path)["phone_access"])
         #: The GatewayProxy the page's phone routes are forwarded through; main() sets it once the link exists.
         self.phone_proxy = None
+        #: The bridge's taskmaster_duty.Duty; main() sets it once the bridge exists.
+        self.duty = None
+        self.push = phone_push.Notices(lambda: secrets.token_hex(16))
         self.uninstall_job = None
 
     def authorized(self, target):
@@ -4455,9 +4481,23 @@ class Sidebar:
             return self._json(403, {"error": "pairing is managed on the Mac"})
         if method == "POST" and path == "/uninstall" and asker is not FROM_MAC:
             return self._json(403, {"error": "uninstall stays on the Mac"})
+        if path == "/taskmaster" and asker is not FROM_MAC:
+            return self._json(403, {"error": TASKMASTER_ON_THE_MAC})
         if method == "POST" and path == "/page-focus" and asker is not FROM_MAC:
             return self._json(403, {"error": "the panel's focus is the Mac's to report"})
-        if method == "POST" and path in ("/type-photo", "/shot-reply"):
+        if method == "POST" and path == "/notice-answer" and isinstance(asker, FromGateway):
+            request = self._body(body)
+            if (not request or set(request) != {"notice", "pick"} or not phone_push.valid_id(request["notice"])
+                    or not phone_push.valid_pick(request["pick"])):
+                return self._json(400, {"error": "malformed body"})
+            click = self.push.click(request["notice"], asker.pairing_id, request["pick"])
+            if click is None:
+                # No session in the line: the notice named none.
+                self.keyboard_log_fn(f"answer refused {UNKNOWN_NOTICE.code}")
+                return self._json(409, {"error": UNKNOWN_NOTICE.reason, "code": UNKNOWN_NOTICE.code, "typed": 0})
+            action = self._effect(asker, self.action_fn, click.session_id, "answer", click, asker)
+            return self._answered(action, asker, "answer")
+        if method == "POST" and path in ("/type-photo", "/shot-reply", "/notice-answer"):
             # The gateway's own request on a lease, which Server.answer awaits; never the page's.
             return self._json(404, {"error": "not found"})
         if (method, path) in GATEWAY_ROUTES:
@@ -4473,23 +4513,32 @@ class Sidebar:
             if isinstance(opened, tailscale_cli.NotOpened):
                 return self._json(409, {"error": opened.reason})
             return self._json(200, {"ok": True})
+        if method == "POST" and path == "/taskmaster":
+            return self._taskmaster(body, asker)
+        if method == "GET" and path == "/taskmaster":
+            return self._taskmaster_activity()
         if path == "/settings":
             if method == "POST":
                 changes = self._body(body)
                 if changes is None:
                     return self._json(400, {"error": "malformed body"})
-                if ("phone_access" in changes or "phone_networks" in changes) and asker is not FROM_MAC:
-                    return self._json(403, {"error": "pairing is managed on the Mac"})
+                refusal = next((said for key, said in MAC_SETTINGS.items() if key in changes), None)
+                if refusal and asker is not FROM_MAC:
+                    return self._json(403, {"error": refusal})
                 # Turn on asks the gateway first, so the list never changes through a plain save.
                 if "phone_networks" in changes:
                     return self._json(400, {"error": "phone_networks changes only through /phone/networks/on and "
                                                      "/phone/networks/off"})
+                if "taskmaster_left" in changes:
+                    return self._json(400, {"error": "taskmaster_left changes only through /taskmaster"})
                 try:
                     saved = self._effect(asker, save_settings, changes, self.settings_path)
                 except OSError as err:
                     return self._settings_save_error(err)
                 if "phone_access" in changes:
                     self.phone_on.value = saved["phone_access"]
+                    if not self.phone_on.value:
+                        self.push.update([], {})
                 if "phone_access" in changes and self.phone_proxy is not None:
                     self.phone_proxy.say("switch")
                 return self._json(200, self._settings_for(asker, saved))
@@ -4603,6 +4652,47 @@ class Sidebar:
         reason = f"could not save settings to {self.settings_path or SETTINGS_FILE}: {err.strerror}"
         self.log_fn(reason)
         return self._json(500, {"error": reason})
+
+    def _taskmaster(self, body, asker):
+        """What the Mac's page asks of the taskmaster on one card: leave its folder's questions to the owner or take
+        them back, or go back on an answer."""
+        request = self._body(body) or {}
+        op, pane = request.get("op"), request.get("session")
+        if op == "leave" and isinstance(pane, str) and isinstance(request.get("on"), bool):
+            return self._leave_folder(pane, request["on"])
+        if op == "go_back" and isinstance(pane, str) and isinstance(request.get("id"), str):
+            return self._go_back(pane, request["id"], asker)
+        return self._json(400, {"error": "malformed body"})
+
+    async def _taskmaster_activity(self):
+        try:
+            return self._json(200, await asyncio.to_thread(self.duty.activity, time.time()))
+        except taskmaster_duty.Left as why:
+            return self._json(500, {"error": why.reason})
+
+    def _leave_folder(self, pane, on):
+        folder = self.duty.folder(pane)
+        if folder is None:
+            return self._json(409, {"error": "the session has gone"})
+        try:
+            with SETTINGS_LOCK:
+                left = load_settings(self.settings_path)["taskmaster_left"]
+                if on and not taskmaster_duty.left_to_owner(folder, left):
+                    left = left + [folder]
+                elif not on:
+                    left = [kept for kept in left if not taskmaster_duty.left_to_owner(folder, [kept])]
+                save_settings({"taskmaster_left": left}, self.settings_path)
+        except OSError as err:
+            return self._settings_save_error(err)
+        self.duty.changed()
+        return self._json(200, {"ok": True})
+
+    async def _go_back(self, pane, answer, asker):
+        try:
+            text = await asyncio.to_thread(self.duty.go_back, pane, answer)
+        except taskmaster_duty.Left as why:
+            return self._json(409, {"error": why.reason})
+        return await self._answered(self.action_fn(pane, "prompt", text + "\n", asker), asker, "prompt")
 
     def _phone_network(self, path, body):
         """Turn on the local network the row showed, or Turn off one turned on: the Mac's page alone reaches
@@ -5700,7 +5790,8 @@ class LeaseListener:
             return
         lease = socket.socket(fileno=os.dup(writer.get_extra_info("socket").fileno()))
         target = urlsplit(request.target)
-        pairing = parse_qs(target.query).get("pairing", [None])[0] if target.path == "/type-photo" else None
+        pairings = parse_qs(target.query).get("pairing", []) if target.path in ("/type-photo", "/notice-answer") else []
+        pairing = pairings[0] if len(pairings) == 1 else None
         asker = FromGateway(lease, HeldTasks(), self.phone_on, reader, pairing)
         try:
             admitted = asker.admits()
@@ -5892,31 +5983,41 @@ class GatewayProxy:
             return RowStatus.GATEWAY_UNREACHABLE
         return RowStatus.GATEWAY_MISMATCH if isinstance(present, PresenceSkew) else None
 
+    def post_notice(self, payload):
+        if self._standing() is not None:
+            return None
+        reply = self._exchange("POST", "/notice", json.dumps(payload).encode())
+        return reply if isinstance(reply, Reply) else None
+
     def _exchange(self, method, path, body):
         """-> the gateway's Reply, or GatewayUnanswered saying why there is none."""
         try:
-            return self._ask(method, path, body)
+            seconds = 40 if path == "/notice" else self.seconds
+            return self._ask(method, path, body, seconds)
         except phone_link.LinkRefused as refusal:
             return GatewayUnanswered(str(refusal))
         except TimeoutError:
-            return GatewayUnanswered(f"no answer within {self.seconds} s")
+            return GatewayUnanswered(f"no answer within {seconds} s")
         except OSError as error:
             return GatewayUnanswered(str(error))
 
-    def _ask(self, method, path, body):
-        deadline = time.monotonic() + self.seconds
+    def _ask(self, method, path, body, seconds):
+        deadline = time.monotonic() + seconds
 
-        def more():
-            """The next bytes of the reply, within what is left of the deadline."""
+        def set_remaining():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
             sock.settimeout(remaining)
+
+        def more():
+            set_remaining()
             return sock.recv(65536)
 
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(self.seconds)
+            set_remaining()
             sock.connect(str(phone_link.checked_link_dir(self.folder) / phone_link.GATEWAY_SOCK.name))
+            set_remaining()
             sock.sendall(f"{method} {path} HTTP/1.1\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
                          + body)
             received = b""
@@ -6177,6 +6278,12 @@ class Bridge:
         self.resuming = {}
         #: session id -> the question last answered from its card.
         self.answered = {}
+        #: Answers a waiting question with the option its agent recommended, in the owner's place.
+        self.duty = taskmaster_duty.Duty(
+            record=NOTIFIER_APP.parent / "taskmaster.jsonl", hook_state=HOOK_STATE_DIR, links_root=self.links.root,
+            settings=load_settings, away=lambda: self.mac_presence.away(),
+            standing=lambda pane: standing_question(find_row(self.latest, pane)), act=self.act,
+            changed=lambda: asyncio.ensure_future(self.rebuild_or_report()), log=self.log)
         #: Session -> time Ctrl+S went out, at the hook's turn_started resolution.
         self.stashed = {}
         #: session id -> the lock that its card's answers, prompts, keys sent and phone photos take, so they type one at a
@@ -6196,6 +6303,9 @@ class Bridge:
         self.notices = Notices()
         #: Decides each alert from successive rebuilds.
         self.watch = alerts.Watch()
+        self.mac_presence = mac_presence.Presence(self.log)
+        self.presence_read = None
+        self.phone_posts = set()
         #: The sessions whose turn ended while you were looking elsewhere.
         self.unseen = alerts.Unseen()
         #: Puts Done into those sessions' panes and takes it back.
@@ -6319,7 +6429,7 @@ class Bridge:
         rows, pids, live_sessions = [], [], set()
         for window_index, window in enumerate(self.app.terminal_windows, start=1):
             for tab_index, tab in enumerate(window.tabs, start=1):
-                for pane_index, session in enumerate(tab.sessions, start=1):
+                for pane_index, session in enumerate(tab_panes.of_tab(tab, self.rows), start=1):
                     # Issued together: each is a round trip to iTerm2.
                     # Unreadable is a real state, not an error to hide;
                     # classify renders it as "?".
@@ -6748,6 +6858,7 @@ class Bridge:
         if note:
             self.latest["tab_status"] = note
         self.step_photo_sends(agent_rows)
+        await self.duty.step(self.latest, agent_rows, sessions, settings)
         self._complete = dict(self.latest)
         self._frame_under_way = False
         self._push_frame()
@@ -6755,6 +6866,42 @@ class Bridge:
         # not produced anything worth calling current.
         self.last_ok = time.monotonic()
         self.read_once.set()
+        if settings["phone_access"]:
+            self.step_phone_push(agent_rows, conversations)
+
+    def step_phone_push(self, rows, conversations):
+        """Retire stale notices on this frame, even while a previous post is still in flight."""
+        app = self.server.sidebar
+        if not app.phone_on.value:
+            return
+        app.push.update(rows, conversations)
+        if (app.phone_proxy and app.push.due(time.monotonic())
+                and (self.presence_read is None or self.presence_read.done())):
+            self.presence_read = asyncio.create_task(self.check_away())
+
+    async def check_away(self):
+        away = await asyncio.to_thread(self.mac_presence.away)
+        for notice in self.server.sidebar.push.start(away, time.monotonic()):
+            task = asyncio.create_task(self.post_notice(notice))
+            self.phone_posts.add(task)
+            task.add_done_callback(self.phone_posts.discard)
+
+    async def post_notice(self, notice):
+        app = self.server.sidebar
+        if not app.phone_on.value or not app.push.holds(notice):
+            return
+        reply = await asyncio.to_thread(app.phone_proxy.post_notice, notice.payload())
+        if reply is None:
+            notice.unreachable()
+            return
+        receipt = app._body(reply.body) if reply.status == 200 else None
+        if not phone_push.valid_receipt(receipt):
+            self.log("phone notice failed", reply.status)
+            notice.received([], True, time.monotonic())
+            return
+        if receipt["failed"]:
+            self.log("phone notice failures", len(receipt["failed"]))
+        notice.received(receipt["posted"], bool(receipt["failed"]), time.monotonic())
 
     def alert(self, decisions, settings):
         """Carry out what alerts.Watch decided, none of it awaited here: a
@@ -6825,19 +6972,22 @@ class Bridge:
         tmux (tmux_refusal) refuses them. `landed`, when given, counts them as they go out, for a caller whose task
         may be cancelled before this returns, and reads iTerm2's reply to each write: the first one iTerm2 did not take
         stops the typing, its status in landed.refused, and so does one it has not answered within
-        ANSWER_KEY_SECONDS, left in landed.unanswered. The only place the daemon types, so the one place both
-        refusals are asked: a remote pane's rule against the last frame, tmux's option at the stroke."""
+        ANSWER_KEY_SECONDS, left in landed.unanswered. `before_write` runs before every stroke, and the refusal it
+        gives stops the typing there, counting the strokes already in the pane. The only place the daemon types, so
+        the one place both refusals are asked: a remote pane's rule against the last frame, tmux's option at the
+        stroke."""
         refusal = typing_refusal(find_row(self.latest, session_id), strokes)
         refusal = AnswerRefused("remote_pane", refusal) if refusal else await self.tmux_refusal(session_id)
         if refusal:
             self.log("typing refused", session_id[:8], refusal.reason)
             return refusal
-        # A tmux read can take long enough for the box to empty. Ctrl+S would restore a stash there.
-        if before_write:
-            refusal = await before_write()
-            if refusal:
-                return refusal
         for index, stroke in enumerate(strokes):
+            # A tmux read can take long enough for the box to empty. Ctrl+S would restore a stash there. The question
+            # can go between two keys too.
+            if before_write:
+                refusal = await before_write()
+                if refusal:
+                    return replace(refusal, typed=index)
             if not asker.admits():
                 self.log(f"phone typing stopped {session_id[:8]} after {index} of {len(strokes)} keys")
                 return index
@@ -8180,15 +8330,32 @@ class Bridge:
         """
         row = find_row(self.latest, session_id)
         standing = standing_question(row)
+        click = text if isinstance(text, phone_push.Click) else None
+        hand = asker if isinstance(asker, taskmaster_duty.Hand) else None
+
+        async def check_notice():
+            # A rebuild may replace the question while tmux is answering.
+            current = standing_question(find_row(self.latest, session_id))
+            if not self.server.sidebar.push.holds(click.notice) or current != click.notice.question:
+                return UNKNOWN_NOTICE
+            if click.notice.spent:
+                return ANSWERED_FROM_CARD
+
+        if click:
+            refusal = await check_notice()
+            if refusal:
+                self.log("answer refused", session_id[:8], refusal.code)
+                return refusal
+            text = click.text()
         keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"))
         # Asked before the click is remembered: a key a remote pane may not
         # take now leaves the question open to the next click.
         if isinstance(keys, AnswerRefused):
-            self.log("answer refused", session_id[:8], repr(text))
+            self.log("answer refused", session_id[:8], keys.code)
             return keys
         refusal = typing_refusal(row, keys)
         if refusal:
-            self.log("answer refused", session_id[:8], refusal)
+            self.log("answer refused", session_id[:8], "remote_pane")
             return AnswerRefused("remote_pane", refusal)
         held = self.draft_refusal(row, session, session_id, asker, "answer")
         if held:
@@ -8199,8 +8366,13 @@ class Bridge:
         self.answered[session_id] = next_answered(standing, before)
         landed = Landed()
         try:
-            refused = await self.type_all(session, session_id, keys, asker, landed)
+            refused = await self.type_all(session, session_id, keys, asker, landed,
+                                          before_write=check_notice if click else hand.check if hand else None)
         finally:
+            if click and (landed.count or landed.unanswered):
+                click.notice.spent = True
+            if hand and (landed.count or landed.unanswered):
+                hand.typed = True
             # Only a click that typed nothing is forgotten: keys already in the pane belong to this answer,
             # and a next click would type over them. Counted as they land, since a phone's Forget cancels
             # this task in a pause between two keys; a key sent and not yet answered may be in the pane too.
@@ -8209,7 +8381,9 @@ class Bridge:
             elif landed.count == 0 and not landed.unanswered:
                 self.answered[session_id] = before
         if refused is None:
-            self.log("answer", session_id[:8], repr("".join(keys)))
+            self.log("answer", session_id[:8], "notice" if click else repr("".join(keys)))
+        elif click:
+            self.log("answer refused", session_id[:8], refused.code)
         return refused
 
     async def tmux_servers_here(self, tables, here, local_panes):
@@ -8872,6 +9046,7 @@ async def main(connection):
     server = Server(sidebar, health_fn=lambda: bridge.healthy(),
                     restart_fn=lambda: asyncio.ensure_future(bridge.stop_and_restart()))
     bridge = Bridge(connection, server, meters)
+    sidebar.duty = bridge.duty
     bridge.loop = asyncio.get_running_loop()
     bridge.player = sound.Player.for_dir(os.path.join(STATUS_DIR, "tones"), bridge.log)
     bridge.app = await iterm2.async_get_app(connection)

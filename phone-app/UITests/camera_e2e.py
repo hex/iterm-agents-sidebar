@@ -12,21 +12,19 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
-from panel_actions_e2e import (FRAME, Listeners, Panes, booted, isolated, jpeg_size, lan_address, link_up,
-                               load_settled, new_simulator, pairing_link, photo_folders, run_ui_test, sample_load,
+from panel_actions_e2e import (FRAME, Listeners, Panes, booted, isolated, jpeg_size, load_settled, mac_up,
+                               new_simulator, pairing_link, photo_folders, run_ui_test, sample_load, stand_in_mac,
                                taken_down, watch_row)
 
 import pytest
 
 import phone_photo
 import sidebar
-from gateway_peer import TOKEN, StandInLaunchd, until
-from gateway_process import free_port, launched_gateway, spare_home
+from gateway_peer import TOKEN, until
+from gateway_process import spare_home
 from stand_in_agent import agent_on_a_terminal
 from test_gateway_e2e import turned_on
-from test_phone_switch import mac_status
 
 PANE = "s-camera"
 CONVERSATION = "camera"
@@ -99,21 +97,8 @@ async def main(derived, logs):
         folder = Path(tempfile.mkdtemp(prefix="camera-e2e-"))
         isolated(patch, folder)
         photo_folders(patch, home)
-        env = SimpleNamespace(home=home, tmp=folder, logs=[], taken=[], address=lan_address(), last_qr=None,
-                              udid=None, gateway=None, listener=None, port=None)
-        env.settings = home / ".claude" / "agents-sidebar-settings.json"
-        patch.setattr(sidebar, "SETTINGS_FILE", env.settings)
-        env.bin = home / "bin"
-        env.bin.mkdir()
-        status = env.bin / "status.json"
-        status.write_text(json.dumps(mac_status(str(env.address))))
-        tailscale = env.bin / "tailscale"
-        tailscale.write_text(f"#!/bin/sh\nexec /bin/cat '{status}'\n")
-        tailscale.chmod(0o700)
-        env.panel, env.pairing = free_port(), free_port()
-        page = folder / "page.html"
-        page.write_text("<h1>agents</h1>")
-        env.app = sidebar.Sidebar(TOKEN, page, lambda: bridge.frame(),
+        env = stand_in_mac(patch, home, folder)
+        env.app = sidebar.Sidebar(TOKEN, env.page, lambda: bridge.frame(),
                                   lambda pane, verb, text, asker: asker.dispatch(bridge.act(pane, verb, text, asker)),
                                   settings_path=env.settings)
         env.server = sidebar.Server(env.app)
@@ -137,14 +122,7 @@ async def main(derived, logs):
             sidebar.links.write_file(bridge.links.root, CONVERSATION, "shot-tools.json",
                                      {"session": CONVERSATION, "tools": ["mcp__agents-sidebar__mark_photo"]})
             await report(bridge, row)
-            env.port = await env.server.start()
-            env.server.heartbeat_task.cancel()
-            listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
-            env.launchd = StandInLaunchd(None)
-            await link_up(env)
-            env.gateway = launched_gateway(home, env.bin, env.panel, env.pairing, tailscale_status_file=status)
-            env.launchd.pid = env.gateway.process.pid
-            listeners.say(f"gateway started with pid {env.launchd.pid}")
+            await mac_up(env, listeners)
             steps = folder / "steps"
             steps.mkdir()
             tasks.append(asyncio.create_task(watch_row(env, logs / "phone-row.log")))

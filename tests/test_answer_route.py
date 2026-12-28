@@ -400,7 +400,7 @@ async def test_a_send_that_raises_once_it_started_is_answered_500_and_keeps_the_
     assert typed == [("gated", "y")]
     assert capsys.readouterr().out.splitlines() == [
         "sidebar: answer failed: ConnectionError('iTerm2 closed the connection')",
-        f"sidebar: answer refused gated {click!r}"]
+        "sidebar: answer refused gated answered"]
 
 
 def record_focus(bridge):

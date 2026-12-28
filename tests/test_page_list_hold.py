@@ -1,7 +1,9 @@
-# ABOUTME: Exercises the Mac list's pointer listeners, hold and render together under a controlled Node clock.
+# ABOUTME: Exercises the Mac list's pointer listeners, hold and render together under a controlled Node clock, and in
+# ABOUTME: WebKit the clicks that repaint the list while it holds.
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from page_source import function  # noqa: E402
+from test_page_port_chip import drive, probe_path  # noqa: E402,F401
 
 PAGE = (Path(__file__).resolve().parent.parent / "page.html").read_text(encoding="utf-8")
 HOLD = PAGE[PAGE.index("let heldFrame = null;"):PAGE.index("const cardMovedAt =")]
@@ -141,3 +144,40 @@ def test_a_resting_pointer_keeps_the_asking_card_hold_past_the_list_hold():
         advance(22000); check();
         render({id: 2, groups: []}, true); check();
     """) == [[], [2]]
+
+
+def test_a_click_that_changes_the_list_shows_at_once_while_the_pointer_holds_it(probe_path, tmp_path):
+    """A click always follows a move, so a repaint of its own that waited would come a second late, and a second
+    click meanwhile would undo the first unseen."""
+    now = int(time.time())
+    alpha = {"session_id": "a1", "label": "alpha", "state": "working", "working_since": now - 120,
+             "subagents": [{"type": "Explore", "name": name, "since": now - 300, "ended": now - 200}
+                           for name in ("finder", "reader", "tracer", "writer")],
+             "tasks": [{"id": "1", "subject": "Write the test", "status": "in_progress"}],
+             "crons": [{"id": "c1", "prompt": "check the build", "when": "every 5 m", "recurring": True, "next": now + 300}],
+             "shells": [{"command": "npm run dev", "label": "npm run dev"}]}
+    bravo = {"session_id": "b1", "label": "bravo", "state": "idle", "idle_since": now - 60}
+    seen, _ = drive(probe_path, tmp_path, """
+    const move = () => q("#groups").dispatchEvent(new MouseEvent("mousemove", {bubbles: true, clientX: 40, clientY: 200}));
+    const press = selector => { move(); q(selector).click(); };
+    const cards = () => [...document.querySelectorAll("#groups li.line.card")].map(card => card.dataset.key);
+    const seen = {};
+    for (const key of ["finished", "tasks", "crons", "shells"]) {
+      const line = `#groups [data-child-key="${key}"]`;
+      press(line);
+      seen[key] = [q(line).getAttribute("aria-expanded"), !!q(`#${key}-a1`)];
+    }
+    press('.find-chip[data-key="idle"]');
+    seen.chip = cards();
+    press('.find-chip[data-key="all"]');
+    seen.all = cards();
+    move();
+    q("#find-text").value = "bravo";
+    q("#find-text").dispatchEvent(new Event("input", {bubbles: true}));
+    seen.typed = cards();
+    press("#find-clear");
+    seen.cleared = cards();
+    post(JSON.stringify(seen));
+    """, now, payload={"groups": [{"name": "AGENTS", "rows": [alpha, bravo]}]})
+    assert seen == {"finished": ["true", True], "tasks": ["true", True], "crons": ["true", True], "shells": ["true", True],
+                    "chip": ["b1"], "all": ["a1", "b1"], "typed": ["b1"], "cleared": ["a1", "b1"]}

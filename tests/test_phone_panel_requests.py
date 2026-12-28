@@ -41,6 +41,9 @@ REPORTED_AT = 1789646400
 #: Where the History rows' folders read, in place of the test's own temporary folder, so the answer is the same on
 #: every run and the app's reopen fixtures can name its rows.
 HISTORY_ROOT = "/tmp"
+#: The settings only the Mac's own page may save, which the app has no case for.
+MAC_ONLY = {"phone_access", "phone_networks", "taskmaster", "taskmaster_model", "taskmaster_sureness",
+            "taskmaster_wait", "taskmaster_left"}
 
 
 def listener(element, event):
@@ -427,7 +430,7 @@ def test_every_answer_written_is_one_the_app_sends_a_request_for():
 async def test_the_save_of_every_setting_a_device_may_save_keeps_each_value_it_names(tmp_path, monkeypatch):
     _, target, head, body = fixture("settings-save-every-key")
     sent = json.loads(body)
-    assert set(sent) == set(sidebar.DEFAULT_SETTINGS) - {"phone_access", "phone_networks"}
+    assert set(sent) == set(sidebar.DEFAULT_SETTINGS) - MAC_ONLY
     # Each value differs from the default, so a key the daemon did not keep would leave the sheet different.
     assert [key for key, value in sent.items() if sidebar.DEFAULT_SETTINGS[key] == value] == []
     async with access_at(tmp_path, monkeypatch) as env:
@@ -444,7 +447,7 @@ async def test_the_save_of_every_setting_a_device_may_save_keeps_each_value_it_n
 def test_the_settings_a_device_may_save_are_the_daemons_with_their_types_ranges_and_choices():
     schema = json.loads((FIXTURES / "panel-settings.json").read_text())
     defaults = {key: value for key, value in sidebar.DEFAULT_SETTINGS.items()
-                if key not in ("phone_access", "phone_networks")}
+                if key not in MAC_ONLY}
     assert sorted(schema["toggles"]) == sorted(key for key, value in defaults.items() if isinstance(value, bool))
     assert {key: tuple(bounds) for key, bounds in schema["whole_numbers"].items()} == {
         key: sidebar.SETTING_RANGES[key] for key, value in defaults.items()
@@ -452,7 +455,8 @@ def test_the_settings_a_device_may_save_are_the_daemons_with_their_types_ranges_
     assert {key: tuple(bounds) for key, bounds in schema["numbers"].items()} == {
         key: sidebar.SETTING_RANGES[key] for key, value in defaults.items() if isinstance(value, float)}
     assert sorted(schema["name_lists"]) == sorted(key for key, value in defaults.items() if isinstance(value, list))
-    assert {key: tuple(values) for key, values in schema["choices"].items()} == sidebar.SETTING_CHOICES
+    assert {key: tuple(values) for key, values in schema["choices"].items()} == {
+        key: values for key, values in sidebar.SETTING_CHOICES.items() if key not in MAC_ONLY}
 
 
 def worker_routes():

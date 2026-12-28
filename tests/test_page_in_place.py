@@ -25,6 +25,8 @@ STYLE_WRITERS = {
     "syncShimmer", "syncBreathe", "glide", "showOpenShell", "applyShellFont", "applyTerminalBackground", "applyScale",
     # a worktree stem's measured lengths and where a cut title's fade ends, written only when one changed
     "paintStems", "markCutEnd",
+    # the taskmaster's figure on the list, one node kept for good: its place, written only when that changed, and its turn
+    "placeWatcher", "faceWatcher",
     # the floating menu, the details card and its context breakdown, and the tooltip
     "openMenuAt", "refitMenu", "showCard", "moveCard", "ctxItemList", "breakdownBar", "tinted", "showTip",
     # FLIP's holders for what left, and the drag with its ghost, tether and landings

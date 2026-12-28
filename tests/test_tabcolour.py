@@ -245,10 +245,11 @@ def test_a_restarted_daemon_takes_its_own_paint_back_and_never_for_the_panes_own
     wanted, the tab is left as it is; gone or recoloured, its switches go back
     off, the state any painted variant had, and the paint stays unseen under them."""
     for rows, writes in [([card("stale-01", "orange")], []), ([], [ALL_OFF])]:
-        s = left_by_a_daemon_that_died()
-        logged, p = [], tabcolour.Painter(api=Api())
-        run(p, App(s), rows, ON, logged.append)
-        assert (s.writes, s.reads, logged) == (writes, 1 + len(writes), ["tab colour adopted stale-01 orange"])
+        for in_view in (True, False):  # False: behind the tab's maximized pane
+            s = left_by_a_daemon_that_died()
+            logged, p = [], tabcolour.Painter(api=Api())
+            run(p, App(s) if in_view else App(hidden=[s]), rows, ON, logged.append)
+            assert (s.writes, s.reads, logged) == (writes, 1 + len(writes), ["tab colour adopted stale-01 orange"])
     s = left_by_a_daemon_that_died()
     logged, p = [], tabcolour.Painter(api=Api())
     run(p, App(s), [card("stale-01", "blue")], ON, logged.append)

@@ -184,10 +184,18 @@ public struct PanelWindow: Equatable, Sendable {
 
 /// What a waiting session asks: a tool's permission gate, or a question with options. A question from this Mac's own
 /// hook also says whether it takes ticks (`multi`) and, for a set of questions, each of them in order (`set`), which
-/// an answer's ticks and step follow; empty for a lone question.
+/// an answer's ticks and step follow; empty for a lone question. Its id is the one the hook gave it, nil from a Mac
+/// that gives none.
 public enum PanelQuestion: Equatable, Sendable {
     case gate(tool: String, summary: String?, id: String?)
-    case choice(question: String?, options: [String], more: Int?, multi: Bool = false, set: [PanelSetQuestion] = [])
+    case choice(question: String?, options: [String], more: Int?, multi: Bool = false, set: [PanelSetQuestion] = [],
+                id: String? = nil)
+
+    public var id: String? {
+        switch self {
+        case let .gate(_, _, id), let .choice(_, _, _, _, _, id): id
+        }
+    }
 }
 
 /// One question of a set, as the card walks it: its text, its options and whether it takes ticks.
@@ -860,7 +868,8 @@ private struct FrameJSON {
                            options: try options.array().map { (value) throws(PanelEventRefusal) in try value.string() },
                            more: try fields.optional("more")?.integer(),
                            multi: try fields.optional("multi")?.boolean() ?? false,
-                           set: try steps.map { (step) throws(PanelEventRefusal) in try step.setQuestion() })
+                           set: try steps.map { (step) throws(PanelEventRefusal) in try step.setQuestion() },
+                           id: try fields.optional("id", nullIsAbsent: true)?.string())
         }
         return .gate(tool: try fields.required("tool").string(),
                      summary: try fields.optional("summary", nullIsAbsent: true)?.string(),

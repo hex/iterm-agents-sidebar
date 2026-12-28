@@ -12,6 +12,21 @@ struct PanelTrayPick: Identifiable, Hashable {
     let id: String
 }
 
+/// One tray keeps its terminal even if the Mac stops listing the card beneath it.
+private struct TrayPresentation<Content: View>: View {
+    let context: PanelContext
+    @ViewBuilder let content: (Binding<TerminalVisit?>) -> Content
+    @State private var terminal: TerminalVisit?
+
+    var body: some View {
+        ZStack { content($terminal) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .fullScreenCover(item: $terminal) { visit in
+                TerminalScreen(visit: visit, ink: context.ink, trayTime: context.now) { terminal = nil }
+            }
+    }
+}
+
 private extension PanelFindChip {
     var label: String {
         switch self {
@@ -161,6 +176,9 @@ private struct FootBar<Bar: View>: ViewModifier {
 
 struct PanelScreen: View {
     let panel: PanelSession
+    let notices: NoticeSwitch
+    /// A notification the owner tapped, whose session's card opens here.
+    let tap: NoticeTap
     let onScanAgain: () -> Void
     /// Epoch seconds to measure ages against; nil follows the clock.
     var fixedNow: Double?
@@ -186,9 +204,12 @@ struct PanelScreen: View {
     /// The iOS text size as a factor of the default's body: the panel's type and its line boxes grow by it.
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
-    init(panel: PanelSession, onScanAgain: @escaping () -> Void, fixedNow: Double? = nil, initialPick: PanelPick? = nil,
-         initialTray: String? = nil, capturedSettings: PanelSettings? = nil, actions captureActions: PanelActions? = nil) {
+    init(panel: PanelSession, notices: NoticeSwitch, tap: NoticeTap, onScanAgain: @escaping () -> Void,
+         fixedNow: Double? = nil, initialPick: PanelPick? = nil, initialTray: String? = nil,
+         capturedSettings: PanelSettings? = nil, actions captureActions: PanelActions? = nil) {
         self.panel = panel
+        self.notices = notices
+        self.tap = tap
         self.onScanAgain = onScanAgain
         self.fixedNow = fixedNow
         self.capturedSettings = capturedSettings
@@ -216,6 +237,22 @@ struct PanelScreen: View {
                 }
             }
         }
+        // Nil until the first frame after an unlock, which is when what waited for the Mac's sessions happens.
+        .onChange(of: panel.frame?.noticeRows, initial: true) { _, rows in
+            guard !capturing, let rows else { return }
+            DeliveredNotices.remove(notAskedIn: rows)
+            openTapped()
+        }
+        .onChange(of: tap.session) { openTapped() }
+    }
+
+    /// Opens the card of the session whose notification was tapped, over whatever else is open, once a frame says which
+    /// card shows it.
+    private func openTapped() {
+        guard let session = tap.session, let frame = panel.frame, frame.noticeRows != nil else { return }
+        tap.session = nil
+        settingsShown = false
+        open(PanelBuckets(frame, now: Date().timeIntervalSince1970).card(holding: session)?.id ?? session)
     }
 
     private func split(now: Double) -> some View {
@@ -329,14 +366,14 @@ struct PanelScreen: View {
     /// card's question closes it; in the iPad's column the menu stays.
     @ViewBuilder private func trayMenu(_ id: String, _ context: PanelContext, inSheet: Bool) -> some View {
         let buckets = panel.frame.map { PanelBuckets($0, now: context.now) }
-        Group {
+        TrayPresentation(context: context) { terminal in
             if let card = buckets?.card(id) {
                 let visible = panel.frame.map { PanelBuckets($0, now: context.now, text: findText, chip: findChip) }
                 PanelTray(card: card, context: context, actions: actions, capturing: capturing,
                           isAgent: isAgent(id), links: links(card),
                           neighbors: visible?.neighbors(of: id) ?? (nil, nil), onMove: open,
-                          onClose: { tray = nil }, onQuestionEnded: inSheet ? { closeAfterAnswer(id) } : nil)
-                    .id(id)
+                          onClose: { tray = nil }, onQuestionEnded: inSheet ? { closeAfterAnswer(id) } : nil,
+                          terminal: terminal)
             } else if let row = buckets?.unreadable.first(where: { $0.sessionID == id }) {
                 ContentUnavailableView {
                     Label("Can't Read This Session", systemImage: "exclamationmark.triangle")
@@ -349,7 +386,7 @@ struct PanelScreen: View {
                                        description: Text("The Mac no longer lists this session."))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .id(id)
     }
 
     @ViewBuilder private func settingsSheet(_ context: PanelContext) -> some View {
@@ -357,15 +394,17 @@ struct PanelScreen: View {
         Group {
             #if targetEnvironment(simulator)
             if let capturedSettings {
-                PanelSettingsSheet(actions: actions, frame: panel.frame, preview: preview, context: context,
-                                   captured: capturedSettings)
+                PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame, preview: preview,
+                                   context: context, captured: capturedSettings)
             } else {
-                PanelSettingsSheet(actions: actions, frame: panel.frame, preview: preview, context: context) {
+                PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame, preview: preview,
+                                   context: context) {
                     settingsShown = false
                 }
             }
             #else
-            PanelSettingsSheet(actions: actions, frame: panel.frame, preview: preview, context: context) {
+            PanelSettingsSheet(actions: actions, notices: notices, frame: panel.frame, preview: preview,
+                               context: context) {
                 settingsShown = false
             }
             #endif

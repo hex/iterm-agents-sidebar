@@ -73,6 +73,7 @@ def read_of_nothing(sidebar):
     Claude settings lack the statusline bridge and no gateway is installed."""
     return {"groups": [], "hand_order": [], "version": sidebar.version(), "terminal_font": None, "terminal_background": None,
             "statusline": "missing", "codex": {}, "links": [], "partners": [], "phone_rev": 0, "gateway_installed": False,
+            "taskmaster": {"on": False, "wait": 10, "deciding": None},
             "card_settings": {"context_threshold": 40, "show_branch": True, "show_model": True, "show_task": True,
                               "show_task_activity": True, "show_task_age": True, "show_task_bar": True,
                               "show_agents": True, "finished_wash": True}}

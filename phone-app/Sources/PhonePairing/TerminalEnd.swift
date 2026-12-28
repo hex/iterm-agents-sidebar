@@ -7,11 +7,12 @@ import Foundation
 public enum TerminalRefusal: Equatable, Sendable {
     /// 404 `no such pane`: the last frame relayed to this phone lists no such pane.
     case noSuchPane
-    /// 409 `this phone already has four terminals`.
+    /// 409 `this phone already has four terminals`: all four are open.
     case fourTerminals
     /// 503 `tmux not found`.
     case tmuxNotFound
-    /// The socket's 404 `no such terminal`: the id was never made, already used, or not opened within 30 s.
+    /// The socket's 404 `no such terminal`: the id was never made, already used, not opened within 30 s, or
+    /// given up for a later one while this phone held four.
     case noSuchTerminal
     /// The socket's 409 `this terminal is already open`.
     case alreadyOpen
@@ -39,8 +40,7 @@ public enum TerminalRefusal: Equatable, Sendable {
             "The Mac no longer lists this pane: its session left tmux or closed, or the Mac has not sent this phone "
                 + "the panel since its ports opened."
         case .fourTerminals:
-            "This phone already holds four terminals on the Mac. One that is not open ends within 30 s of its open, "
-                + "and one whose phone stopped answering within 35 s."
+            "This phone already has four terminals open on the Mac. One whose phone stopped answering ends within 35 s."
         case .tmuxNotFound:
             "The Mac found no tmux in /opt/homebrew/bin, /usr/local/bin, /opt/local/bin or /usr/bin."
         case .noSuchTerminal:
@@ -68,6 +68,9 @@ public enum TerminalEnd: Equatable, Sendable {
     case dropped
     /// Close 1000 `exited`: the pane closed, or its tmux server is gone.
     case exited
+    /// Close 1000 `another pane picked`: the Mac, another device or this phone's own keys went to another pane, where
+    /// the next key would have gone.
+    case anotherPanePicked
     /// Close 1001 `no answer`: the Mac heard nothing from this phone for a whole ping period.
     case unheard
     /// Close 1008 `message refused`.
@@ -99,6 +102,7 @@ public enum TerminalEnd: Equatable, Sendable {
     init(close code: Int, reason: String) {
         switch (code, reason) {
         case (1000, "exited"): self = .exited
+        case (1000, "another pane picked"): self = .anotherPanePicked
         case (1001, "no answer"): self = .unheard
         case (1008, "message refused"): self = .messageRefused
         case (1008, "not a resize"): self = .notAResize
@@ -136,6 +140,8 @@ public enum TerminalEnd: Equatable, Sendable {
             "The connection to the Mac ended without a close: phone access may be off, or the network dropped."
         case .exited:
             "The terminal ended: its pane closed, or its tmux server is gone."
+        case .anotherPanePicked:
+            "The terminal closed because another pane was picked. Your keys would have gone to that pane."
         case .unheard:
             "The Mac heard nothing from this phone for a whole 15 s and closed the terminal."
         case .messageRefused:

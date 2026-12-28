@@ -9,6 +9,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
+import tab_panes
+
 Word = Literal["working", "needs you", "done", "idle"]
 
 #: The one table of words and colours, dark-theme values as the tab bar
@@ -224,7 +226,7 @@ class Writer:
         plan corrects or clears it; on a yielded tab it is cleared now. While
         local Claude tabs are the daemon's, a cc-status word on an owned tab is
         taken over the same way. Doubles as the probe for the functions."""
-        sessions = [session for window in app.terminal_windows for tab in window.tabs for session in tab.sessions]
+        sessions = tab_panes.every(app)
         read = 0
         for session in sessions:
             sid = session.session_id

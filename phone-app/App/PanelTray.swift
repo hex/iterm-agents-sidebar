@@ -56,14 +56,14 @@ struct PanelTray: View {
     let onClose: () -> Void
     /// Closes the sheet once the Mac took an answer that ends the question; nil in the iPad's column.
     let onQuestionEnded: (() -> Void)?
+    /// The terminal presented above this tray, starting on the card's pane.
+    @Binding var terminal: TerminalVisit?
     private let barPadding: CGFloat = 12
     @State private var contentHeight: CGFloat = 300
     @State private var composing = false
     @State private var confirming: PanelTileAction?
     /// Whether the list of cards a link can go to is open.
     @State private var linking = false
-    /// The terminal open over the tray, on the card's tmux pane.
-    @State private var terminal: TerminalSession?
     /// Whether the photo menu of Send photo is open.
     @State private var photoAsked = false
     @State private var cameraOpen = false
@@ -140,14 +140,6 @@ struct PanelTray: View {
         .fullScreenCover(isPresented: $cameraOpen) {
             CameraScreen(target: row, actions: actions)
         }
-        .fullScreenCover(item: $terminal) { terminalView($0) { terminal = nil } }
-    }
-
-    private func terminalView(_ target: TerminalSession, close: @escaping () -> Void) -> some View {
-        TerminalScreen(session: target, ink: ink, face: card.face(now: context.now),
-                       photo: isAgent && row.takesPhoto
-                           ? session.map { TerminalPhoto(session: $0, subject: row.label, actions: actions) }
-                           : nil) { close() }
     }
 
     private var navigation: some View {
@@ -320,7 +312,7 @@ struct PanelTray: View {
         case .camera:
             cameraOpen = true
         case let .terminal(pane):
-            terminal = actions.terminal(on: pane, label: label)
+            terminal = TerminalVisit(on: pane, label: label, actions: actions)
         case let .openPort(listener):
             actions.send(.openPort(listener), subject: label, action: "Open :\(listener.port)")
         case let .stopPort(listener):
@@ -470,7 +462,7 @@ struct SessionQuestion: View {
                 }
             }
             .accessibilityElement(children: .combine)
-        case let .choice(text, _, more, _, set):
+        case let .choice(text, _, more, _, set, _):
             VStack(alignment: .leading, spacing: 4) {
                 if let words = answer.words(text, set) {
                     Text(words).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)

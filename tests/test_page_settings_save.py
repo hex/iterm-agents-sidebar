@@ -25,6 +25,7 @@ class Element {
 const drawer = new Element();
 const document = {getElementById: () => drawer, createElement: () => new Element()};
 const TOKEN = 't &';
+const CLOSE_MARK = '';
 const LATEST = {};
 const SETTING_ROWS = [{head: 'Alerts'}, {k: 'sound', label: 'Play sounds'}];
 let SETTINGS = {sound: false, ui_scale: 1};

@@ -453,7 +453,7 @@ struct PanelAsk: View {
                     Text(tool).panelFont(11, .semibold)
                     if let summary, !summary.isEmpty { Text(summary).panelFont(10.5, mono: true).panelLineLimit(1) }
                 }
-            case let .choice(text, _, more, _, set):
+            case let .choice(text, _, more, _, set, _):
                 let words = answer.words(text, set)
                 let remaining = set.isEmpty ? more : set.count - 1 - (answer.mark?.steps ?? 0)
                 Text([words, remaining.flatMap { $0 > 0 ? "+\($0) more" : nil }].compactMap { $0 }.joined(separator: " "))

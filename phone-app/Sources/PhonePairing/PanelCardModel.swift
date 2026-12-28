@@ -106,7 +106,7 @@ public func panelAnswers(_ row: PanelRow) -> [PanelAnswer] {
         let yes: [String: String] = ["claude": "1", "openai": "y"]
         guard let key = yes[provider] else { return [] }
         return [PanelAnswer(key: key, label: "Yes"), PanelAnswer(key: "esc", label: "No")]
-    case let .choice(_, options, _, _, _)? where ["claude", "openai"].contains(provider):
+    case let .choice(_, options, _, _, _, _)? where ["claude", "openai"].contains(provider):
         return options.enumerated().map { PanelAnswer(key: String($0.offset + 1), label: $0.element) }
     default:
         return []
@@ -280,6 +280,13 @@ public struct PanelBuckets: Sendable {
 
     public func card(_ id: String) -> PanelCardRows? {
         sections.lazy.flatMap(\.cards).first(where: { $0.id == id })
+    }
+
+    /// The card that shows `session`: its own, or the one it is a teammate on.
+    public func card(holding session: String) -> PanelCardRows? {
+        card(session) ?? sections.lazy.flatMap(\.cards).first { card in
+            card.teammates.contains { $0.sessionID == session } || card.unreadableMates.contains { $0.sessionID == session }
+        }
     }
 }
 

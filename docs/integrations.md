@@ -361,9 +361,10 @@ running this home folder's AutoLaunch stub, by its own path or by the
 Update has restarted it, running this checkout's `sidebar.py`. The daemon that
 started the uninstall from Settings is included. Then it removes:
 
-- the AutoLaunch stub, the plugin copy and `Agents.app`
+- the AutoLaunch stub, the plugin copy, `Agents.app` and `agents-push`
 - the `agents-sidebar` link, when it points at this checkout, and the
   daemon's `endpoint.json`
+- the taskmaster's record, `taskmaster.jsonl`
 - the bridge from `settings.json`, putting back only the `statusLine` key
 - an `apiKeyHelper` the panel once wrote in `settings.json` (see
   [An earlier apiKeyHelper in settings.json](#an-earlier-apikeyhelper-in-settingsjson));
@@ -375,9 +376,10 @@ started the uninstall from Settings is included. Then it removes:
 - the omp extension, through `omp-extension.sh --remove`, while its third line
   is still the panel's marker
 - the panel's settings, state and linked-cards folder
-- the paired devices and this Mac's phone key, in `~/.config/agents-sidebar`,
+- the paired devices, this Mac's phone key, the devices registered for
+  notifications (`phone-push.json`) and the copies of your Apple push keys (`push/`), in `~/.config/agents-sidebar`,
   with or without `--keep-accounts`, so every device must pair again after a
-  reinstall; a gateway still loaded keeps them, as above
+  reinstall; a gateway still loaded keeps them and `agents-push`, as above
 - by default, the account store and the Keychain items of every stored login,
   and any API key once saved for a stored account (`api-key:<account id>`); an item named
   plain `api-key` belongs to another launcher and stays. They go from the
@@ -408,7 +410,9 @@ account locks, the paired devices and this Mac's phone key. The command
 reports where it kept the logins.
 
 It leaves the `writable_roots` entry in `~/.codex/config.toml`, the
-`.before-agents-sidebar` backups, and the checkout itself.
+`.before-agents-sidebar` backups, and the checkout itself. The taskmaster's
+snapshots stay too, in each project's own repository; the README has
+[the command that deletes them](../README.md#install).
 The command prints the checkout path and a quoted `rm` command to delete it.
 
 ## omp

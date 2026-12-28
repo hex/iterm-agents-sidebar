@@ -41,7 +41,7 @@ struct PanelAnswering {
     init(_ row: PanelRow, sent: PanelAnswerMark?) {
         let first: String? = switch row.question {
         case let .gate(_, _, id): id
-        case let .choice(text, _, _, _, _): text
+        case let .choice(text, _, _, _, _, _): text
         case nil: nil
         }
         mark = sent?.question == first ? sent : nil

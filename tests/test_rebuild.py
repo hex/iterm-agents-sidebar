@@ -147,6 +147,7 @@ class Tab:
     tab_id = "t1"
     tmux_connection_id = None
     sessions = (Session(),)
+    minimized_sessions = ()
 
 
 class Window:
@@ -167,6 +168,23 @@ def test_a_sessions_variables_are_read_together(monkeypatch):
     rows = asyncio.run(b.read_sessions())
     assert rows[0]["path"] == "/Users/x/atlas"
     assert Session.most_in_flight == len(sidebar.SESSION_VARIABLES)
+
+
+def test_a_maximized_pane_leaves_the_panes_it_hides_their_rows_and_their_places(monkeypatch):
+    """The phone's terminal maximizes the pane it shows, and the next one it steps to is one of those hidden."""
+    b = bridge(monkeypatch, [])
+    left, middle, right = (type("Pane", (Session,), {"session_id": sid})() for sid in ("left", "middle", "right"))
+
+    def shows(sessions, minimized):
+        tab = type("Tab3", (Tab,), {"sessions": sessions, "minimized_sessions": minimized})
+        window = type("W", (Window,), {"tabs": (tab(),)})
+        b.app = type("A", (NoWindows,), {"terminal_windows": (window(),)})()
+        b.rows = asyncio.run(b.read_sessions())
+        return [(row["session_id"], row["pane_index"]) for row in b.rows]
+    split = [("left", 1), ("middle", 2), ("right", 3)]
+    assert shows((left, middle, right), ()) == split
+    assert shows((right,), (left, middle)) == split
+    assert shows((middle,), (right, left)) == split
 
 
 class CodexSession(Session):
@@ -985,7 +1003,7 @@ def test_a_stale_click_on_a_codex_card_is_not_typed_once_its_approved_command_ru
     click = json.dumps({"gate": "yes", "id": "f" * 32})
     asyncio.run(b.act("s7", "answer", click, sidebar.FROM_MAC))
     assert pane.typed == []
-    assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == f"answer refused s7 {click!r}"
+    assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == "answer refused s7 no_question"
 
 
 def file_state(directory, session, text):
@@ -1750,7 +1768,7 @@ def test_a_remote_question_whose_options_show_previews_is_answered_in_its_pane(m
     asyncio.run(b.act("s1", "answer", json.dumps({"pick": 2, "question": "Which one?"}), sidebar.FROM_MAC))
     assert pane.typed == []
     assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == (
-        "answer refused s1 replies do not reach a remote session yet")
+        "answer refused s1 remote_pane")
 
 
 def test_a_remote_codex_row_opens_nothing_this_machine_holds(monkeypatch, tmp_path):
@@ -1942,7 +1960,8 @@ class TwoPanes(NoWindows):
     """iTerm2 with two sessions, which the tab status writes by id."""
     def __init__(self, *sids):
         self.panes = {sid: types.SimpleNamespace(session_id=sid) for sid in sids}
-        self.terminal_windows = [types.SimpleNamespace(tabs=[types.SimpleNamespace(sessions=list(self.panes.values()))])]
+        self.terminal_windows = [types.SimpleNamespace(tabs=[types.SimpleNamespace(
+            sessions=list(self.panes.values()), minimized_sessions=[])])]
 
     def get_session_by_id(self, session_id):
         return self.panes.get(session_id)

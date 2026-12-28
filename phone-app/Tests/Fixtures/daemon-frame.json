@@ -258,6 +258,11 @@
  "partners": [],
  "phone_rev": 0,
  "statusline": "missing",
+ "taskmaster": {
+  "deciding": null,
+  "on": false,
+  "wait": 10
+ },
  "terminal_background": "#1e1e2e",
  "terminal_font": null,
  "version": "0"

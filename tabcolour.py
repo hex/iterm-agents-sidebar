@@ -3,6 +3,8 @@
 
 from dataclasses import dataclass
 
+import tab_panes
+
 #: Claude Code's own /color palette as cs keeps it (_session_color_rgb in ~/.local/bin/cs, which cs keeps
 #: in step with bin/cs-statusline's _sgr). Not page.html's SESSION_COLOURS: the same names, other values.
 PALETTE = {"red": (220, 38, 38), "blue": (106, 155, 204), "green": (22, 163, 74), "yellow": (202, 138, 4),
@@ -196,7 +198,7 @@ class Painter:
     async def adopt(self, app, log):
         """Read every pane once: a paint a daemon that died left enters `have`, so the first plan keeps it,
         repaints it or puts it back, and a restart neither flickers nor takes it for the pane's own."""
-        for session in [session for window in app.terminal_windows for tab in window.tabs for session in tab.sessions]:
+        for session in tab_panes.every(app):
             colours = await self.read(session, log)
             found = recognise(colours) if colours else None
             if found:

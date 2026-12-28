@@ -69,15 +69,21 @@ def test_loaded_gateway_keeps_phone_records_identity_and_log(tmp_path, flags):
     config = home / ".config" / "agents-sidebar"
     status = home / ".claude" / "agents-sidebar-status"
     (config / "phone-identity").mkdir(parents=True)
+    (config / "push").mkdir()
     (config / "accounts.json").write_text('{"accounts":[]}')
-    kept = [config / "phones.json", config / "phones.lock", config / "phone-identity" / "key", status / "gateway.log"]
+    kept = [config / "phones.json", config / "phones.lock", config / "phone-identity" / "key", status / "gateway.log",
+            config / "phone-push.json", config / "push" / "keys.json", share(home) / "agents-push",
+            share(home) / "agents-push.sha256"]
     for path in [*kept, config / "other", status / "other"]:
         path.write_text(path.name)
     result = run("uninstall.sh", home, *flags, TEST_STOP_PRINTS="1000")
     assert result.returncode == 1
-    assert [path.name for path in kept if path.exists()] == ["phones.json", "phones.lock", "key", "gateway.log"]
+    assert [path.name for path in kept if path.exists()] == [
+        "phones.json", "phones.lock", "key", "gateway.log", "phone-push.json", "keys.json", "agents-push",
+        "agents-push.sha256"]
     assert all(path.read_text() == path.name for path in kept)
-    assert sorted(os.listdir(config)) == (["accounts.json"] if flags else []) + ["phone-identity", "phones.json", "phones.lock"]
+    assert sorted(os.listdir(config)) == (["accounts.json"] if flags else []) + [
+        "phone-identity", "phone-push.json", "phones.json", "phones.lock", "push"]
     assert os.listdir(status) == ["gateway.log"]
     assert "the photos, the paired devices, this Mac's phone key and gateway.log" in result.stderr + result.stdout
 

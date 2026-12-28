@@ -94,9 +94,10 @@ final class PanelSession {
     #endif
 
     /// Looks for the Mac at `endpoint` until cancelled: retries on its own after a failure, and after a reading that
-    /// the Mac no longer accepts this device waits for the owner's Retry. `learned` gets the addresses the Mac sends
-    /// on a /live that passed the key pin, which the panel dials from then on.
-    func run(_ endpoint: PanelEndpoint, identity: sec_identity_t, prompt: LocalNetworkPrompt,
+    /// the Mac no longer accepts this device waits for the owner's Retry. `proven` runs at the first answer that proves
+    /// the pairing, from when the panel's requests find the Mac. `learned` gets the addresses the Mac sends on a /live
+    /// that passed the key pin, which the panel dials from then on.
+    func run(_ endpoint: PanelEndpoint, identity: sec_identity_t, prompt: LocalNetworkPrompt, proven: () -> Void,
              learned: (MacAddresses) throws -> Void) async throws {
         var readings = PanelReadings()
         var learning = PanelAddressLearning(endpoint)
@@ -104,15 +105,15 @@ final class PanelSession {
         startFreshnessTimer()
         startReachabilityTimer()
         try await PanelLoop.run(pause: pause, attempt: { reachedMac in
-            try await attempt(&learning, identity: identity, prompt: prompt, learned: learned, readings: &readings,
-                              reachedMac: reachedMac)
+            try await attempt(&learning, identity: identity, prompt: prompt, proven: proven, learned: learned,
+                              readings: &readings, reachedMac: reachedMac)
         }, paused: { [weak self] in self?.markStale() }, card: { [weak self] in
             self?.shown.show($0, at: Date().timeIntervalSince1970)
         })
     }
 
     private func attempt(_ learning: inout PanelAddressLearning, identity: sec_identity_t, prompt: LocalNetworkPrompt,
-                         learned: (MacAddresses) throws -> Void, readings: inout PanelReadings,
+                         proven: () -> Void, learned: (MacAddresses) throws -> Void, readings: inout PanelReadings,
                          reachedMac: () -> Void) async throws -> PanelAttemptEnd {
         do {
             let (observation, reached) = try await probe(learning.endpoint, identity: identity, prompt: prompt)
@@ -125,7 +126,10 @@ final class PanelSession {
             }
             switch readings.record(observation) {
             case .paired:
-                shown.proven = true
+                if !shown.proven {
+                    shown.proven = true
+                    proven()
+                }
                 return try await watch(&learning, at: reached, identity: identity, prompt: prompt, learned: learned,
                                        reachedMac: reachedMac)
             case let .scanAgain(reason):

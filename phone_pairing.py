@@ -14,6 +14,8 @@ from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 
 import phone
+from phone_push_records import PushRecords
+from phone_push_sender import Sender
 import phone_records
 
 PAIR_WINDOW_SECONDS = 300
@@ -30,9 +32,11 @@ class FromPhone:
     access: "PhoneAccess"
     pairing_id: str | None
     generation: int
+    answer_sha256: bytes | None = None
 
     def admits(self):
-        return self.pairing_id is not None and self.access.admits(self.pairing_id, self.generation)
+        return (self.pairing_id is not None and self.access.admits(self.pairing_id, self.generation)
+                and (self.answer_sha256 is None or self.access.answer_matches(self.pairing_id, self.answer_sha256)))
 
     def dispatch(self, coro):
         return self.access.dispatch(self, coro)
@@ -45,6 +49,7 @@ class PairOffer:
 
 
 class PairRefusal(Enum):
+    ANSWER_CERTIFICATE = auto()
     STOPPING = auto()
     NO_WINDOW = auto()
     WRONG_CODE = auto()
@@ -124,6 +129,7 @@ class Request:
 class LeaseKind(Enum):
     """A forwarded phone request, or a phone's /live stream."""
     REQUEST = "request"
+    ANSWER = "answer"
     LIVE = "live"
 
 
@@ -136,6 +142,7 @@ class Lease:
 
 
 class Revocation(Enum):
+    ANSWER = auto()
     FORGET = auto()
     #: A new suspension cause, Off (close) and the stop step; Reset reaches PhoneAccess as these.
     SUSPENSION = auto()
@@ -144,7 +151,8 @@ class Revocation(Enum):
 #: Which leases each revocation shuts, given the pairings it names: Forget every request lease and the forgotten
 #: phone's stream, leaving other phones' streams open; a suspension every lease.
 SHUTS = {
-    Revocation.FORGET: lambda lease, named: lease.kind is LeaseKind.REQUEST or lease.pairing_id in named,
+    Revocation.ANSWER: lambda lease, named: lease.kind is LeaseKind.ANSWER and lease.pairing_id in named,
+    Revocation.FORGET: lambda lease, named: lease.kind is not LeaseKind.LIVE or lease.pairing_id in named,
     Revocation.SUSPENSION: lambda lease, named: True,
 }
 
@@ -156,7 +164,7 @@ class Write:
 
 
 class PhoneAccess:
-    def __init__(self, opened: phone_records.OpenedRecords, log_fn, write_fn=phone_records.write_records):
+    def __init__(self, opened: phone_records.OpenedRecords, log_fn, write_fn=phone_records.write_records, *, sender=None):
         if not isinstance(opened, phone_records.OpenedRecords) or opened.lock.fd is None:
             raise ValueError("phone access requires records under a held lock")
         self.opened = opened
@@ -188,6 +196,41 @@ class PhoneAccess:
         #: Set while the records in memory are on disk as far as anyone knows: cleared by a failed write.
         self._saved = asyncio.Event()
         self._saved.set()
+        self.sender = sender or Sender(PushRecords(opened.path.with_name("phone-push.json"), log_fn), log_fn)
+        store = self.sender.store
+        store.changed = self._push_changed
+        store.recover = self._reconcile_push
+        self._answers = {}
+        self._reconcile_push()
+
+    def _reconcile_push(self):
+        # Forget removes the live pairing before either file's write can fail.
+        first = {key: record.certificate.sha256 for key, record in self._records.items()}
+        self.sender.store.reconcile(first, self._pending_hashes())
+        self._push_changed()
+
+    def _push_changed(self):
+        answers = {key: item.certificate for key, item in self.sender.store.records.items() if key in self._records}
+        revoked = {key for key, cert in self._answers.items() if answers.get(key) != cert}
+        if revoked:
+            self._shut(Revocation.ANSWER, revoked)
+        if answers != self._answers:
+            self._answers = answers
+            self._notify(self._pairings_changed)
+        self._notify(self._row_changed)
+
+    def answer_matches(self, pairing_id, digest):
+        certificate = self._answers.get(pairing_id)
+        return certificate is not None and hmac.compare_digest(digest, certificate.sha256)
+
+    def _pending_hashes(self):
+        # A pairing whose write is still in flight also reserves its first certificate.
+        return [item.certificate.sha256 for item in self._requests.values() if item.ended is None]
+
+    def register(self, pairing_id, body):
+        first = [item.certificate.sha256 for item in self._records.values()]
+        first.extend(self._pending_hashes())
+        return self.sender.store.register(pairing_id, body, first, ready=self.sender.ready)
 
     def watch(self, window_changed, pairings_changed):
         self._window_changed = window_changed
@@ -283,6 +326,8 @@ class PhoneAccess:
                 return request.offer
             return PairRefusal.CODE_USED
         if same_code:
+            if any(self.answer_matches(key, certificate.sha256) for key in self._answers):
+                return PairRefusal.ANSWER_CERTIFICATE
             offer = PairOffer(secrets.token_urlsafe(16), f"{secrets.randbelow(1_000_000):06d}")
             self._requests[offer.pending] = Request(offer, digest, certificate, label, time.monotonic() + PAIR_DEADLINE_SECONDS)
             self._set_window(Used(window.code, window.deadline, offer.pending, window.failures))
@@ -424,10 +469,12 @@ class PhoneAccess:
         return PollState(request.state.value)
 
     def pairings(self) -> list[phone.Pairing]:
-        return [record.pairing for record in self._records.values()]
+        return [replace(record.pairing, answer_sha256=self._answers[key].sha256) if key in self._answers
+                else record.pairing for key, record in self._records.items()]
 
     def certificates(self) -> list[str]:
-        return [record.certificate.pem for record in sorted(self._records.values(), key=lambda item: item.created)]
+        first = [record.certificate.pem for record in sorted(self._records.values(), key=lambda item: item.created)]
+        return first + [certificate.pem for certificate in self._answers.values()]
 
     def admitting(self):
         return not self._suspended
@@ -513,6 +560,7 @@ class PhoneAccess:
         return True
 
     def _revoke(self, pairing_id):
+        self.sender.store.remove(pairing_id)
         self._generation += 1
         self._shut(Revocation.FORGET, {pairing_id})
         self._landed_seen.pop(pairing_id, None)

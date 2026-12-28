@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 class Pairing:
     pairing_id: str
     certificate_sha256: bytes
+    answer_sha256: bytes | None = None
 
 
 class RouteKind(Enum):
@@ -32,6 +33,8 @@ class RouteKind(Enum):
     PHOTO = "photo"
     #: GET /shot: an answer for a shot this pairing uploaded.
     SHOT = "shot"
+    NOTICES = "notices"
+    NOTICE_ANSWER = "notice answer"
 
 
 @dataclass(frozen=True)
@@ -105,9 +108,15 @@ class Port(Enum):
     PAIRING = "pairing"
 
 
+class Role(Enum):
+    FIRST = "first"
+    ANSWER = "answer"
+
+
 @dataclass(frozen=True)
 class Peer:
     pairing: Pairing | None
+    role: Role = Role.FIRST
 
 
 def admit_peer(port: Port, certificate_sha256: bytes | None, pairings: Iterable[Pairing]) -> Peer | Refused:
@@ -115,15 +124,15 @@ def admit_peer(port: Port, certificate_sha256: bytes | None, pairings: Iterable[
     port asks for no certificate and admits every peer to its routes. The peer's address decides nothing."""
     if port is Port.PAIRING and certificate_sha256 is not None:
         raise ValueError("the pairing port asks for no certificate")
-    pairing = None
-    if port is Port.PANEL:
-        if certificate_sha256 is None:
-            return _refusal("not paired", 403)
-        pairing = next((item for item in pairings
-                        if hmac.compare_digest(certificate_sha256, item.certificate_sha256)), None)
-        if pairing is None:
-            return _refusal("not paired", 403)
-    return Peer(pairing)
+    if port is Port.PAIRING:
+        return Peer(None)
+    if certificate_sha256 is not None:
+        for item in pairings:
+            if hmac.compare_digest(certificate_sha256, item.certificate_sha256):
+                return Peer(item)
+            if item.answer_sha256 is not None and hmac.compare_digest(certificate_sha256, item.answer_sha256):
+                return Peer(item, Role.ANSWER)
+    return _refusal("not paired", 403)
 
 
 #: The panel routes the gateway forwards to the daemon. The terminal routes, served in the gateway, are matched apart.
@@ -162,16 +171,23 @@ def admit_request(port: Port, head: bytes, peer: Peer) -> Admitted | PairRequest
         kind = (RouteKind.PAIR if (method, path) == ("POST", "/pair") else
                 RouteKind.POLL if method == "GET" and pending is not None else None)
     else:
+        answer = (method, path) == ("POST", "/notice-answer")
+        if (peer.role is Role.ANSWER) != answer:
+            return _refusal("wrong certificate role", 403)
+        if answer and target != "/notice-answer":
+            return _refusal("malformed body")
         if (method, path) == ("POST", "/uninstall"):
             return _refusal("uninstall stays on the Mac", 403)
         terminal = TERM_SOCKET_PATH.fullmatch(path) if method == "GET" else None
-        kind = (RouteKind.TERM_SOCKET if terminal is not None else
+        kind = (RouteKind.NOTICE_ANSWER if answer else
+                RouteKind.NOTICES if (method, path) == ("POST", "/notices") else
+                RouteKind.TERM_SOCKET if terminal is not None else
                 RouteKind.TERM if (method, path) == ("POST", "/term") else
                 RouteKind.PHOTO if (method, path) == ("POST", "/photo") else
                 RouteKind.SHOT if (method, path) == ("GET", "/shot") else ROUTES.get((method, path)))
     if kind is None:
         return _refusal("not found", 404)
-    if kind in (RouteKind.ACTION, RouteKind.PAIR, RouteKind.TERM):
+    if kind in (RouteKind.ACTION, RouteKind.PAIR, RouteKind.TERM, RouteKind.NOTICES, RouteKind.NOTICE_ANSWER):
         content_types = headers.get("content-type", [])
         if len(content_types) != 1 or content_types[0].split(";", 1)[0].strip().lower() != "application/json":
             return _refusal("expected application/json", 415)

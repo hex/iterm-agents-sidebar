@@ -7,6 +7,7 @@ through the session's own profile, so the saved profile is untouched, and
 what it overwrote is kept for the restore. An iTerm2 call that fails drops
 that session's mark and is logged; the rebuild never fails for a mark.
 """
+import tab_panes
 
 #: The word, exactly: the startup sweep recognises a mark by it.
 WORD = "Done"
@@ -91,20 +92,18 @@ class Marker:
     async def sweep(self, app, log):
         """Clear the word a daemon that died left as a badge: the marker never
         writes anything else there, and nobody types it by hand."""
-        for window in app.terminal_windows:
-            for tab in window.tabs:
-                for session in tab.sessions:
-                    try:
-                        profile = await session.async_get_profile()
-                        if profile.badge_text != WORD:
-                            continue
-                        local = self.api.LocalWriteOnlyProfile()
-                        local.set_badge_text("")
-                        await session.async_set_profile_properties(local)
-                    except Exception as error:  # noqa: BLE001 -- an iTerm2 call; the rebuild goes on
-                        log(f"sweep {session.session_id[:8]}: {error!r}")
-                        continue
-                    log(f"swept {session.session_id[:8]} badge_text")
+        for session in tab_panes.every(app):
+            try:
+                profile = await session.async_get_profile()
+                if profile.badge_text != WORD:
+                    continue
+                local = self.api.LocalWriteOnlyProfile()
+                local.set_badge_text("")
+                await session.async_set_profile_properties(local)
+            except Exception as error:  # noqa: BLE001 -- an iTerm2 call; the rebuild goes on
+                log(f"sweep {session.session_id[:8]}: {error!r}")
+                continue
+            log(f"swept {session.session_id[:8]} badge_text")
 
     async def write(self, session, channel, log):
         """Put the mark on one channel of one session. -> the values it

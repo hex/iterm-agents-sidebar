@@ -1,5 +1,6 @@
 // ABOUTME: The Mac's settings on the phone: the panel's offers first, then every row page.html's settings sheet has but
-// ABOUTME: Mobile access, each saved at once, under a pinned card that redraws with them; History, activity and setup below.
+// ABOUTME: Mobile access, each saved at once, under a pinned card that redraws with them; below them this device's own
+// ABOUTME: setting, History, activity and setup.
 import PhonePairing
 import SwiftUI
 
@@ -176,9 +177,10 @@ extension PanelNumber {
 }
 
 struct PanelSettingsSheet: View {
-    init(actions: PanelActions, frame: PanelFrame?, preview: PanelCardRows?, context: PanelContext,
-         onDone: @escaping () -> Void) {
+    init(actions: PanelActions, notices: NoticeSwitch, frame: PanelFrame?, preview: PanelCardRows?,
+         context: PanelContext, onDone: @escaping () -> Void) {
         self.actions = actions
+        self.notices = notices
         self.frame = frame
         self.preview = preview
         self.context = context
@@ -186,6 +188,7 @@ struct PanelSettingsSheet: View {
     }
 
     let actions: PanelActions
+    let notices: NoticeSwitch
     /// The frame the offers come from: the update, the statusline bridge and the tab status hand-over.
     let frame: PanelFrame?
     /// The card drawn at the top, as the sheet's switches would draw it.
@@ -267,6 +270,7 @@ struct PanelSettingsSheet: View {
         case .read:
             offersCard
             ForEach(PanelSettingSection.all) { section in sectionCard(section) }
+            deviceCard
             macCard
             panelCard
             if !unread.isEmpty {
@@ -521,6 +525,31 @@ struct PanelSettingsSheet: View {
         .panelFont(12, .semibold)
     }
 
+    /// What this device keeps for itself, not a setting of the Mac's: whether notifications ask here and take answers.
+    @ViewBuilder private var deviceCard: some View {
+        let label = "Answer from notifications"
+        PanelSettingCard(title: "On this device", ink: ink) {
+            PanelSettingLine(guide: nil, ink: ink) {
+                VStack(alignment: .leading, spacing: px(4)) {
+                    labelled(label, dimmed: false) {
+                        HStack(spacing: px(6)) {
+                            if notices.isWorking { ProgressView().controlSize(.small) }
+                            PanelSettingSwitch(label: label, isOn: Binding(get: { notices.isOn }, set: { notices.turn($0) }),
+                                               ink: ink)
+                                .disabled(notices.isWorking)
+                                .accessibilityIdentifier("settings.notices")
+                        }
+                    }
+                    if let refusal = notices.refusal {
+                        rowNote(refusal).accessibilityIdentifier("settings.notices.refusal")
+                    }
+                }
+            }
+        }
+        foot("While you're away from the Mac, a session's question comes here with its answers as buttons. "
+            + "A device that scans another Mac's code stays registered at the first Mac until that Mac forgets it.")
+    }
+
     /// What the Mac keeps that the panel's foot opens: its History sessions and its activity.
     @ViewBuilder private var macCard: some View {
         PanelSettingCard(title: "On the Mac", ink: ink) {
@@ -613,9 +642,10 @@ struct PanelSettingsSheet: View {
 
     #if targetEnvironment(simulator)
     /// A capture's sheet, as the Mac would answer it.
-    init(actions: PanelActions, frame: PanelFrame?, preview: PanelCardRows?, context: PanelContext,
-         captured: PanelSettings) {
+    init(actions: PanelActions, notices: NoticeSwitch, frame: PanelFrame?, preview: PanelCardRows?,
+         context: PanelContext, captured: PanelSettings) {
         self.actions = actions
+        self.notices = notices
         self.frame = frame
         self.preview = preview
         self.context = context

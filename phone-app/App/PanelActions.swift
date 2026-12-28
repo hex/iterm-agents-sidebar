@@ -413,6 +413,8 @@ final class PanelActions {
                 retryAnswer: retry)
     }
 
+    var terminalFrame: PanelFrame { panel.frame ?? PanelFrame(groups: []) }
+
     /// A terminal on `pane`, for the card named `label`, opened through the panel's look for the Mac.
     func terminal(on pane: PanelPane, label: String) -> TerminalSession {
         TerminalSession(pane: pane, label: label, panel: panel)

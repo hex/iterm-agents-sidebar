@@ -4,9 +4,6 @@
 /// A key of the key bar, in the bar's order.
 public enum TerminalKey: CaseIterable, Sendable {
     case escape, controlC, tab, shiftTab, left, up, down, right, enter
-    /// tmux's default prefix, then `n` for next-window. The app cannot read the server's prefix: a server with
-    /// another one gets the two bytes typed into the pane.
-    case nextWindow
 
     /// The bytes xterm sends for the key, from XTerm Control Sequences ("PC-Style Function Keys", "Cursor keys"):
     /// Shift-Tab is CSI Z, Enter is CR, Ctrl-C is ETX, and an arrow is CSI or, with application cursor keys
@@ -23,7 +20,6 @@ public enum TerminalKey: CaseIterable, Sendable {
         case .down: arrow + [0x42]
         case .right: arrow + [0x43]
         case .enter: [0x0d]
-        case .nextWindow: [0x02, 0x6e]
         }
     }
 }

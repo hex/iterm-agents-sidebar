@@ -1,3 +1,5 @@
+# ABOUTME: Exercises the hook's event-to-state mapping and per-gate questions.
+# ABOUTME: Checks what is persisted and what reaches the terminal.
 """Tests for the hook's event-to-state mapping.
 
 Every case here comes from a per-event trace of the hook captured 2026-09-07
@@ -10,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -554,6 +557,23 @@ def test_a_gate_that_says_why_carries_its_reason():
     assert "reason" not in emit_state.question_from(blank)
 
 
+def question_id(question):
+    assert re.fullmatch("[0-9a-f]{32}", question["id"])
+    return question["id"]
+
+
+def test_an_open_question_keeps_its_id_until_the_gate_closes(tmp_path, monkeypatch):
+    monkeypatch.setattr(emit_state, "STATE_DIR", str(tmp_path))
+    payload = dict(ASK, tool_use_id="one")
+    first = emit_state.update("sample", "PermissionRequest", payload, "blocked")["question"]
+    assert first == dict(emit_state.question_from(ASK), id=question_id(first))
+    echo = emit_state.update("sample", "Notification", payload, "blocked")
+    assert echo["question"] == first
+    emit_state.update("sample", "PostToolUse", payload, "working")
+    again = emit_state.update("sample", "PermissionRequest", dict(ASK, tool_use_id="two"), "blocked")
+    assert question_id(again["question"]) != first["id"]
+
+
 def test_each_permission_gate_gets_its_own_id():
     """The card answers a gate by id: two gates with the same command are two
     gates, and a Notification echo of one keeps that gate's id."""
@@ -612,8 +632,11 @@ def test_a_submit_while_a_gate_stands_reads_the_session_interrupt(tmp_path, monk
         emit_state.update("sample", "PreToolUse", {"tool_use_id": "tool-a"}, "working")
         held = emit_state.update("sample", "PermissionRequest", ASK, "blocked")
         assert held["gates"] == {"tool-a": 100}
-        assert held["asks"] == {"tool-a": emit_state.question_from(ASK)}
-        assert held["question"] == held["asks"]["tool-a"]
+        question = dict(emit_state.question_from(ASK), id=question_id(held["question"]))
+        assert held["asks"] == {"tool-a": {**question, "whole": {
+            "questions": ASK["tool_input"]["questions"], "transcript": None, "cwd": None,
+            "tool": "tool-a", "agent": None, "at": 100}}}
+        assert held["question"] == question
     assert held["turn_started"] == 90
 
     transcript = tmp_path / "sample.jsonl"
@@ -634,6 +657,43 @@ def test_a_submit_while_a_gate_stands_reads_the_session_interrupt(tmp_path, monk
     else:
         assert submitted == held
         assert emit_state.aggregate(submitted) == "blocked"
+
+
+LONG_LABEL = "Keep the panel's own reading of the pane and drop the one the phone sends in (Recommended)"
+
+
+def test_a_question_is_filed_unclipped_for_the_panel_and_published_clipped(tmp_path):
+    """The panel's taskmaster judges the whole question, and a label's "(Recommended)" stands at its end, where the
+    published copy is cut."""
+    questions = [{"question": "Which reading?", "header": "Reading", "multiSelect": False,
+                  "options": [{"label": LONG_LABEL, "description": "One source."},
+                              {"label": "Keep both", "description": "Two sources."}]}]
+    event = {"session_id": "test-session", "transcript_path": "/tmp/example/test-session.jsonl", "cwd": "/tmp/example",
+             "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}}
+    published_by_handler(tmp_path, "PreToolUse", {**event, "tool_use_id": "toolu_A", "agent_id": "child"})
+    published = published_by_handler(tmp_path, "PermissionRequest", event)["question"]
+    assert published == {
+        "id": question_id(published), "header": "Reading", "question": "Which reading?",
+        "options": ["Keep the panel's own reading of the pane and drop the one t…", "Keep both"],
+        "multi": False, "more": 0}
+    document = tmp_path / ".claude" / "agents-sidebar-subagents" / "test-session"
+    filed = json.loads(document.read_text())
+    assert filed["asks"] == {"toolu_A": {**published, "whole": {
+        "questions": questions, "transcript": "/tmp/example/test-session.jsonl", "cwd": "/tmp/example",
+        "tool": "toolu_A", "agent": "child", "at": filed["gates"]["toolu_A"]}}}
+    published_by_handler(tmp_path, "PostToolUse", {**event, "tool_use_id": "toolu_A", "agent_id": "child"})
+    assert json.loads(document.read_text())["asks"] == {}
+
+
+@pytest.mark.parametrize("args, payload", [
+    (["PermissionRequest", "--codex"], ASK),
+    (["Notification", "--agent", "omp"], {**ASK, "notification_type": "permission_prompt", "pid": 4242}),
+    (["PermissionRequest"], {"tool_name": "Bash", "tool_input": {"command": "make test"}}),
+], ids=["codex", "omp", "another-tool"])
+def test_only_claude_codes_own_questions_are_filed_unclipped(tmp_path, args, payload):
+    run_handler(tmp_path, args, {**payload, "session_id": "test-session", "tool_use_id": "call_1"})
+    filed = json.loads((tmp_path / ".claude" / "agents-sidebar-subagents" / "test-session").read_text())
+    assert filed["asks"]["call_1"] and "whole" not in filed["asks"]["call_1"]
 
 
 def test_a_queued_submit_preserves_the_whole_held_turn(monkeypatch):
@@ -678,7 +738,7 @@ def test_a_permission_request_keys_its_gate_on_the_tool_it_names(question_first)
     doc = emit_state.apply_event(concurrent_tools(question_first), "PermissionRequest", ASK, "blocked")
     assert list(doc["gates"]) == ["question"]
     assert doc["gate_agents"] == {"question": "child"}
-    assert doc["question"] == emit_state.question_from(ASK)
+    assert doc["question"] == dict(emit_state.question_from(ASK), id=question_id(doc["question"]))
     shell_since = doc["running"]["shell"]
     doc = emit_state.apply_event(doc, "PostToolUse", {"tool_use_id": "question"}, "working")
     assert doc["running"] == {"shell": shell_since}
@@ -721,11 +781,12 @@ def test_a_notification_with_no_request_still_opens_a_gate():
 
 def test_answering_one_of_two_prompts_keeps_the_other():
     doc = emit_state.apply_event(concurrent_tools(), "PermissionRequest", ASK, "blocked")
+    first = question_id(doc["question"])
     doc = emit_state.apply_event(doc, "PermissionRequest", SHELL, "blocked")
     assert list(doc["gates"]) == ["question", "shell"]
     doc = emit_state.apply_event(doc, "PostToolUse", {"tool_use_id": "shell"}, "working")
     assert list(doc["gates"]) == ["question"]
-    assert doc["question"] == emit_state.question_from(ASK)
+    assert doc["question"] == dict(emit_state.question_from(ASK), id=first)
     assert emit_state.aggregate(doc) == "blocked"
 
 
@@ -1022,7 +1083,7 @@ def test_a_recheck_closes_only_the_tool_with_a_result(tmp_path, monkeypatch):
     doc = emit_state.read_state("sample")
     assert doc["gates"] == {"inner": held["gates"]["inner"]}
     assert [args[0]["gates"] for args in watchers] == [doc["gates"]]
-    assert doc["question"] == emit_state.question_from(ASK)
+    assert doc["question"] == dict(emit_state.question_from(ASK), id=question_id(held["asks"]["inner"]))
     assert doc["parent_active"] is True
 
 
@@ -1497,6 +1558,9 @@ def omp_states(home, *events):
         _, _, written = run_handler(home, [event, "--agent", "omp"],
                                     {"session_id": OMP_SESSION, "pid": 4242, **payload})
         value = json.loads(written[0][1]) if written[0][1] else {}
+        if value.get("detail"):
+            filed = home / ".claude" / "agents-sidebar-subagents" / f"{OMP_SESSION}.published"
+            value = json.loads(filed.read_text())
         states.append((value.get("state"), value.get("question")))
     return states
 
@@ -1512,7 +1576,7 @@ def test_an_omp_ask_reads_blocked_with_its_question_until_the_tool_ends(tmp_path
         ("PostToolUse", {"tool_use_id": "call_1"}),
         ("Stop", {}))
     assert states == [("working", None),
-                      ("blocked", {"header": "Scope", "question": "Which branch?",
+                      ("blocked", {"id": question_id(states[1][1]), "header": "Scope", "question": "Which branch?",
                                    "options": ["main", "dev"], "multi": False, "more": 0}),
                       ("working", None),
                       ("idle", None)]
@@ -1693,7 +1757,7 @@ def test_a_question_that_fits_travels_whole_with_when_it_was_raised():
 @pytest.mark.parametrize("drawn", [{}, {"preview": True}])
 def test_a_long_question_keeps_every_option_and_how_they_are_drawn_and_fits(drawn):
     """A question whose options show previews still says so once cut: its pick takes Enter."""
-    asked = dict(ASKED, question="q" * 300, options=["a" * 60, "b" * 60, "c" * 60, "d" * 60], **drawn)
+    asked = dict(ASKED, id="ab" * 16, question="q" * 300, options=["a" * 60, "b" * 60, "c" * 60, "d" * 60], **drawn)
     text = emit_state.question_short(asked, 1791700000)
     carried = json.loads(text)
     assert len(base64.b64encode(text.encode())) <= 512
@@ -1701,6 +1765,7 @@ def test_a_long_question_keeps_every_option_and_how_they_are_drawn_and_fits(draw
     assert len({len(label) for label in carried["options"]}) == 1
     assert carried["question"].startswith("q") and carried["since"] == 1791700000
     assert carried.get("preview") is drawn.get("preview")
+    assert carried["id"] == "ab" * 16
 
 
 def test_options_that_cannot_all_be_carried_send_no_question():
@@ -1939,6 +2004,116 @@ def test_a_standing_question_reaches_the_terminal_once_across_events(tmp_path, m
     assert len(writes[0]) == 1 and writes[1] == []
 
 
+LIMITS = ("The owner lets it decide what can be undone and merges into the local main branch. It is not the owner's word "
+          "for a push, a release, a deletion, spending, credentials or a message.")
+ONE = {"Which icon?": "Dots (Recommended)"}
+
+
+def marker_file(home):
+    return home / ".claude" / "agents-sidebar-links" / "test-session" / "taskmaster-toolu_A.json"
+
+
+def file_marker(home, state, answers, sure=86, age=0):
+    """The panel's marker about what its taskmaster typed `age` seconds ago, put in place by rename as the panel does."""
+    path = marker_file(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / "marker.tmp").write_text(json.dumps(
+        {"state": state, "answers": answers, "sure": sure, "at": time.time() - age}))
+    os.replace(path.parent / "marker.tmp", path)
+
+
+def told_after(home, answers, tool="toolu_A"):
+    """What the agent is told beside the answers to its question, or None."""
+    code, out, _ = run_handler(home, ["PostToolUse"], {
+        "session_id": "test-session", "tool_name": "AskUserQuestion", "tool_use_id": tool,
+        "tool_response": {"questions": [], "answers": answers, "annotations": {}}})
+    assert code == 0
+    return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext")
+
+
+def test_an_answer_the_taskmaster_gave_is_told_to_the_agent_once(tmp_path):
+    file_marker(tmp_path, "typed", ONE)
+    assert told_after(tmp_path, ONE) == (
+        "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+        + LIMITS)
+    assert not marker_file(tmp_path).exists()
+    assert told_after(tmp_path, ONE) is None
+
+
+CANNOT_TELL = "The panel cannot tell who gave this answer: its taskmaster may have, and not the owner. " + LIMITS
+
+
+@pytest.mark.parametrize("state, answers, sure, age", [
+    ("partial", ONE, 86, 0),
+    ("typed", {"Which icon?": "Square"}, 86, 0),
+    ("typed", ONE, None, 0),
+    ("typed", ONE, 860, 0),
+    ("typed", ONE, 86, 40),
+    ("done", ONE, 86, 0),
+], ids=["partial", "other-answer", "no-sureness", "impossible-sureness", "long-after-the-key", "unknown-state"])
+def test_a_marker_that_does_not_settle_who_answered_says_so(tmp_path, state, answers, sure, age):
+    file_marker(tmp_path, state, answers, sure, age)
+    assert told_after(tmp_path, ONE) == CANNOT_TELL
+    assert not marker_file(tmp_path).exists()
+
+
+@pytest.mark.parametrize("make", [
+    lambda path: path.write_text('{"state": "typed", "ans'),
+    lambda path: path.write_text('["typed"]'),
+    lambda path: path.write_bytes(b"\xff\xfe"),
+    lambda path: path.write_text("[" * 100000),
+    lambda path: path.symlink_to(path.parent / "elsewhere.json"),
+    os.mkfifo,
+], ids=["cut", "no-object", "no-text", "too-deep", "symlink", "fifo"])
+def test_a_marker_that_cannot_be_read_says_so(tmp_path, make):
+    """The file a link points to holds a sound marker: following it would name the taskmaster."""
+    path = marker_file(tmp_path)
+    file_marker(tmp_path, "typed", ONE)
+    path.rename(path.parent / "elsewhere.json")
+    make(path)
+    assert told_after(tmp_path, ONE) == CANNOT_TELL
+    assert not os.path.lexists(path)
+
+
+@pytest.mark.parametrize("landed, note", [
+    ("typed", "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+              + LIMITS),
+    ("gone", None),
+    ("never", CANNOT_TELL),
+], ids=["typed", "gone", "never"])
+def test_an_answer_still_being_typed_waits_for_the_panel_to_say_it_landed(tmp_path, landed, note):
+    """The agent's hook can run before the panel hears that its key landed."""
+    file_marker(tmp_path, "typing", ONE)
+    settle = {"typed": lambda: file_marker(tmp_path, "typed", ONE), "gone": marker_file(tmp_path).unlink}
+    panel = threading.Timer(1.0, settle.get(landed, lambda: None))
+    panel.start()
+    started = time.monotonic()
+    told = told_after(tmp_path, ONE)
+    took = time.monotonic() - started
+    panel.join()
+    assert told == note
+    assert not marker_file(tmp_path).exists()
+    assert took >= (2.0 if landed == "never" else 1.0)
+
+
+def test_a_tool_id_that_is_no_plain_token_names_no_marker(tmp_path):
+    """Built into the path unchecked, this one reaches the marker of another question."""
+    file_marker(tmp_path, "typed", ONE)
+    (marker_file(tmp_path).parent / "taskmaster-x").mkdir()
+    assert told_after(tmp_path, ONE, tool="x/../taskmaster-toolu_A") is None
+    assert marker_file(tmp_path).exists()
+
+
+def test_the_taskmasters_note_follows_the_task_line(tmp_path):
+    endpoint = tmp_path / ".local" / "share" / "agents-sidebar" / "endpoint.json"
+    endpoint.parent.mkdir(parents=True)
+    endpoint.write_text("{}")
+    file_marker(tmp_path, "typed", ONE)
+    task_line, note = told_after(tmp_path, ONE).split("\n\n")
+    assert task_line.startswith("Progress check-in is due")
+    assert note == "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. " + LIMITS
+
+
 def test_the_hook_writes_no_event_trace(tmp_path):
     """The hook's state lives under agents-sidebar-subagents; nothing per
     event is kept, so a long-running install does not grow a log."""
@@ -1992,7 +2167,9 @@ def test_a_question_whose_options_show_previews_says_so(tmp_path):
     """Claude Code draws such a question side by side, and there a digit only
     moves the cursor: the daemon has to know to press Enter after it. A
     question drawn as a list says nothing, as it always has."""
-    assert published_by_handler(tmp_path, "PermissionRequest", PREVIEWED)["question"] == {
+    question = published_by_handler(tmp_path, "PermissionRequest", PREVIEWED)["question"]
+    assert question == {
+        "id": question_id(question),
         "header": "Plan", "question": "Which plan should we run?",
         "options": ["Approve", "Edit", "Cancel"], "multi": False, "preview": True, "more": 2,
         "set": [{"header": "Plan", "question": "Which plan should we run?",

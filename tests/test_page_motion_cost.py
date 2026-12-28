@@ -79,7 +79,7 @@ def endless_css():
 
 def test_the_page_has_endless_css_animations_to_judge():
     assert {name for _, name in endless_css()} == {"bob", "sweep-across", "sweep-hold", "breathe", "pair-breathe",
-                                                   "meter-full"}
+                                                   "meter-full", "visor-light"}
 
 
 def test_every_endless_css_animation_moves_only_transform_or_opacity():
@@ -101,8 +101,9 @@ def test_every_endless_css_animation_pauses_while_the_page_is_hidden():
 
 # The accounts strip sits in the sticky foot, on screen whenever the panel
 # shows and hidden whole while Settings is open, so it has no row to scroll
-# out of the list's view.
-ALWAYS_IN_VIEW = "#budget "
+# out of the list's view. The bar under it, with the taskmaster's icon, never
+# leaves the screen at all.
+ALWAYS_IN_VIEW = ("#budget ", "#taskmaster")
 
 
 def test_every_endless_css_animation_pauses_while_its_row_is_out_of_view():

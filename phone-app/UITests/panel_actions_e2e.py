@@ -167,6 +167,71 @@ def lan_address():
     return address
 
 
+def stand_in_mac(patch, home, folder):
+    """The Mac a run's daemon and gateway read: its settings file and its Tailscale, which names this Mac's LAN address,
+    both under the spare HOME, with a page and two free ports -> the run's env, with nothing started yet."""
+    env = SimpleNamespace(home=home, tmp=folder, logs=[], taken=[], address=lan_address(), last_qr=None, udid=None,
+                          gateway=None, listener=None, port=None)
+    env.settings = home / ".claude" / "agents-sidebar-settings.json"
+    patch.setattr(sidebar, "SETTINGS_FILE", env.settings)
+    env.bin = home / "bin"
+    env.bin.mkdir()
+    env.status = env.bin / "status.json"
+    env.status.write_text(json.dumps(mac_status(str(env.address))))
+    # A tailscale for the gateway to find, which it never runs: it reads the status from the file in its own
+    # process, since a busy Mac can hold any process past the gateway's 5 s read, and a failed read takes the
+    # address away, ends the phone's connections and closes the pairing window.
+    tailscale = env.bin / "tailscale"
+    tailscale.write_text(f"#!/bin/sh\nexec /bin/cat '{env.status}'\n")
+    tailscale.chmod(0o700)
+    env.panel, env.pairing = free_port(), free_port()
+    env.page = folder / "page.html"
+    env.page.write_text("<h1>agents</h1>")
+    return env
+
+
+async def mac_up(env, listeners):
+    """Starts the daemon's page server and its end of the link, then the gateway, which listens once turned on."""
+    env.port = await env.server.start()
+    env.server.heartbeat_task.cancel()
+    listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
+    # launchd names the gateway's process once it is spawned, for every link_up after.
+    env.launchd = StandInLaunchd(None)
+    await link_up(env)
+    env.gateway = launched_gateway(env.home, env.bin, env.panel, env.pairing, tailscale_status_file=env.status)
+    env.launchd.pid = env.gateway.process.pid
+    listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
+                  f"{env.address}:{env.pairing} (pairing) once turned on")
+
+
+def record_requests(app, received):
+    """Writes each request a phone makes of `app` into `received` as it is answered: its method, its target, its body
+    and the answer's status."""
+    route = app.route
+
+    def recorded(method, target, body, asker):
+        answered = route(method, target, body, asker)
+
+        def record(status):
+            if asker is not sidebar.FROM_MAC:
+                parts = urlsplit(target)
+                asked = parts.path + (f"?{parts.query}" if parts.query else "")
+                received.append((method, asked, json.loads(body) if body else None, status))
+
+        if not asyncio.iscoroutine(answered):
+            record(answered[0])
+            return answered
+
+        async def once_typed():
+            # An answer's reply comes once its keys are typed (Sidebar._answered).
+            reply = await answered
+            record(reply[0])
+            return reply
+        return once_typed()
+
+    app.route = recorded
+
+
 async def pairing_link(env):
     """The open window's QR, read as the camera reads it -> the link the UI test pastes."""
     async def scan():
@@ -598,52 +663,15 @@ async def main(derived, logs):
         isolated(patch, folder)
         photo_folders(patch, home)
         frame, resumable = staged(json.loads(FRAME.read_text()), folder, agent_tty)
-        env = SimpleNamespace(home=home, tmp=folder, logs=[], rebuilds=0, taken=[], address=lan_address(),
-                              last_qr=None, udid=None, gateway=None, listener=None, port=None)
-        env.settings = home / ".claude" / "agents-sidebar-settings.json"
-        patch.setattr(sidebar, "SETTINGS_FILE", env.settings)
-        env.bin = home / "bin"
-        env.bin.mkdir()
-        status = env.bin / "status.json"
-        status.write_text(json.dumps(mac_status(str(env.address))))
-        # A tailscale for the gateway to find, which it never runs: it reads the status from the file in its own
-        # process, since a busy Mac can hold any process past the gateway's 5 s read, and a failed read takes the
-        # address away, ends the phone's connections and closes the pairing window.
-        tailscale = env.bin / "tailscale"
-        tailscale.write_text(f"#!/bin/sh\nexec /bin/cat '{status}'\n")
-        tailscale.chmod(0o700)
-        env.panel, env.pairing = free_port(), free_port()
-        page = folder / "page.html"
-        page.write_text("<h1>agents</h1>")
-        app = sidebar.Sidebar(TOKEN, page, lambda: bridge.frame(),
+        env = stand_in_mac(patch, home, folder)
+        env.rebuilds = 0
+        app = sidebar.Sidebar(TOKEN, env.page, lambda: bridge.frame(),
                               lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
                                                                                               asker)),
                               settings_path=env.settings, rebuild_fn=held_rebuild(env),
                               photo_fn=lambda session_id, name, asker, **options: bridge.type_photo(session_id, name, asker, **options),
                               **standing_in(calls))
-        route = app.route
-
-        def recorded(method, target, body, asker):
-            answered = route(method, target, body, asker)
-
-            def record(status):
-                if asker is not sidebar.FROM_MAC:
-                    parts = urlsplit(target)
-                    asked = parts.path + (f"?{parts.query}" if parts.query else "")
-                    received.append((method, asked, json.loads(body) if body else None, status))
-
-            if not asyncio.iscoroutine(answered):
-                record(answered[0])
-                return answered
-
-            async def once_typed():
-                # An answer's reply comes once its keys are typed (Sidebar._answered).
-                reply = await answered
-                record(reply[0])
-                return reply
-            return once_typed()
-
-        app.route = recorded
+        record_requests(app, received)
         env.app, env.server = app, sidebar.Server(app)
         bridge = env.bridge = sidebar.Bridge(None, env.server)
         bridge.app = Panes(frame, done, agent_pid)
@@ -662,16 +690,7 @@ async def main(derived, logs):
             listeners.say(f"simulator {env.udid} booted")
             await load_settled(listeners)
             await photo_in_library(env.udid, folder, listeners)
-            env.port = await env.server.start()
-            env.server.heartbeat_task.cancel()
-            listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
-            # launchd names the gateway's process once it is spawned, for every link_up after.
-            env.launchd = StandInLaunchd(None)
-            await link_up(env)
-            env.gateway = launched_gateway(home, env.bin, env.panel, env.pairing, tailscale_status_file=status)
-            env.launchd.pid = env.gateway.process.pid
-            listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
-                          f"{env.address}:{env.pairing} (pairing) once turned on")
+            await mac_up(env, listeners)
             watching = asyncio.ensure_future(watch_row(env, logs / "phone-row.log"))
             steps = folder / "steps"
             steps.mkdir()

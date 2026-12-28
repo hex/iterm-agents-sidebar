@@ -2,7 +2,8 @@
 // ABOUTME: body with Content-Type application/json, how long its reply may take, and how the Mac's answer reads.
 import Foundation
 
-/// One request to the Mac's panel port, built only by the functions below, one per request the panel page sends. None
+/// One request to the Mac's panel port, built only by the functions below, one per request the panel page sends, and by
+/// those of NoticeRequests.swift. None
 /// builds `POST /uninstall`, which stays on the Mac, or a settings save naming `phone_access` or `phone_networks`,
 /// which only the Mac's own page changes (the spec's authorization matrix).
 public struct PanelRequest<Answer: Sendable>: Sendable {
@@ -66,6 +67,8 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
             if reply.status == 409, fields["code"] as? String == "draft" {
                 return .refused(.draft(reason))
             }
+            // The Mac counts the keys that are, or may be, in the pane: with any there, "not sent" would be untrue.
+            if reply.status == 409, let typed = fields["typed"] as? Int, typed > 0 { return .noAnswer(reason) }
             return try refusal(reply.status, reason).result()
         } catch {
             return .unexpected(error)
@@ -520,7 +523,7 @@ extension PanelListener {
     var fields: [String: JSONBody] { ["pid": .whole(pid), "port": .whole(port), "started_at": .whole(startedAt)] }
 }
 
-@Sendable private func done(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelDone {
+@Sendable func done(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelDone {
     guard fields["ok"].flatMap(strictBool) == true else { throw .unexpectedFields(fields.keys.sorted()) }
     return PanelDone()
 }
@@ -562,7 +565,7 @@ enum JSONBody: Encodable, Sendable {
 
 /// `fields` as compact JSON, keys sorted, slashes as they are and each number in its shortest form, as the page's
 /// `JSON.stringify` writes them; its keys come in the page's order wherever the page's order is sorted.
-private func jsonText(_ fields: [String: JSONBody]) -> String {
+func jsonText(_ fields: [String: JSONBody]) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     // Safe: JSONEncoder refuses only a NaN or an infinity, and the one Double a body carries is a setting

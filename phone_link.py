@@ -11,14 +11,14 @@ from pathlib import Path
 LINK_DIR = Path.home() / ".local" / "share" / "agents-sidebar" / "link"
 #: The daemon listens here: the gateway's leases and its one presence connection.
 DAEMON_SOCK = LINK_DIR / "daemon.sock"
-#: The gateway listens here: the page's /phone routes the daemon forwards, /switch and /hello.
+#: The gateway listens here for the page's /phone routes, /notice, /switch and /hello.
 GATEWAY_SOCK = LINK_DIR / "gateway.sock"
 #: Each binder holds its lock before it removes a stale socket and binds, so a second binder never removes
 #: a live one.
 DAEMON_LOCK = LINK_DIR / "daemon.lock"
 GATEWAY_LOCK = LINK_DIR / "gateway.lock"
 #: What the presence messages and the forwarded requests mean; both ends must say the same number.
-PROTOCOL = 3
+PROTOCOL = 4
 
 
 #: Darwin's sys/un.h and sys/ucred.h, which the socket module does not name: LOCAL_PEERCRED is an option of

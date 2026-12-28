@@ -236,6 +236,7 @@ private let activityKeys = ["commit_problems", "commits", "conversations", "days
 
 /// How each refusal a request of this app can meet reads, by status and reason.
 private let refusalReadings: [String: PanelResult<PanelDone>] = [
+    "400 malformed body": .refused(.invalid("malformed body")),
     "400 malformed content length": .refused(.malformedContentLength),
     "400 malformed target": .refused(.invalid("malformed target")),
     "403 not paired": .refused(.notPaired),

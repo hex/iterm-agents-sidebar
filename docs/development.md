@@ -153,6 +153,7 @@ people; a client acts on `code` alone, one of `sidebar.ANSWER_REFUSALS`:
 | `not_claude` | `stash` needs a Claude Code agent row |
 | `nothing_to_stash` | the prompt is empty or the daemon has no reliable report |
 | `stash_held` | the panel already stashed a draft in this session and the hook hasn't reported another message |
+| `unknown_notice` | a phone answered a notification the Mac never sent it, one without that button, or one whose question no longer stands |
 
 Claude Code holds a question or a permission prompt while its prompt box has
 unsent text, and keys typed then go into that text. Only the session can see
@@ -377,9 +378,9 @@ The daemon logs `prompt failed: ...` on the 500. Other dispatched actions,
 
 The server also takes `POST /accounts` (switch, add, rename, read), `/update`,
 `/statusline`, `/tab-status` (takes iTerm2's `cc-status` hook out of Claude Code's settings), `/context`, `/link`, `/untie`, `/github` (opens the repository
-or releases page the daemon builds), `/rebuild` (registers the panel again under a fresh URL, so iTerm2 builds its web view anew in every window: the reload button's right-click menu), `/stop-port` (`SIGTERM` to the holder of a port a card showed in the daemon's last reading, once a fresh `lsof` and `ps` show the same process still holds it), `/open-port` (opens `http://localhost:<port>` for a port a card showed in that reading), `/show-path` (shows a path in Finder when the card the body names lists it; refused to a phone), `/closed-windows/restore` (takes `closed-layout.json` when its `layout.identity`, a digest of its windows, is the `offer` the body names, rebuilds the windows iTerm2 closed and answers what it opened and resumed, the ids of the windows it made, and each pane it left a shell, with why), `/closed-windows/dismiss` (takes `closed-layout.json` the same way and opens nothing; the daemon answers either with a 400 when the body names no identity, and with a 409 once the file no longer exists, when another offer stands, or when it cannot take the windows out of `layout.json`, which keeps the offer), `/page-error` and `/page-focus` (see [Keyboard hand-offs](#keyboard-hand-offs)). No endpoint runs arbitrary code.
-Every effect of a POST route runs through `Sidebar._effect`, right before it happens, and a malformed body still gets its 400 first. `/accounts` (a switch, a read), `/update` and `/github` wait before their write, so they read the admission again right before it, and `/stop-port` right before the signal. A phone that loses its admission with its request in flight has the effect dropped. Another phone's Forget gets the request 503 `phone access changed`; a Forget of its own pairing or a suspension cancels its connection, so it gets no answer. A worker thread already past its last check finishes. An update that installed restarts the daemon whether or not the phone that asked is still admitted, and the daemon refuses `POST /uninstall`, `POST /page-focus` and `POST /show-path` from a phone.
-`GET /phone` answers the Settings row's object, and `POST /phone/pair`, `/phone/allow`, `/phone/deny`, `/phone/forget` and `/phone/reset` change it; `POST /phone/tailscale` opens `tailscale_cli.DOWNLOAD_URL` with `open`, a fixed address the body never names. `POST /phone/networks/on` and `/phone/networks/off` take `{"hardware", "router"}`, the router's hardware and IP address as the row showed them, and change `phone_networks` in the settings file; the daemon writes it, after the gateway answers Turn on with 200 only while that pair is still the network it reads (409 otherwise), and then posts `/switch` so the gateway reads it at once. Turn off of a pair not in the list is 409; Turn off writes the file alone, so it works with the gateway down. Each read-change-write of the settings file holds `sidebar.SETTINGS_LOCK`, which `save_settings` takes too, so a save never undoes a Turn off. While the gateway cannot read `phone_networks` in the file, Turn on and Turn off are 409 and a save of another setting writes it back as stored, so the row keeps saying so until the owner fixes it. All of them are refused to a phone, and so is a `POST /settings` that names `phone_access` or `phone_networks`; the Mac's own `POST /settings` naming `phone_networks` is 400. A save that fails, from `POST /settings` or either networks route, answers 500 and writes one `daemon.log` line naming the settings file and the OS error.
+or releases page the daemon builds), `/rebuild` (registers the panel again under a fresh URL, so iTerm2 builds its web view anew in every window: the reload button's right-click menu), `/stop-port` (`SIGTERM` to the holder of a port a card showed in the daemon's last reading, once a fresh `lsof` and `ps` show the same process still holds it), `/open-port` (opens `http://localhost:<port>` for a port a card showed in that reading), `/show-path` (shows a path in Finder when the card the body names lists it; refused to a phone), `/closed-windows/restore` (takes `closed-layout.json` when its `layout.identity`, a digest of its windows, is the `offer` the body names, rebuilds the windows iTerm2 closed and answers what it opened and resumed, the ids of the windows it made, and each pane it left a shell, with why), `/closed-windows/dismiss` (takes `closed-layout.json` the same way and opens nothing; the daemon answers either with a 400 when the body names no identity, and with a 409 once the file no longer exists, when another offer stands, or when it cannot take the windows out of `layout.json`, which keeps the offer), `/taskmaster` (see [The taskmaster](#the-taskmaster)), `/page-error` and `/page-focus` (see [Keyboard hand-offs](#keyboard-hand-offs)). No endpoint runs arbitrary code.
+Every effect of a POST route a phone may ask for runs through `Sidebar._effect`, right before it happens, and a malformed body still gets its 400 first. `/taskmaster` refuses a phone before it reads the body, so its two acts run without it. `/accounts` (a switch, a read), `/update` and `/github` wait before their write, so they read the admission again right before it, and `/stop-port` right before the signal. A phone that loses its admission with its request in flight has the effect dropped. Another phone's Forget gets the request 503 `phone access changed`; a Forget of its own pairing or a suspension cancels its connection, so it gets no answer. A worker thread already past its last check finishes. An update that installed restarts the daemon whether or not the phone that asked is still admitted, and the daemon refuses `POST /uninstall`, `POST /taskmaster`, `POST /page-focus` and `POST /show-path` from a phone.
+`GET /phone` answers the Settings row's object, and `POST /phone/pair`, `/phone/allow`, `/phone/deny`, `/phone/forget` and `/phone/reset` change it; `POST /phone/tailscale` opens `tailscale_cli.DOWNLOAD_URL` with `open`, a fixed address the body never names. `POST /phone/networks/on` and `/phone/networks/off` take `{"hardware", "router"}`, the router's hardware and IP address as the row showed them, and change `phone_networks` in the settings file; the daemon writes it, after the gateway answers Turn on with 200 only while that pair is still the network it reads (409 otherwise), and then posts `/switch` so the gateway reads it at once. Turn off of a pair not in the list is 409; Turn off writes the file alone, so it works with the gateway down. Each read-change-write of the settings file holds `sidebar.SETTINGS_LOCK`, which `save_settings` takes too, so a save never undoes a Turn off. While the gateway cannot read `phone_networks` in the file, Turn on and Turn off are 409 and a save of another setting writes it back as stored, so the row keeps saying so until the owner fixes it. All of them are refused to a phone, and so is a `POST /settings` that names `phone_access`, `phone_networks` or a setting of the taskmaster's (`MAC_SETTINGS`); the Mac's own `POST /settings` naming `phone_networks` or `taskmaster_left` is 400. A save that fails, from `POST /settings` or either networks route, answers 500 and writes one `daemon.log` line naming the settings file and the OS error.
 `POST /uninstall` checks the token, then accepts an object containing only
 the optional boolean `keep_accounts`. An empty body or `{}` defaults to false.
 Malformed JSON, unknown keys and other value types return 400 before a job or
@@ -525,7 +526,9 @@ action on its own.
 
 `PanelTray.swift` draws a card's tray as a message above a fixed action bar. The message holds the previous and next session buttons, the sender, the question's answers or the task title, the report, the Context read that `PanelContextBreakdown.swift` reads and draws (`PanelContextBlock`), and each listening port with Open and a held Stop. The action bar holds the tiles `PanelTileAction.offered` takes from page.html's card menu, its drag and its housekeeping commands (Untie for a partnered card, Review too while no task is open between the two and the card is not working, and Link to… where `PanelCardLinks` finds cards it can link to). Its icons are Show, Open terminal, Camera and Send photo, with Resume in Show's place on an exited card, and More holds the rest. The destructive ones in More (`/clear`, Close) open a confirmation dialog. The action bar's Reply opens `PanelReplyField` in a sheet of its own. `PanelHoldTile`, for a port's Stop, an account's Switch and the settings sheet's Update, sends after a 1 s hold and offers VoiceOver and Switch Control an action named `Confirm: <hint>` in its place. On iPhone the tray is a sheet; on iPad it replaces the card in the detail pane, since the list beside it already shows the card. `PanelSettingsSheet.swift` is the settings sheet: the foot's offers (a held Update, the statusline bridge and the tab status hand-over), page.html's settings rows but Mobile access, a pinned preview card drawn from the values the sheet holds, links to `PanelHistory.swift` (History's rows, each reopened on the Mac) and `PanelActivity.swift` (the last seven days), and the panel's own setup (Rebuild and the two GitHub pages). `PanelAccountActions.swift` adds the account strip's Switch, Rename, Add and Read to Limits. `PanelActions.swift` sends every request through `PanelSession.send`, keeps it running past the sheet that started it, and words its `PanelResult` as a toast with `PanelOutcome.of`, in page.html's words for a refusal; it keeps a resend for a request that never reached the Mac, which the toast's Retry calls, except for an action confirmed first (`heldToConfirm`): a held Stop, Switch or Update, or Close or `/clear` from the dialog. Such an action's toast offers no Retry and says `Hold <action> again to send it.`, or `Confirm <action> again to send it.` for Close and `/clear` (`PanelTrayFacts.confirmAgain`). An accepted toast goes after 4 s and other outcomes except a Stash offer after 12 s, or after a minute on the Simulator when the launch environment sets `TOASTS_STAY`, as `PanelActionUITests` does; a sheet draws the toasts over itself, and the panel beneath draws none while a sheet is up.
 
-The terminal view lives there as well. `PanelTileAction.offered` adds **Open terminal** for a row whose `tmux_pane` the decoder read (`PanelPane`: `%` and 1 to 10 digits; the app sets aside a row with any other value), and `PanelTray` presents `TerminalScreen` over the tray; a row without one ends its message with "No terminal: …". `TerminalSession` sends `POST /term` through `PanelSession.openTerminal`, which dials as `send` does and keeps the candidate that answered, then dials the socket at that candidate (`PanelSession.terminalConnection`), since a terminal id opens only at the gateway that made it. The app speaks the socket's WebSocket itself, over `MacConnection.bytes()` and `write`, not through `NWProtocolWebSocket`, so it can read the body of a refused upgrade: `TerminalConversation` in `phone-app/Sources/PhonePairing/` builds the upgrade, takes a 101 only when its `Sec-WebSocket-Accept` matches the key, `Upgrade` says `websocket`, `Connection` says `Upgrade` and it turns on no extension, masks every frame, answers pings, echoes a close, sends `{"resize": [cols, rows]}` inside 20 by 5 to 500 by 200 on open and on each change, splits typing into frames of at most 64 KiB, and closes with 1002 on a frame the socket never carries. `TerminalOpening` builds `POST /term` and reads its answer, `TerminalEnd` holds every end with the line the view shows (the spec's list beside decision 6), `TerminalKey` each key-bar key's bytes and `TerminalComposer` the composer's. SwiftTerm 1.99.5 draws the pane (`TerminalPane`), with Metal unless `TerminalSession.drawsWithMetal` is false, which draws it with Core Graphics; the key bar and the composer replace SwiftTerm's own accessory row. SwiftTerm is a package dependency of the Xcode project alone, pinned exactly with its `Package.resolved` committed, never of `Package.swift`, so `swift test` does not build it; its package graph carries a build plugin, so a command-line `xcodebuild` needs `-skipPackagePluginValidation`. Leaving the view or the app's foreground sends the close (1000) and only then ends the connection. `TerminalRuns` keeps each open's conversation with its own connection: the task that reads a connection changes only its own run, so a close or an end that arrives late from a terminal the owner left reaches neither the terminal opened again nor a socket the app is still dialling.
+The terminal view lives there as well. `PanelTileAction.offered` adds **Open terminal** for a row whose `tmux_pane` the decoder read (`PanelPane`: `%` and 1 to 10 digits; the app sets aside a row with any other value), and `PanelTray` presents `TerminalScreen` over the tray for one `TerminalVisit`, which holds the `TerminalSession` on screen, each pane's unsent text and the order **next** steps in (`TerminalRound`, the frame's order at the open); a step leaves the session and opens another, so the cover stays up, and the title, the state and the camera are read from the row of the pane on screen; a row without one ends its message with "No terminal: …". `TerminalSession` sends `POST /term` through `PanelSession.openTerminal`, which dials as `send` does and keeps the candidate that answered, then dials the socket at that candidate (`PanelSession.terminalConnection`), since a terminal id opens only at the gateway that made it. The app speaks the socket's WebSocket itself, over `MacConnection.bytes()` and `write`, not through `NWProtocolWebSocket`, so it can read the body of a refused upgrade: `TerminalConversation` in `phone-app/Sources/PhonePairing/` builds the upgrade, takes a 101 only when its `Sec-WebSocket-Accept` matches the key, `Upgrade` says `websocket`, `Connection` says `Upgrade` and it turns on no extension, masks every frame, answers pings, echoes a close, sends `{"resize": [cols, rows]}` inside 20 by 5 to 500 by 200 on open and on each change, splits typing into frames of at most 64 KiB, and closes with 1002 on a frame the socket never carries. `TerminalOpening` builds `POST /term` and reads its answer, `TerminalEnd` holds every end with the line the view shows (the spec's list beside decision 6), `TerminalKey` each key-bar key's bytes and `TerminalComposer` the composer's. SwiftTerm 1.99.5 draws the pane (`TerminalPane`), with Metal unless `TerminalSession.drawsWithMetal` is false, which draws it with Core Graphics; the key bar and the composer replace SwiftTerm's own accessory row. SwiftTerm is a package dependency of the Xcode project alone, pinned exactly with its `Package.resolved` committed, never of `Package.swift`, so `swift test` does not build it; its package graph carries a build plugin, so a command-line `xcodebuild` needs `-skipPackagePluginValidation`. Leaving the view or the app's foreground sends the close (1000) and only then ends the connection. `TerminalRuns` keeps each open's conversation with its own connection: the task that reads a connection changes only its own run, so a close or an end that arrives late from a terminal the owner left reaches neither the terminal opened again nor a socket the app is still dialling.
+
+A phone's notifications start in the daemon. After each rebuild `phone_push.Notices` takes the questions that stand in the rows, and while one is due `Bridge.check_away` reads `mac_presence` on a thread. Away, the daemon posts the notice to the gateway (`POST /notice` on `gateway.sock`), the gateway runs `agents-push`, and the pairings it names in its reply are the ones whose answer the daemon takes. On the phone, the `AgentsSidebarNotice` extension (`phone-app/Notice/`) opens the seal with the key it shares with the app through the App Group and registers a notification category for that notice's buttons. Only the extension writes categories: iOS replaces the whole set at each write. A tap starts the app in the background, where `NoticeAnswering.swift` sends `POST /notice-answer` with the answer key, the one key that needs no Face ID and that the gateway admits to that route alone. `NoticeSwitch.swift` turns it all on and off. The formats, the authorization rows and the failure modes are in [the phone push design](superpowers/specs/2026-12-23-phone-push-design.md).
 
 While another panel holds `daemon.lock`, the daemon reports `link_held` and retries the lock every second without touching `daemon.sock`. When the other panel exits and releases the lock, the daemon takes it, removes any stale socket, starts listening and logs `link: daemon.lock taken after another panel let it go; serving phones`. It sends the same `GET /hello` as at startup so the gateway reads the setting again. The gateway retries its presence connection independently. When presence connects, the daemon bumps `phone_rev` and the panel can refresh the row without a restart. If binding fails during takeover, the daemon releases the lock, logs the error and stops retrying.
 
@@ -541,7 +544,7 @@ list with the new focus.
 
 Every frame from the first rebuild on carries `card_settings`, the nine settings that change what a session card shows (`context_threshold`, `show_branch`, `show_model`, `show_task`, `show_task_activity`, `show_task_age`, `show_task_bar`, `show_agents`, `finished_wash`), named one by one in `CARD_SETTINGS` so no other setting reaches a phone this way. The app's `PanelEvent` decodes them with every key required, together with what a card reads from fields the frame already had: each row's `state` (one of `working`, `blocked`, `idle`, `unknown`, `exited`; the app refuses any other value), `question` (a gate with its `tool`, or a choice with its `options`), `subagents`, `unseen`, `working_since` and the task's `reported_at`; the top-level `accounts` (each with `needs_login`, `outcome` and `fetched_at`, which decide whether an account has room and how old its figures are), `codex` (its `windows` and the `reserve` it draws on) and `terminal_background` (`#rrggbb`). The frame before the first rebuild has none of the top-level ones, so each is optional, and the phone works out ages from these epochs, so nothing in the frame changes with the clock. Each number must fall in its range, since a finite number past 2^63 crashes the app at the first conversion to a whole number: a time from 1970 to 2100 in epoch seconds, a task estimate or the `context_threshold` setting from 0 to 100, and a limit window's use or pace from 0 to 1000. A context figure is any number from 0 up, as the Mac prints it, and the app's words for it hold it below 10^15. A Claude row's `model` from its statusline reaches the frame only as text: `parse_status` drops a `display_name` of any other type. The app lists a row it cannot read, such as one with a value of the wrong type or out of range, or a `state` outside that list, apart with its label (its session id when the label does not read) and the field it failed on, and the rest of the frame stays live; an unreadable teammate (depth 1) whose `state` reads `blocked` still puts its lead under Needs you, and an unreadable lead (depth 0) whose `state` reads `blocked` is a card of its own under Needs you, with its teammates under it. The app leaves out a `card_settings`, `accounts`, `codex` or `terminal_background` it cannot read and names it the same way, while the sessions stay live; the app refuses a frame whole only when the frame's own shape is wrong, at the root, `groups`, or a group's `name` or `rows`. A question a hook filed reaches the frame only when it holds the shape the panel reads (`question_shape` with `local=True`); a question asked with no options keeps its text with an empty `options`. A task note's `title` and `activity` reach the frame only as text and its `ts` only as a number, never as a JSON `true`; anything else is `null`, and a card shows a note without a title. `tests/test_rebuild.py` keeps `phone-app/Tests/Fixtures/daemon-frame.json` equal to the frame a rebuild sends from its fixtures, and the Swift decoder's test reads that file and checks every field it decodes, so a change on either side fails a test; `WRITE_PHONE_FRAME=1` writes it afresh. The fixture holds a Claude at a permission gate with a running and a finished subagent; a Claude asking a choice question, whose task note has no title, with a working teammate at depth 1 that carries `working_since`; a Codex row that finished while unseen, with its task, model, context, branch and `provider`; a shell row; three accounts (one whose plan has no 5-hour window, one logged out with `needs_login` whose reading failed); Codex's 5-hour and weekly windows and the `reserve` it draws on; and a `terminal_background`. It holds no unreadable value; inline frames in the Swift tests cover those.
 
-The app sends the panel's requests through `PanelRequest` in `phone-app/Sources/PhonePairing/PanelRequest.swift`, one function per request `page.html` sends that the authorization matrix lets a device send (`phone.ROUTES`) but `/live`, and three requests the gateway admits apart from `phone.ROUTES`. The app uses `photo` and `shot` for `POST /photo` and `shotReply` for `GET /shot`. The page sends none of the three. Of those routes, only `/live`, which `MacConnection` opens, and pairing's probe, the `GET /settings` that `PairingExchange.panelProbe` writes, reach the Mac another way. No function builds `POST /uninstall`, and `PanelSetting` (`PanelSetting.swift`) has no case for `phone_access` or `phone_networks`, so the app cannot build a save naming either. Nor can the app build a request the daemon refuses or takes as a no-op: a prompt and the session id of an action, a Context read or a link are never empty, and a listener has a pid above 1 and a port from 1 to 65535, which the daemon refuses otherwise (400, or 409 for an empty session id at `/context` or `/link`); an option's number starts at 1 and ticks hold at least one option, since the daemon types nothing for either otherwise; and a save names at least one setting, each once, since a save of nothing changes no setting (the daemon still writes the sheet back). Only a failable init makes each (`PanelRequestParts.swift`, `PanelListener`). Each body is the page's own JSON: the keys `JSON.stringify` writes for the same action, a key the page leaves undefined left out, keys sorted, numbers in their shortest form; a `POST` but a photo's carries `Content-Type: application/json`. An answer to a question is a lone question's option, the option of a set's question at its index, the ticks of a multi-select question as a set, or a set's Submit, which carries only its one option. A save clamps a number outside its range to the nearer end, as the daemon's `_clean` does. The app builds a reopen only from a `PanelPastRow` that a reading of `GET /past` made, since the daemon reopens only a row of its last reading, and `GET /activity` asks for seven days, as the page does. Each request carries how long its reply may take once its connection is ready (`PanelReplyLimit`): 12 s for a route the daemon answers on its loop, 120 s for one it answers from a worker thread, 300 s for the activity report, a worker route whose cold read of seven days of logs has taken longer than 120 s, 930 s for an update, 30 s past the gateway's own 900 s bound on a forwarded request, so the app reads the gateway's 504 that the panel did not answer rather than giving up as it arrives, and 100 s for a photo, 10 s past the 60 s the gateway gives its body and the 30 s it waits for the typing; the spec gives the panel port no limit of its own, so these are the app's. The Python test writes the routes the daemon answers from a worker thread (the tuple in `Server.answer`) and the gateway's bound to `panel-reply-limits.json`, and the Swift tests check that each of those routes waits at least 120 s, every other request with a fixture 12 s (a photo has none), and an update longer than the bound. `PanelRequest.read` turns the reply into a `PanelResult` (`PanelResult.swift`): the typed answer, a `PanelRefusal` for each refusal the gateway or the daemon gives by its status and words, the generic refusals with the daemon's reason (400 as invalid, 500 as failed, and 404, 409, 415, 422 and 507 as declined), `notSent` when nothing happened (no candidate answered with the Mac's key, or the gateway found the panel not running), `noAnswer` when it may have happened (no reply in time, a connection that closed or failed, or the gateway saying the panel stopped answering or did not answer), and `unexpected` for a reply the app cannot read. A reply is JSON by its media type, whatever parameters follow it. The app reads each answer and refusal by the keys it needs, as the page reads them, and ignores a key the Mac adds to one. A settings answer must carry at least one setting a device may save, or it reads as unexpected; it keeps every setting it can read and names in `unread` the ones it cannot, such as a choice a later Mac added, and the ones the Mac's version does not have, so an app and a Mac of different versions still read each other's sheet. `PanelSession.send` dials as the panel's look does, with the identity `/live` uses, and hands the exchange to `PanelSending.send` (`PanelSending.swift`), where a reply counts toward the 30 s with no reply only while the run that sent it goes on (`PanelRuns`), so one landing after a lock or the background changes nothing. `tests/test_phone_panel_requests.py` binds the two sides. `PanelRequestFixtureTests.swift` writes each request's bytes to `phone-app/Tests/Fixtures/panel-requests/` and the settings a device may save, with their types, ranges and choices, to `panel-settings.json` (`WRITE_PANEL_REQUESTS=1 swift test` writes them afresh, else the test compares). The Python test reads each body's keys, and each value the page writes as a literal, from the function in `page.html` that sends it (`tests/page_source.py`), finds each action's verb at a call site of `act`, has `sidebar.answer_keys` type each answer fixture against a question standing on its card and checks the exact keys, checks the fixtures against every route but `/live`, every verb in `VERBS` and every op in `ACCOUNT_OPS`, checks the panel port admits each request, routes it through the daemon's real route handling, with History read by `past.rows` from transcripts the test writes and the read and rename account ops answered by `AccountMeters` on a store the test writes (a Keychain or network call fails the test), and writes the daemon's answer, as the gateway's own `_reply` relays it, to `panel-answers/`, and every refusal a request of the app can meet, from the gateway's handlers and the daemon's, to `panel-refusals.json` (`WRITE_PANEL_ANSWERS=1` writes them afresh, else the test compares). The Swift tests read each answer and refusal through `read` and check the typed result. A key renamed, or a value retyped, on the page, in an answer a route builds, in a History row, in a read or rename answer, or in a refusal fails a test on one side. The add and switch answers, which reach the Keychain, are rename's, and the other effects answer with stand-ins (a context breakdown, a link, a count of removed hooks), so a change made only inside one of those fails no test.
+The app sends the panel's requests through `PanelRequest` in `phone-app/Sources/PhonePairing/PanelRequest.swift`, one function per request `page.html` sends that the authorization matrix lets a device send (`phone.ROUTES`) but `/live`, and three requests the gateway admits apart from `phone.ROUTES`. The app uses `photo` and `shot` for `POST /photo` and `shotReply` for `GET /shot`. The page sends none of the three. Of those routes, only `/live`, which `MacConnection` opens, and pairing's probe, the `GET /settings` that `PairingExchange.panelProbe` writes, reach the Mac another way. No function builds `POST /uninstall`, and `PanelSetting` (`PanelSetting.swift`) has no case for `phone_access`, `phone_networks` or the taskmaster's five settings, so the app cannot build a save naming one. Nor can the app build a request the daemon refuses or takes as a no-op: a prompt and the session id of an action, a Context read or a link are never empty, and a listener has a pid above 1 and a port from 1 to 65535, which the daemon refuses otherwise (400, or 409 for an empty session id at `/context` or `/link`); an option's number starts at 1 and ticks hold at least one option, since the daemon types nothing for either otherwise; and a save names at least one setting, each once, since a save of nothing changes no setting (the daemon still writes the sheet back). Only a failable init makes each (`PanelRequestParts.swift`, `PanelListener`). Each body is the page's own JSON: the keys `JSON.stringify` writes for the same action, a key the page leaves undefined left out, keys sorted, numbers in their shortest form; a `POST` but a photo's carries `Content-Type: application/json`. An answer to a question is a lone question's option, the option of a set's question at its index, the ticks of a multi-select question as a set, or a set's Submit, which carries only its one option. A save clamps a number outside its range to the nearer end, as the daemon's `_clean` does. The app builds a reopen only from a `PanelPastRow` that a reading of `GET /past` made, since the daemon reopens only a row of its last reading, and `GET /activity` asks for seven days, as the page does. Each request carries how long its reply may take once its connection is ready (`PanelReplyLimit`): 12 s for a route the daemon answers on its loop, 120 s for one it answers from a worker thread, 300 s for the activity report, a worker route whose cold read of seven days of logs has taken longer than 120 s, 930 s for an update, 30 s past the gateway's own 900 s bound on a forwarded request, so the app reads the gateway's 504 that the panel did not answer rather than giving up as it arrives, and 100 s for a photo, 10 s past the 60 s the gateway gives its body and the 30 s it waits for the typing; the spec gives the panel port no limit of its own, so these are the app's. The Python test writes the routes the daemon answers from a worker thread (the tuple in `Server.answer`) and the gateway's bound to `panel-reply-limits.json`, and the Swift tests check that each of those routes waits at least 120 s, every other request with a fixture 12 s (a photo has none), and an update longer than the bound. `PanelRequest.read` turns the reply into a `PanelResult` (`PanelResult.swift`): the typed answer, a `PanelRefusal` for each refusal the gateway or the daemon gives by its status and words, the generic refusals with the daemon's reason (400 as invalid, 500 as failed, and 404, 409, 415, 422 and 507 as declined), `notSent` when nothing happened (no candidate answered with the Mac's key, or the gateway found the panel not running), `noAnswer` when it may have happened (no reply in time, a connection that closed or failed, or the gateway saying the panel stopped answering or did not answer), and `unexpected` for a reply the app cannot read. A reply is JSON by its media type, whatever parameters follow it. The app reads each answer and refusal by the keys it needs, as the page reads them, and ignores a key the Mac adds to one. A settings answer must carry at least one setting a device may save, or it reads as unexpected; it keeps every setting it can read and names in `unread` the ones it cannot, such as a choice a later Mac added, and the ones the Mac's version does not have, so an app and a Mac of different versions still read each other's sheet. `PanelSession.send` dials as the panel's look does, with the identity `/live` uses, and hands the exchange to `PanelSending.send` (`PanelSending.swift`), where a reply counts toward the 30 s with no reply only while the run that sent it goes on (`PanelRuns`), so one landing after a lock or the background changes nothing. `tests/test_phone_panel_requests.py` binds the two sides. `PanelRequestFixtureTests.swift` writes each request's bytes to `phone-app/Tests/Fixtures/panel-requests/` and the settings a device may save, with their types, ranges and choices, to `panel-settings.json` (`WRITE_PANEL_REQUESTS=1 swift test` writes them afresh, else the test compares). The Python test reads each body's keys, and each value the page writes as a literal, from the function in `page.html` that sends it (`tests/page_source.py`), finds each action's verb at a call site of `act`, has `sidebar.answer_keys` type each answer fixture against a question standing on its card and checks the exact keys, checks the fixtures against every route but `/live`, every verb in `VERBS` and every op in `ACCOUNT_OPS`, checks the panel port admits each request, routes it through the daemon's real route handling, with History read by `past.rows` from transcripts the test writes and the read and rename account ops answered by `AccountMeters` on a store the test writes (a Keychain or network call fails the test), and writes the daemon's answer, as the gateway's own `_reply` relays it, to `panel-answers/`, and every refusal a request of the app can meet, from the gateway's handlers and the daemon's, to `panel-refusals.json` (`WRITE_PANEL_ANSWERS=1` writes them afresh, else the test compares). The Swift tests read each answer and refusal through `read` and check the typed result. A key renamed, or a value retyped, on the page, in an answer a route builds, in a History row, in a read or rename answer, or in a refusal fails a test on one side. The add and switch answers, which reach the Keychain, are rename's, and the other effects answer with stand-ins (a context breakdown, a link, a count of removed hooks), so a change made only inside one of those fails no test.
 
 ## Releases
 
@@ -820,9 +823,12 @@ the export compliance question.
   taken back when the session exits or goes unreported, the setting goes off or the daemon stops.
 - `tabcolour.py`: each card's tab in its cs session colour, mixed over the pane's own backgrounds, written
   through the session's own profile, put back when it no longer applies, and known by its colours after a restart.
+- `tab_panes.py`: the panes of an iTerm2 tab with those a maximized pane hides, which iTerm2 lists apart, each in its place.
 - `tabunderline.py`: at the daemon's start, puts back iTerm2's line under the selected tab through `defaults`
   where `tab-underline.json` says the panel set it to 0, unless the user changed it since, and removes the record.
 - `update.py`: checks the mirror for a newer release and takes it.
+- `taskmaster.py`: the taskmaster's judgement: which question sets qualify, the words that keep one for the owner, the model's call and its verdict, the snapshot, the record and Go back's prompt. It imports nothing from the repo.
+- `taskmaster_duty.py`: what the panel does with it: the question sets that stand, the one under way, the check before the key, the marker for the hook, and what a frame and a card say of it.
 - `links.py`: links between two cards, the one-shot hand-off, through each session's links folder.
 - `partners.py`: partner sessions: the record, each end's `partner.json`, and the tasks between them.
 - `remote.py`: Remote Control on each Claude card, from its state file.
@@ -835,7 +841,7 @@ the export compliance question.
 - `phone_qr.py`: the pairing string the app scans, the address fields it shares with the first message of a phone's `/live` (`address_fields`), and its QR image drawn by CoreImage through `osascript`.
 - `phone_watch.py`: from each reading of the tailnet and the local network, the addresses phone access listens on and what it must do: open the listeners, move them to a changed set of addresses, or close them.
 - `phone_network.py`: the local network of this Mac's Wi-Fi or Ethernet, read from configd through `scutil` as argv with its commands on stdin, within 2 s in all (`phone_network.READ_SECONDS`): the services' IPv4 state, and `scutil --nwi` for the order when two qualify, so a VPN holding the default route does not hide it; the router's IP and hardware address from the service's network signature, and this Mac's IPv4 address in its subnet, or why there is none. It runs no `arp`, which printed an empty table to a process started from Python on one Mac; and the `phone_networks` entries and the Turn on and Turn off body. Standard library only, so both processes share it.
-- `phone_terminal.py`: a terminal on a tmux pane, in a PTY owned by the pairing that opened it: the tmux the gateway runs (`TMUX_PATHS`, the daemon's order), the attach as argv at the socket of the pane's server (`-S`, from the row), never starting a server (`-N`), without `TMUX` and `TMUX_PANE`, the phone's own session, marked with the session option `@agents-sidebar-phone` and removed by its id (`kill-session -t $N`) only while no control client (`tmux -CC`) links one of its windows, since tmux announces the removal to such a client as closed windows and iTerm2 drops their tabs; every attach looks for a kept one that fits before it makes another, and the gateway looks every 5 s (`KEPT_CHECK_SECONDS`) while one remains; the gateway keeps none beside a session that shares one of its windows and has `destroy-unattached` at `keep-last` or `keep-group`, `detach-on-destroy` at anything but `on`, or other windows than the phone's, which puts it outside the tmux group, and none when the look at the open takes over a second (`END_GRACE`) or fails, since it cannot tell; only sessions without the mark count; one somebody is on stays until they leave; a moment's attach to the Mac's session after a kept one (`-E`, so that session keeps its environment) keeps tmux naming that one for the pane, at most 4 per pairing, 30 s to attach, sizes from 20 by 5 to 500 by 200, and the look for the pane every second (`PANE_CHECK_SECONDS`), since the client shows the pane's window and stays when the pane closes beside another.
+- `phone_terminal.py`: a terminal on a tmux pane, in a PTY owned by the pairing that opened it: the tmux the gateway runs (`TMUX_PATHS`, the daemon's order), the attach as argv at the socket of the pane's server (`-S`, from the row), never starting a server (`-N`), without `TMUX` and `TMUX_PANE`, the pane alone in its window while a terminal is on it (`show_alone`, a tmux zoom named in the window option `@agents-sidebar-alone`, which a `client-detached` hook on the phone's session, and the gateway's own `undo_attach` after the client has gone, undo once no attached phone's session names the pane in `@agents-sidebar-pane`; the layout from before stands in the hook itself, and in `@agents-sidebar-split` for the next terminal on that window; `@agents-sidebar-panes` lists the panes it fits, and `stay_alone` zooms again when that list changes), the phone's own session, marked with the session option `@agents-sidebar-phone` and removed by its id (`kill-session -t $N`) only while no control client (`tmux -CC`) links one of its windows, since tmux announces the removal to such a client as closed windows and iTerm2 drops their tabs; every attach looks for a kept one that fits before it makes another, and the gateway looks every 5 s (`KEPT_CHECK_SECONDS`) while one remains; the gateway keeps none beside a session that shares one of its windows and has `destroy-unattached` at `keep-last` or `keep-group`, `detach-on-destroy` at anything but `on`, or other windows than the phone's, which puts it outside the tmux group, and none when the look at the open takes over a second (`END_GRACE`) or fails, since it cannot tell; only sessions without the mark count; one somebody is on stays until they leave; a moment's attach to the Mac's session after a kept one (`-E`, so that session keeps its environment) keeps tmux naming that one for the pane, at most 4 per pairing, 30 s to attach, sizes from 20 by 5 to 500 by 200, and `Terminal.look`, every second (`PANE_CHECK_SECONDS`), which reads the pane the phone's own client is on (`list-clients`, by its pid), since the client shows the pane's window and stays there when the pane closes beside another, or somebody picks another: either ends the terminal. Until that look the phone's keys go to the other pane. `attach_argv` sets `detach-on-destroy` to `on` on the phone's session, so its client leaves when that session ends rather than going to another one. `undo_attach` takes the session's options, its hook and the zoom away once the client has gone; tmux runs it as the session's `client-detached` hook, and the gateway runs it again. tmux also runs that hook, in the session used last, when a command detaches any other client, so it first checks that the phone's client has gone. It knows that client by its pid and a random number of the terminal's, which the session option `@agents-sidebar-client` holds (`phone_client`), never by its terminal device: a device is soon given to another terminal, the person's own included. After a gateway that died while its client was in another session, the hook and the options stay on the kept session: the zoom stays for the person to end, and a later detach that runs the hook can set the split's sizes back once.
 - `phone_identity.py`: this Mac's phone identity: its private key and certificate, their file modes, the public-key pin, and Reset's new pair.
 - `tailscale_cli.py`: one read of `tailscale status --json`, with the gateway's environment kept, failures reported from the output and a read with no answer (a timeout, a command that could not run) told apart from an answer that holds no status, and Tailscale's download page opened in the browser.
 - `phone_link.py`: the link between the daemon and the phone gateway: its 0700 folder and the socket and lock paths in it, the protocol number, the peer's user id and pid, and each binder's lock. Standard library only, so both processes can share it.
@@ -846,6 +852,10 @@ the export compliance question.
 - `phone_runtime.py`: phone access as the gateway runs it: the `phone_access` setting read from the settings file, the records lock held from start to stop, the address watch, the phone sessions kept on each tmux server, which outlast an Off and a change of addresses, Reset, the Settings row and its revision, and the page's phone routes as `gateway.sock` answers them.
 - `phone_records.py`: the paired phones on disk: each record's certificate and hash, the records file's atomic write, and the lock that makes one gateway their owner.
 - `phone_pairing.py`: pairing a phone: the window and its code, the states from pending to paired, Allow's records write, Forget, suspension and stopping, the leases each of those shuts, the writer that saves each change in order, the ports' hooks for window and pairing changes, and the check every phone effect passes before it runs.
+- `mac_presence.py`: whether the owner is away: the screen lock and the seconds since the last hardware input, through `ctypes`. A read that fails counts as at the Mac. A phone's notifications and the taskmaster both ask it.
+- `phone_push.py`: the daemon's standing notices: one per blocked conversation, its buttons, when it is due, and which notice a phone's answer names.
+- `phone_push_records.py`: the devices registered for notifications, on disk, one record per pairing.
+- `phone_push_sender.py`: one notice handed to `agents-push` for every registered device, grouped by APNs environment, with the provider token kept in memory.
 - `agents-sidebar`: the command scripts use to list agents and wait on one;
   standard library only, and it runs on the Python 3.9 macOS ships.
 - `plugin/`: the state hook (`hooks/hooks.json`, `hooks-handlers/`) and
@@ -870,6 +880,7 @@ the export compliance question.
 - `codex-sandbox.py`: lets Codex write the task note, in its `config.toml`.
 - `omp-extension.sh`: writes omp's extension into omp's agent directory, and
   takes it out.
+- `install-push-key.sh`: copies an APNs key into `~/.config/agents-sidebar/push` and records its environment and team.
 - `release.sh`: cuts a release to the public mirror.
 - `phone-builds.sh`: publishes main's public tree to the mirror's `phone-builds`
   branch for Xcode Cloud, with no release.
@@ -877,8 +888,9 @@ the export compliance question.
   commit, sourced by `release.sh` and `phone-builds.sh`.
 - `phone-app/ci_scripts/ci_post_clone.sh`: what Xcode Cloud runs after its clone:
   the build plugin's default and `Local.xcconfig`'s signing team and version.
-- `assets/`: the README figures and their scripts, and the notifier's source
-  (`notifier.swift`) and icon.
+- `assets/`: the README figures and their scripts, the notifier's source
+  (`notifier.swift`) and icon, and `agents-push.swift`, which seals a notice
+  for each phone and posts it to APNs.
 - `tests/`: the test suite; `tests/live/` holds manual scripts that are not
   collected: most drive a real iTerm2, and `codex_task_tools_check.py` drives
   the installed Codex.
@@ -1116,12 +1128,230 @@ rebuild carries on alone.
 A session whose working directory or job iTerm2 can't report shows `?` instead
 of a guess.
 
+## The taskmaster
+
+What it does for the owner is in [usage.md](usage.md#taskmaster). In the code,
+`taskmaster.py` judges and `taskmaster_duty.py` acts. The `Bridge` makes one
+`Duty`, and each rebuild calls `Duty.step` before its frame goes out. That reads
+the question sets off the cards, writes what the frame says of the taskmaster and
+takes up one set when one is due. The key goes through `Bridge.act`, as a card button's does.
+
+### The question as asked
+
+The hook clips a question for the card, and a clipped label can lose the
+"(Recommended)" at its end. For Claude Code's `AskUserQuestion` it also files a
+second copy, `whole`, beside the clipped one in the `asks` of the session's
+record: the `questions`, the `transcript` path, the `cwd`, the id of the `tool`
+call, the `agent` id when a subagent asks, and `at`, when the gate opened. It
+files that with the taskmaster on or off, and leaves it out of what it
+publishes. `gate_of` reads it back. It refuses one whose tool call the record
+does not know as an `AskUserQuestion`, since the agent would take an answer
+marked under another call for the owner's.
+
+### A set's stages
+
+`Duty.sets` holds a `QuestionSet` for each question set that stands in a local
+Claude Code session, by the id its hook gave it. One that a newer prompt covers on
+its card stays as long as the hook still files it (`Duty.stands`), so it keeps its
+verdict. `qualify` refuses a set of two or more questions as `set`: no event says which
+of them the owner answered in the terminal, and the card's keys start at the first.
+One set is under way at a time, the one that
+has waited longest.
+
+| Stage | What it means |
+|---|---|
+| `WAITING` | It stands on the card, not judged |
+| `DECIDING` | The model has the case; the frame's `deciding` names the pane |
+| `JUDGED` | The verdict is in and allows the answer. It stays while the set stands, so an owner who came back costs no second call |
+| `SET_ASIDE` | Answered or left to the owner, not looked at again |
+
+`take_up` reads the hook's record, checks the wait against the gate's own `at`
+and asks `mac_presence` last. A subagent's set, and one whose tool call has a line
+in the panel's record other than `later`, go straight to `SET_ASIDE`, so a daemon that
+restarts does not judge that one again. `decide` then goes in this order: the check
+that also runs before the key, the prompt box, `qualify`, the click the card would
+need, the words, the transcript's `context`, `ask` and `settle`, the check again, the
+snapshot, the key. A `Left` anywhere is the reason the set stays the owner's, and
+`Duty.leave` puts its `code` and words into the record. `back`, `prompt` and `hidden`
+(`PUT_OFF`) leave the set where it stands while no key is in, the last two for
+`LATER_SECONDS` at least. They and `gone` write a line only once the record has the
+one that announces the key, and the three then write `later`. Any other exception before the key is `failed`. One
+after it, or a record the panel cannot write, sets the set aside with a line in
+`daemon.log`, and the panel goes on without it.
+
+### The check before the key
+
+`Duty.answer` calls `act` with a `Hand` for the asker. `_answer_now` hands
+`Hand.check` to `type_keys` as `before_write`, which runs right before the stroke, and
+a `Left` it raises keeps it out. It asks whether the switch is still
+on, the folder is not left to the owner, the owner is still away or
+`taskmaster_wait` is 0 (`Duty.may_answer`, which `take_up` asks too), fewer than
+`IN_A_ROW` answers stand since they last acted, the hook still files this set
+(`Duty.stands`) with no other call in its `gates`, the transcript holds no answer to
+it, and the card shows it. A card is as old as the last frame, so only the hook and
+the transcript can say `gone`; a card that shows something else says `hidden`. A digit that picks an option also
+says Yes to a permission prompt, and nothing says which prompt has the keys.
+`Hand.typed` says whether a key may be in the pane, one that iTerm2 has not
+answered for included.
+
+Once the key is in, `Duty.reply` waits up to `CLOSE_SECONDS` for the transcript to
+show the tool call's `answers`. They must equal the recommended label: the hook's
+state would only say that the question closed, which Esc, the session's end and the
+owner's own pick do too. Other answers leave the set as `gone`, and none
+in time as `unanswered`, with `partial` in its marker. `Duty.settled` looks again at each
+`typing` line but the one of the set under way, whenever a card or the check reads the
+record. It writes `answered` for one that got the typed option within `CLOSE_SECONDS`,
+by the transcript's own time, so a daemon that stopped after the key loses no answer.
+One that comes later is the owner's, by the owner's ruling (2026-12-27): nothing says
+whose key gave the answer. The line's `transcript` finds the conversation when a card has no path.
+
+`OwnerActs` knows when the owner last acted. It reads the transcript once, then
+only what it gained. A prompt counts when its `origin` is `human`, or, with no
+`origin`, when its `promptSource` is `typed` or `queued`, so a background task that
+wakes the session does not. An answered question set counts when the record has
+no `answered` line under its tool call.
+
+Nobody watches the prompt box here, so `check_box` leaves a set whose box the
+mod does not report (`links.draft_state` says `unknown`), where a click from the
+owner would go in. It asks at the start and again right before the key. For a
+box that holds text, the answer path itself refuses, as `draft`.
+
+### The marker
+
+The agent hears from the hook who answered. The hook reads that from a file the
+panel puts in the session's links folder, `taskmaster-<tool call id>.json`. It
+holds the `state`, the `answers` as question and label, `sure` and `at`.
+
+| `state` | The panel writes it | `taskmaster_note` in the hook |
+|---|---|---|
+| `typing` | Before the key | Looks again for up to 2 s (`TYPING_SECONDS`), since the hook can run before iTerm2 confirms the key |
+| `typed` | Once the key is in, or iTerm2 has not confirmed it in time | Names the taskmaster, when the `answers` equal the ones the tool returned and `at` is at most 30 s old (`TYPED_SECONDS`) |
+| `partial` | When the typing broke off, or no answer came of the key | Says the panel cannot tell who answered |
+| No file | It takes the marker back when no key went in | Says nothing: the answer is the owner's |
+
+A marker it cannot read, one that still says `typing` after the 2 s, or a `typed` one
+that is older also gets the words that it cannot tell. The note goes out on `PostToolUse` as
+`additionalContext`, after the task line's, and the hook deletes the marker, so
+the agent hears it once. A question dismissed with Esc runs no hook. `Duty.sweep`
+takes those markers back at the session's next set that comes due, once they are
+60 s old (`MARKER_SECONDS`).
+
+### The model's call
+
+`ask` runs `~/.local/bin/claude -p` once per question, in an empty temporary
+folder and a process group of its own, which it kills after 60 s. The flags turn
+off tools, MCP servers, hooks, settings and the saved session, and the
+environment holds `MODEL_ENV` alone. The instructions are the system prompt and
+the case is JSON on stdin, so nothing from the case becomes an argument or an
+instruction. `read_reply` takes one JSON object with the fields of `Verdict`, no
+more and no fewer. `settle` then leaves the question for, in this order, a word in
+the label, another pick, the model's own `leave`, an effect that is the owner's, a
+merge without passed tests and too little sureness.
+
+### The snapshot
+
+`take_snapshot` gives all its git commands 60 s together, and builds the commit
+through an index of its own, a copy of the repository's. The copy keeps the
+index's time, which git compares with a file's to find an edit of the same size.
+What it sets, and why:
+
+- It drops the daemon's `GIT_*` variables and shuts out the global and system
+  config, so no filter or signing set there runs. Before that, it reads the
+  `core.excludesFile` in force and passes it on, so the owner's own ignore list
+  still counts.
+- `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.splitIndex=false`,
+  `commit.gpgSign=false`: git starts no program of the owner's, and the index
+  stays one file. Git 2.54 also runs the hooks a configuration names, whatever
+  the path says, so `_disable_programs` turns each `hook.<name>` and
+  `filter.<name>` off by its name, through `GIT_CONFIG_COUNT`, since a name can
+  hold a `=`.
+- A submodule brings a configuration of its own, and `git status` and `git add` go
+  into a dirty one. That would start its filters, so `check_size` passes `--ignore-submodules=dirty`, `git add`
+  leaves the submodules out, and `update-index` then reads just the commit each has
+  checked out.
+- `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0`: no lock
+  on the agent's index, no fetch, no question.
+- `core.autocrlf=false` and `--attr-source` with the empty tree, so git reads no
+  `.gitattributes`: a changed or untracked file goes in byte for byte, and no
+  clean filter runs. `core.attributesFile=/dev/null` covers the owner's own file.
+  Git still reads `.git/info/attributes`, so a text conversion there applies.
+- `update-index --no-assume-unchanged` in the copied index, so edits git was told
+  to overlook are saved. `skip-worktree` stays: such a file can be absent on
+  purpose.
+- A file git calls unchanged stays as the index has it: with LF where git
+  normalizes its CRLF line ends, and as its pointer for a Git LFS file. Reading
+  those again would store every LFS file in full.
+
+A folder its repository ignores is refused first, since the commit would hold
+nothing of it, but never the top folder, which git does not ignore whatever the rules say. `check_size` adds up the files `git status` lists and refuses over 200 MB
+(`MAX_BYTES`). The commit's parent is `HEAD`. When `HEAD` or the branch moves
+meanwhile, there is no snapshot. The ref's name starts with two times, so
+sorting by name sorts by age, and the ones past the newest 50 go.
+
+### The record
+
+`Record` appends one `Entry` per decision to `taskmaster.jsonl`:
+
+| Field | What it holds |
+|---|---|
+| `id`, `session`, `at` | The tool call that asked, its conversation, and the time of the line |
+| `outcome` | `typing` right before the key, then `answered` or `left` |
+| `questions` | One object per question: `question`, then `option` once the set qualified, then `sure`, `effect` and `reason` once the model judged it |
+| `snapshot` | `ref`, `commit`, `root`, `branch`, `head`, `main` and `main_at`, or null |
+| `code`, `reason` | Why the set stays the owner's, or null |
+| `transcript` | The path of the conversation's transcript, for a card that comes without one |
+| `folder` | The folder of the card that asked, or null on a line written without it |
+
+`Entry` refuses a `typing` or `answered` line without a snapshot and a full verdict
+for each question. `entries` gives the last line of each `id`. A record the panel
+cannot write stops the answer at `typing`, and a panel that died around the
+key finds that line and does not type it again. A line is one append under a lock, into a 0600 file that must not be a
+link. A line cut short spoils only itself: the next one starts on a line of its
+own, and `entries` skips what it cannot read and the log says how many. The
+answers in a row, the sets already judged and the card's line all come from this
+file. `recent` reads the same lines across conversations, newest first, for the
+activity view.
+
+### On the page and over the wire
+
+Each frame carries `taskmaster`: `on`, `wait` in minutes and `deciding`, a pane
+or null. A row with answers since the owner's last prompt carries
+`taskmaster.answers`, and one in a folder the owner keeps carries
+`taskmaster_left`. A paired phone gets the same frames, and the app shows none of
+it.
+
+`GET /taskmaster` answers what the icon's right-click lists, from `Duty.activity`:
+`days`, `unread` (lines it could not read) and `sessions`, one per folder with
+`folder`, `pane` (a card open there, or null) and `decisions`. A decision has the
+record's `id`, `at`, `outcome`, `code`, `reason` and `questions`, and a `pane` only
+where Go back still works. It leaves out the set under way. A line without a folder
+goes by its open card, then by its snapshot's `root`. A read that fails is a 500.
+The page reads it when the view opens, and at most every 5 seconds with a frame
+until the view closes.
+
+`placeWatcher` in `page.html` puts the figure on a card after each paint. Its box,
+`#tm-watch`, is a child of `#groups` that `morph` leaves alone, as high as the first
+card lacks room over it. It turns on `mousemove`, once a frame at most. `blink`
+runs on a 5-second timer and starts one short animation, except on a hidden page, with
+the figure out of the list's view or while the taskmaster decides. Measured in WebKit on
+2026-12-28, that takes 0.5% of a core; as an endless CSS animation it took 3%.
+
+`/taskmaster` is the page's alone, `GET` and `POST`; a phone gets a 403. `{"op": "leave",
+"session": "<pane id>", "on": true}` puts the card's folder on `taskmaster_left`
+in the settings file, or takes it off with `false`. `{"op": "go_back", "session":
+"<pane id>", "id": "<tool call id>"}` types `taskmaster.go_back`'s words as a
+`prompt`. A session that has gone or an answer it did not get is a 409, and a
+prompt the session refuses answers as `POST /action` does. Neither act runs
+through `Sidebar._effect`, since no phone gets that far. The four settings in the
+sheet go through `POST /settings`.
+
 ## What the panel keeps on disk
 
 - `~/.claude/agents-sidebar-subagents/<session id>`: the hook's record for
   each session, with its `.lock` and, for a large state, its `.published` file.
   A record also keeps the error and time of the session's last `StopFailure`
-  (`stop_failure`). `agents-sidebar-subagents` is mode 0700.
+  (`stop_failure`), and an open Claude Code question whole, for the taskmaster.
+  `agents-sidebar-subagents` is mode 0700.
 - `~/.claude/agents-sidebar-tasks/`, mode 0700: each session's task note.
 - `~/.claude/agents-sidebar-status/`, mode 0700: the statusline payloads and lines,
   `original-statusline`, `daemon.log`, `partners.json`, `activity.json`, the
@@ -1131,7 +1361,8 @@ of a guess.
   closed, while the panel offers them. The daemon renames either file it cannot
   read whole with a `.bad` suffix.
 - `~/.claude/agents-sidebar-links/<session id>/` holds each session's link,
-  partner and camera files. The mod rewrites `ready` there each second, and
+  partner and camera files, and for a moment `taskmaster-<tool call id>.json`, how
+  far the taskmaster's keys got ([The marker](#the-marker)). The mod rewrites `ready` there each second, and
   `checks-sends` while ctrl+x enter reaches `chat:queueSubmit`, each holding
   the session id. `draft.json` and `photo-box.json` say whether the prompt box
   holds unsent text or phone photos alone. `send.json` holds the checked prompt
@@ -1142,12 +1373,21 @@ of a guess.
   `shot-<stem>.json` holds its name, turn, marks, reply and whether the mod
   cut the text. The stem is the filename without `.jpg`. The mod cuts the
   reply at 16,000 code points or sooner to fit the file in 68,096 bytes.
-- `~/.claude/agents-sidebar-settings.json`, mode 0600: the panel's settings, `phone_networks` among them: each local network the owner turned on for mobile access, by its router's hardware and IP address, with the time the owner turned it on. `install.sh` sets this file to 0600 and the subagents, tasks and status folders to 0700 when each is yours and not a link.
+- `~/.claude/agents-sidebar-settings.json`, mode 0600: the panel's settings, `phone_networks` among them: each local network the owner turned on for mobile access, by its router's hardware and IP address, with the time the owner turned it on; and `taskmaster_left`, the folders whose questions the taskmaster leaves alone. `install.sh` sets this file to 0600 and the subagents, tasks and status folders to 0700 when each is yours and not a link.
 - `~/.config/agents-sidebar/accounts.json`: the accounts the panel knows.
 - `~/.config/agents-sidebar/phones.json` and `phones.lock`: the paired phones, and the lock the phone gateway holds for its whole run.
 - `~/.config/agents-sidebar/phone-identity/`: this Mac's phone key and certificate.
+- `~/.config/agents-sidebar/phone-push.json`, mode 0600: for each device registered for notifications, its APNs token, answer certificate and sealing key, and the random key of the collapse ids.
+- `~/.config/agents-sidebar/push/`, mode 0700: the APNs keys `install-push-key.sh` copied, and `keys.json`, which names each one's environment, key id and team id.
+- `~/.local/share/agents-sidebar/agents-push`: the notification sender `install.sh` compiles, with the sha256 of its source beside it.
 - `~/.local/share/agents-sidebar/endpoint.json`: the running daemon's port,
   token and pid, for `agents-sidebar`.
+- `~/.local/share/agents-sidebar/taskmaster.jsonl`, mode 0600: what the
+  taskmaster answered and what it left, a line each, with the questions and the
+  model's reasons ([The record](#the-record)). Nothing trims it, and
+  `uninstall.sh` removes it.
+- `refs/agents-sidebar/taskmaster/` in each project's own repository: the
+  taskmaster's snapshots, the newest 50. `uninstall.sh` leaves them.
 - `~/Library/Application Support/agents-sidebar/phone-photos/` holds photos from
   **Send photo** and the terminal. `~/Library/Application Support/agents-sidebar/phone-shots/`
   holds camera shots. Each is a 0600 file of 20 letters and `.jpg` that the gateway
@@ -1259,6 +1499,25 @@ In `phone-app/UITests/` the camera uses the same Simulator and pairing steps as 
 An iPhone's encoder may write otherwise than this Mac's; the spec's check 5
 is to measure it on an iPhone and has not run yet.
 
+The taskmaster's tests need no model and no iTerm2: a script stands in for
+`claude`, and git runs on repositories the tests make. Run the ones for what you
+change:
+
+| Change | Tests |
+|---|---|
+| `taskmaster.py` | `tests/test_taskmaster.py`, then the duty tests |
+| `taskmaster_duty.py`, or `type_keys` and `_answer_now` in `sidebar.py` | `tests/test_taskmaster_duty.py`, which takes a question through a real rebuild to the pane's keys, the marker and the record; then `tests/live/taskmaster_check.py`, by hand |
+| `whole` or `taskmaster_note` in the hook | `tests/test_emit_state.py`, then the duty tests |
+| The icon, the settings card, the card's line or the menu item | `tests/test_page_taskmaster.py`, `tests/test_page_card_style.py` and `tests/test_page_motion_cost.py` |
+| The activity view or the figure on the list | `tests/test_page_taskmaster_activity.py` and `tests/test_page_taskmaster_watcher.py`, which need WebKit, then `tests/test_page_in_place.py` |
+| A setting or `/taskmaster` | `tests/test_settings.py`, `tests/test_lease_listener.py` and `tests/test_phone_panel_requests.py` |
+| What a frame carries | `tests/test_frame_between_rebuilds.py` and `tests/test_rebuild.py`, which holds `daemon-frame.json` to it |
+| Where the record lies | `tests/test_uninstall.py` |
+
+None of them asks a real model. The design lists the
+[checks before it ships](superpowers/specs/2026-12-27-taskmaster-design.md#checks-before-it-ships)
+that do.
+
 The phone app's package tests run with `swift test` in `phone-app/`. A few of
 them run the Mac's own Python code (`MacSide` in
 `phone-app/Tests/PhonePairingTests/MacSide.swift`) under the interpreter that
@@ -1267,7 +1526,7 @@ those tests fail and say to set it. `WRITE_PANEL_REQUESTS=1 swift test` writes t
 fixtures, and `WRITE_PANEL_ANSWERS=1` on `tests/test_phone_panel_requests.py` writes the
 answers and refusals the Swift tests read; write the requests first.
 
-Six UI test classes in `phone-app/UITests/` reach what the package tests cannot. `PanelActionUITests` is the send path end to end, and `phone-app/UITests/panel_actions_e2e.py <derived data> <log folder>` runs it, run directly under the gateway's Python 3.12 (it imports pytest only for its `MonkeyPatch`), after `xcodebuild build-for-testing` into `<derived data>` with signing on (a build with `CODE_SIGNING_ALLOWED=NO` has no keychain entitlement, so pairing fails with -34018). The driver first creates and boots one Simulator (`simctl bootstatus -b`) and waits until every 15 s sample of this Mac's 1-minute load has read under 20 for a minute: a fresh iOS 27 Simulator's boot holds the load in the hundreds for minutes, and pairing and the gateway's reads time out under it. A load that has not settled 25 minutes after the boot fails the run with its last reading, before anything listens. Only then does it run the daemon's page server and link in its own process over stand-in iTerm2 panes and stand-ins for the effects past each route (accounts, update, statusline, tab status, context, link, untie, review, GitHub, History, ports and activity), serve a copy of `daemon-frame.json` with the cards those requests need added in memory, and start the real gateway at this Mac's LAN address with a Tailscale stand-in that names it. It answers the test's steps through files in a folder it makes and names to the test in `TEST_RUNNER_E2E_STEPS`: the pairing link once the app can take it, every stored account made inactive so Limits offers Add, then the daemon's end of the link down and up, once for a held Update and once for Rebuild. It adds a photo to the Simulator's library once the load settles (`simctl addmedia`): `phone-app/Tests/Fixtures/photos/baseline.jpg` with an Exif block that dates it July 15, 2031, a date no photo the Simulator ships with has, so the test finds it in the picker by its label, and puts it at 45 30' N. The gateway runs with the photo folder under its spare home, and the daemon's `Bridge.type_photo` types into the stand-in panes, whose `user.claudeState` reads each card's state. It allows the pairing number the test prints, and at the end checks every request the daemon received with its body and status, the keys each answer typed into the stand-in panes (among them the api card's photo, one stroke `@"<folder>/<name>.jpg" ` whose file passes `check_jpeg`, holds no Exif and is still 96 by 64), what each route asked of its stand-in, the two rebuilds and the saved settings; the test checks each toast's words. The log folder keeps each listener's start and stop with its time and address and the Simulator's boot and the load settling (`listeners.log`), the 1-, 5- and 15-minute load every 15 s from the start (`load.log`), what reached the daemon (`reached.json`), the xcodebuild, daemon, gateway and row logs, and the screen and element tree of a wait that timed out; the Simulator and the spare home go at the end. `TerminalUITests` is the terminal end to end, and `phone-app/UITests/terminal_e2e.py <derived data> <log folder> <screenshot folder>` runs it on the same machinery (one Simulator, the load wait, the daemon in its own process, the real gateway and the pairing), with a tmux server of its own, under its own `-L` name and a `TMUX_TMPDIR` of its own, whose first pane prints each read of its input in hex and turns bracketed paste on (`ESC [ ? 2004 h`) or off when the driver signals it. The test opens the terminal on that pane, taps Shift-Tab, sends `hello world` from the composer, then sends the two lines `one` and `two` once with the pane's bracketed paste on and once with it off, then a photo from the composer's camera, waiting for the line above the keys to read `Photo typed, not sent: the Mac could not check the prompt` (no mod runs in the driver) with the terminal still open; the driver checks that photo's one stroke went to the card's stand-in iTerm2 pane, never to the tmux pane, and reads the pane's history with `capture-pane` and checks it read exactly `1b5b5a`, then `68656c6c6f20776f726c640d`, then `1b5b3230307e` `6f6e650d74776f` `1b5b3230317e` `0d` (the lines inside the paste's brackets and one Enter after them), then `6f6e650d74776f0d` (tmux took the brackets away, so each break and the end is an Enter), that the tmux client takes the size the view asked for, which the test reads from the terminal's accessibility value (its label is "Terminal"), and that leaving ends the client within 25 s, under the 35 s a silent phone gets. The test then opens the terminal of a shell's card, listed under `SESSIONS` on the server's second pane, and checks that its composer has no camera. It shoots the view light and dark into the screenshot folder, keeps the pane's last screen (`pane.txt`) with the other logs, and kills its tmux server through its socket at the end. The panel, terminal and camera drivers end through `taken_down` in `panel_actions_e2e.py`: it stops the gateway first, so nothing listens at the LAN address while the rest goes, then takes each other step (the Simulator, the daemon's link and page server, the driver's own, the folders) whatever the one before it did, and raises the steps that failed together at the end, each by its name (`e2e_teardown.py`, checked by `tests/test_e2e_teardown.py`). The Simulator's boot runs as commands of the driver's own task, so a Ctrl-C during the boot ends it before the teardown deletes the Simulator. `ActionsCapture` needs no Mac: it shoots every tray, hold, toast and settings state through the simulator-only `CAPTURE_*` launch keys, and fails when a control takes a tap across less than 44 pt. Use 46 pt targets in sheets because iOS 27 scales a 402 pt sheet to 386 pt on iPhone 17 Pro, leaving 44.2 pt on screen. Set `TEST_RUNNER_CAPTURE_OUT` to the folder for the shots, `TEST_RUNNER_CAPTURE_DEVICE` to `iphone` or `ipad`, `TEST_RUNNER_CAPTURE_SCHEME` to `light` or `dark`, `TEST_RUNNER_CAPTURE_AX=1` for Accessibility L, and `TEST_RUNNER_CAPTURE_ONLY` to a comma list of states, or leave it empty for all. `PanelCapture` needs no Mac either: it shoots every screen of the app, pairing's and the panel's, from the fixture frame `PanelFixture.json` with the same keys but `TEST_RUNNER_CAPTURE_AX`, writes the accessibility labels of four of those screens beside their shots, and checks what most screens should show, the elements `PairingUITests` reaches for among them. In debug Simulator builds, `-panelStops` lets the tests walk the key window’s accessibility elements and check that the named card appears without its hidden opener. Never infer VoiceOver stops from XCUITest’s tree, which can include controls hidden from VoiceOver. `PairingUITests` needs a live Mac: it pairs from the link in `TEST_RUNNER_PAIRING_LINK`, printing the pairing number for whoever allows the request on the Mac, waits for a card on the panel and shoots it in portrait and landscape. The omp extension's own tests run with
+Seven UI test classes in `phone-app/UITests/` reach what the package tests cannot. `PanelActionUITests` is the send path end to end, and `phone-app/UITests/panel_actions_e2e.py <derived data> <log folder>` runs it, run directly under the gateway's Python 3.12 (it imports pytest only for its `MonkeyPatch`), after `xcodebuild build-for-testing` into `<derived data>` with signing on (a build with `CODE_SIGNING_ALLOWED=NO` has no keychain entitlement, so pairing fails with -34018). The driver first creates and boots one Simulator (`simctl bootstatus -b`) and waits until every 15 s sample of this Mac's 1-minute load has read under 20 for a minute: a fresh iOS 27 Simulator's boot holds the load in the hundreds for minutes, and pairing and the gateway's reads time out under it. A load that has not settled 25 minutes after the boot fails the run with its last reading, before anything listens. Only then does it run the daemon's page server and link in its own process over stand-in iTerm2 panes and stand-ins for the effects past each route (accounts, update, statusline, tab status, context, link, untie, review, GitHub, History, ports and activity), serve a copy of `daemon-frame.json` with the cards those requests need added in memory, and start the real gateway at this Mac's LAN address with a Tailscale stand-in that names it. It answers the test's steps through files in a folder it makes and names to the test in `TEST_RUNNER_E2E_STEPS`: the pairing link once the app can take it, every stored account made inactive so Limits offers Add, then the daemon's end of the link down and up, once for a held Update and once for Rebuild. It adds a photo to the Simulator's library once the load settles (`simctl addmedia`): `phone-app/Tests/Fixtures/photos/baseline.jpg` with an Exif block that dates it July 15, 2031, a date no photo the Simulator ships with has, so the test finds it in the picker by its label, and puts it at 45 30' N. The gateway runs with the photo folder under its spare home, and the daemon's `Bridge.type_photo` types into the stand-in panes, whose `user.claudeState` reads each card's state. It allows the pairing number the test prints, and at the end checks every request the daemon received with its body and status, the keys each answer typed into the stand-in panes (among them the api card's photo, one stroke `@"<folder>/<name>.jpg" ` whose file passes `check_jpeg`, holds no Exif and is still 96 by 64), what each route asked of its stand-in, the two rebuilds and the saved settings; the test checks each toast's words. The log folder keeps each listener's start and stop with its time and address and the Simulator's boot and the load settling (`listeners.log`), the 1-, 5- and 15-minute load every 15 s from the start (`load.log`), what reached the daemon (`reached.json`), the xcodebuild, daemon, gateway and row logs, and the screen and element tree of a wait that timed out; the Simulator and the spare home go at the end. `TerminalUITests` is the terminal end to end, and `phone-app/UITests/terminal_e2e.py <derived data> <log folder> <screenshot folder>` runs it on the same machinery (one Simulator, the load wait, the daemon in its own process, the real gateway and the pairing), with a tmux server of its own, under its own `-L` name and a `TMUX_TMPDIR` of its own, whose first pane prints each read of its input in hex and turns bracketed paste on (`ESC [ ? 2004 h`) or off when the driver signals it. The test opens the terminal on that pane, taps Shift-Tab, sends `hello world` from the composer, then sends the two lines `one` and `two` once with the pane's bracketed paste on and once with it off, then a photo from the composer's camera, waiting for the line above the keys to read `Photo typed, not sent: the Mac could not check the prompt` (no mod runs in the driver) with the terminal still open, then steps to the shell's pane and back with **next**, reading the title and the camera on each; the driver checks that photo's one stroke went to the card's stand-in iTerm2 pane, never to the tmux pane, and reads the pane's history with `capture-pane` and checks it read exactly `1b5b5a`, then `68656c6c6f20776f726c640d`, then `1b5b3230307e` `6f6e650d74776f` `1b5b3230317e` `0d` (the lines inside the paste's brackets and one Enter after them), then `6f6e650d74776f0d` (tmux took the brackets away, so each break and the end is an Enter), that the tmux client takes the size the view asked for, which the test reads from the terminal's accessibility value (its label is "Terminal"), and that leaving ends the client within 25 s, under the 35 s a silent phone gets. The test then opens the terminal of a shell's card, listed under `SESSIONS` on the server's second pane, and checks that its composer has no camera. It shoots the view light and dark into the screenshot folder, keeps the pane's last screen (`pane.txt`) with the other logs, and kills its tmux server through its socket at the end. `NoticeUITests` answers a phone notification end to end, and `phone-app/UITests/notice_e2e.py <derived data> <log folder> <exchange folder>` runs it on the same machinery. Three sessions ask in turn while the driver says that nobody is at the Mac: a question whose option the test taps, a permission it answers with the app closed, and a question that ends before the test taps its button. Each goes out through the real gateway and Apple's sandbox, so a run sends three pushes. The driver checks what each notification shows, the one key each answer types, that the late one types nothing and says so on the phone, and that the notification extension reaches the sealing key and nothing else in the Keychain. The run needs a sandbox push key, which can stay on another Mac: start `phone-app/UITests/notice_relay.py <ssh host> <exchange folder there> <most pushes> <key .p8> <xcconfig>` there first. It builds `agents-push`, sends what the runs hand over through the exchange folder, and keeps the key and the signed token to itself. It signs a token with the first push and a new one after 40 minutes. It serves every run until you remove its exchange folder or 3 hours have passed, and refuses any push past the number you gave. The panel, terminal, camera and notice drivers end through `taken_down` in `panel_actions_e2e.py`: it stops the gateway first, so nothing listens at the LAN address while the rest goes, then takes each other step (the Simulator, the daemon's link and page server, the driver's own, the folders) whatever the one before it did, and raises the steps that failed together at the end, each by its name (`e2e_teardown.py`, checked by `tests/test_e2e_teardown.py`). The Simulator's boot runs as commands of the driver's own task, so a Ctrl-C during the boot ends it before the teardown deletes the Simulator. `ActionsCapture` needs no Mac: it shoots every tray, hold, toast and settings state through the simulator-only `CAPTURE_*` launch keys, and fails when a control takes a tap across less than 44 pt. Use 46 pt targets in sheets because iOS 27 scales a 402 pt sheet to 386 pt on iPhone 17 Pro, leaving 44.2 pt on screen. Set `TEST_RUNNER_CAPTURE_OUT` to the folder for the shots, `TEST_RUNNER_CAPTURE_DEVICE` to `iphone` or `ipad`, `TEST_RUNNER_CAPTURE_SCHEME` to `light` or `dark`, `TEST_RUNNER_CAPTURE_AX=1` for Accessibility L, and `TEST_RUNNER_CAPTURE_ONLY` to a comma list of states, or leave it empty for all. `PanelCapture` needs no Mac either: it shoots every screen of the app, pairing's and the panel's, from the fixture frame `PanelFixture.json` with the same keys but `TEST_RUNNER_CAPTURE_AX`, writes the accessibility labels of four of those screens beside their shots, and checks what most screens should show, the elements `PairingUITests` reaches for among them. In debug Simulator builds, `-panelStops` lets the tests walk the key window’s accessibility elements and check that the named card appears without its hidden opener. Never infer VoiceOver stops from XCUITest’s tree, which can include controls hidden from VoiceOver. `PairingUITests` needs a live Mac: it pairs from the link in `TEST_RUNNER_PAIRING_LINK`, printing the pairing number for whoever allows the request on the Mac, waits for a card on the panel and shoots it in portrait and landscape. The omp extension's own tests run with
 `bun test` in `plugin/omp/`; `tests/test_omp_extension.py` runs them as part
 of the suite, and skips only on a machine without bun.
 `tests/test_link_mod.py` runs the mod's kit tests with `claude plugin test`
@@ -1387,8 +1646,13 @@ file is and names it by its identity, so a real offer is never overwritten or re
 windows whose ids
 the restore answer names, leaves any other new window open and prints it, and exits non-zero when a check
 fails. `tests/live/phone_terminal_tabs_check.py` needs no daemon: it attaches iTerm2 to a scratch tmux
-server with `-CC`, opens and ends a phone's terminal on two of its panes, and exits 1 when a tab went or a
-tab picked afterwards did not get its window's size back. Pytest collects none of these scripts.
+server with `-CC`, opens and ends a phone's terminal on two of its panes and on the pane of a split iTerm2 has not picked, has iTerm2 detach under a phone, and exits
+1 when a tab went, when the phone's pane was not alone in its tab, when iTerm2 took that pick back, when iTerm2's detach took the phone's pane or its zoom away, or when a tab picked afterwards did not get its window's size and
+split back. `tests/live/taskmaster_check.py <folder>` needs no iTerm2 and no daemon: it starts Claude Code in a
+tmux server and a home folder of its own, in a repository it makes inside a folder Claude Code already trusts,
+and takes one question through the wait, the model, the keys, the note and the snapshot, then a second one the
+owner comes back to, then a third on Instant with the owner at the Mac. It takes about 7 minutes, spends turns and model calls on the login Claude Code is on, and exits 1
+when a check fails. Pytest collects none of these scripts.
 
 ## Measuring what the machine executes
 
@@ -1408,9 +1672,12 @@ under this Mac's name whose server is not the default one costs one
 `tmux display-message` more at most every 30 seconds per socket it names,
 and none for a socket outside the user's own tmux folder. It also runs the
 notifier in `~/.local/share/agents-sidebar/Agents.app` once per notice and once
-at start to sweep old notices, and `git ls-remote` once a day for updates.
+at start to sweep old notices; the gateway runs `agents-push` once per
+notification it sends to phones, for each APNs environment among them; and the daemon runs `git ls-remote` once a day for updates.
 The disk reading is one `taskpolicy` that becomes one Python, at most every ten
 minutes, for all the folders due.
+With the taskmaster on, a question it judges costs one `claude`, and an answer 15
+`git` commands for its snapshot, and one more for each old snapshot it deletes.
 `accounts.py` runs `/usr/bin/security` each time it reads or writes a login
 in the Keychain. The statusline bridge execs `mv` and `mkdir` on every tick,
 and on a tick that renders also `sh` for your own statusline, a second `mv`
@@ -1565,6 +1832,8 @@ on since, so read the source for what runs now.
   the panel no longer has it, since promotional API credits do not cover Claude Code.
 - [superpowers/specs/2026-12-04-phone-video-design.md](superpowers/specs/2026-12-04-phone-video-design.md):
   one iTerm2 pane as live video in the phone app, captured on the Mac and decoded with VideoToolbox; a draft, with its decode, capture and link spikes measured.
+- [superpowers/specs/2026-12-23-phone-push-design.md](superpowers/specs/2026-12-23-phone-push-design.md):
+  a waiting question sent to the phone as a notification with its answers as buttons, and answered with the app closed.
 - [superpowers/specs/2026-12-09-phone-photo-design.md](superpowers/specs/2026-12-09-phone-photo-design.md):
   a photo from the phone, kept on the Mac and typed into a Claude Code session as `@"<path>"` and a space, or pasted
   as its path past the 256 KiB Claude Code attaches from a mention, with the checks measured on Claude Code before
@@ -1574,6 +1843,9 @@ on since, so read the source for what runs now.
 - [superpowers/specs/2026-12-10-phone-camera-loop-design.md](superpowers/specs/2026-12-10-phone-camera-loop-design.md):
   the live camera, the turn that carries a shot and the reply the phone draws over it; built on the Mac, in the mod
   and in the app.
+- [superpowers/specs/2026-12-27-taskmaster-design.md](superpowers/specs/2026-12-27-taskmaster-design.md):
+  the taskmaster, which gives a waiting question the option its agent recommended, while the owner is away or at
+  once, with the replay of past questions behind its model and its threshold; built.
 - [superpowers/plans/2026-11-09-api-fallback.md](superpowers/plans/2026-11-09-api-fallback.md): the step-by-step
   plan for the API fallback, which the panel dropped on 2026-12-02.
 - [superpowers/plans/2026-09-18-account-autoswitch.md](superpowers/plans/2026-09-18-account-autoswitch.md): the step-by-step

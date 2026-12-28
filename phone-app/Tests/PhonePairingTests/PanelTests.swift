@@ -1,5 +1,6 @@
 // ABOUTME: Checks live event bytes and panel connection readings without sockets.
 import Foundation
+import PhoneNotice
 import Testing
 @testable import PhonePairing
 
@@ -276,6 +277,29 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
         ]),
         .choice(question: "Which ones?", options: ["x", "y"], more: 0, multi: true, set: []),
     ])
+}
+
+// A notification names the question it carries by its id. A Mac before the ids sends none, and a row the app cannot read
+// still says that its session waits.
+@Test func aRowsQuestionCarriesItsIDForTheNotificationThatAskedIt() throws {
+    let text = snapshot(#"{"card_settings":\#(cardSettingsJSON),"groups":[{"name":"AGENTS","rows":["#
+        + #"{"session_id":"s1","depth":0,"label":"one","state":"blocked","question":{"question":"Which?","options":["a"],"id":"q1"}},"#
+        + #"{"session_id":"s2","depth":0,"label":"two","state":"blocked","question":{"question":"Which?","options":["a"]}},"#
+        + #"{"session_id":"s3","depth":0,"label":"three","state":"blocked","question":{"tool":"Bash","id":"g1"}},"#
+        + #"{"session_id":"s4","depth":0,"label":"four","state":"working"},"#
+        + #"{"session_id":"s5","depth":0,"label":5,"state":"blocked"}]}]}"#)
+    guard case let .snapshot(frame) = try PanelEvent.decode(text) else {
+        Issue.record("not a snapshot")
+        return
+    }
+    #expect(frame.groups[0].rows.map { $0.question?.id } == ["q1", nil, "g1", nil])
+    #expect(frame.noticeRows == [
+        NoticeRow(session: "s1", waits: true, question: "q1"), NoticeRow(session: "s2", waits: true, question: nil),
+        NoticeRow(session: "s3", waits: true, question: "g1"), NoticeRow(session: "s4", waits: false, question: nil),
+        NoticeRow(session: "s5", waits: true, question: nil),
+    ])
+    // The frame a stream opens with before the Mac's first rebuild lists no session and says nothing of any.
+    #expect(PanelFrame(groups: []).noticeRows == nil)
 }
 
 @Test func aSetStepThatIsNotAQuestionRefusesItsRow() throws {

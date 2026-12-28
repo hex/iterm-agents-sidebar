@@ -133,6 +133,26 @@ extension XCTestCase {
         return !frame.isEmpty && screen.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
+    /// Swipes `container` up until `element` sits wholly on screen, clear of the home indicator.
+    @MainActor
+    func scroll(_ container: XCUIElement, until element: XCUIElement, in app: XCUIApplication, upTo most: Int = 12) {
+        let screen = app.windows.firstMatch.frame
+        var swipes = 0
+        while !wholly(element, within: screen) && swipes < most {
+            container.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+    }
+
+    /// Whether `element` lies wholly on screen, below the bars and clear of the home indicator: asked by its frame, as
+    /// XCTest can find no hittable point on an element scrolled away.
+    @MainActor
+    private func wholly(_ element: XCUIElement, within screen: CGRect) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        return !frame.isEmpty && frame.minY >= screen.minY + 60 && frame.maxY <= screen.maxY - 34
+    }
+
 /// Asks the host to take `name` (`<steps>/<name>`) and waits for it to say done (`<name>.done`) -> what it wrote
     /// there.
     @MainActor
