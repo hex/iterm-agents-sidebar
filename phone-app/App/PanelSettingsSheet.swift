@@ -95,7 +95,7 @@ struct PanelSettingsSheet: View {
             PanelSettingsTopicPage(topic: topic, store: store, preview: topic == .onACard ? preview : nil,
                                    context: context)
         case .history: PanelHistoryView(actions: actions)
-        case .activity: PanelActivityView(actions: actions)
+        case .activity: PanelActivityView(actions: actions, store: store)
         case .panel: panelPage
         }
     }
@@ -239,7 +239,7 @@ struct PanelSettingsSheet: View {
             }
         }
         PanelSettingFoot(words: "On this device: while you're away from the Mac, a session's question comes here with its "
-                             + "answers as buttons. A device that scans another Mac's code stays registered at the first "
+                             + "answers as buttons, and a finished turn does when the Mac notifies you of it too. A device that scans another Mac's code stays registered at the first "
                              + "Mac until that Mac forgets it.", ink: ink)
     }
 

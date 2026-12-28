@@ -16,12 +16,12 @@ public enum PanelAsked: Equatable, Sendable {
     /// Options the card shows but cannot answer: the agent takes them only in its pane.
     case shown(options: [String])
 
-    /// What `row` asks, `steps` of a set already answered from this phone.
+    /// What `row` asks, `steps` of a set already answered from this phone; nothing when the Mac would refuse the answer.
     public static func of(_ row: PanelRow, steps: Int) -> PanelAsked? {
-        guard row.state == .blocked, let question = row.question else { return nil }
+        guard row.state == .blocked, row.work.answerRefusal == nil, let question = row.question else { return nil }
         let provider = row.provider ?? "claude"
         switch question {
-        case let .gate(_, _, id):
+        case let .gate(_, _, id, _):
             let yes = ["claude": "1", "openai": "y"]
             guard let id, let key = yes[provider] else { return nil }
             return .gate(id: id, yesKey: key)

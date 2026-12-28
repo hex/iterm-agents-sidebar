@@ -1,40 +1,7 @@
-// ABOUTME: A context read on the phone: the breakdown the Mac answered (used of the window, then each category's
-// ABOUTME: tokens, as page.html's details card lists them), the read under way, or a breakdown the phone cannot read.
+// ABOUTME: A context read on the phone: the breakdown the Mac answered (used of the window, then each category's tokens,
+// ABOUTME: which opens to its items), the read under way, or a breakdown the phone cannot read.
+import PhonePairing
 import SwiftUI
-
-/// What a context read gave: `context_usage.parse`'s used and window token counts and its categories, in order.
-struct PanelContextBreakdown: Equatable {
-    struct Category: Equatable {
-        let name: String
-        let tokens: Int
-    }
-
-    let used: Int
-    let window: Int
-    let categories: [Category]
-
-    /// The Mac's breakdown; nil when it carries no whole used and window counts or a category without a name and a
-    /// whole count.
-    init?(_ json: Data) {
-        guard let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
-              let used = whole(fields["used"]), let window = whole(fields["window"]),
-              let listed = fields["categories"] as? [[String: Any]] else { return nil }
-        var categories: [Category] = []
-        for category in listed {
-            guard let name = category["name"] as? String, let tokens = whole(category["tokens"]) else { return nil }
-            categories.append(Category(name: name, tokens: tokens))
-        }
-        self.used = used
-        self.window = window
-        self.categories = categories
-    }
-}
-
-/// A JSON number that is a whole count, never a boolean.
-private func whole(_ value: Any?) -> Int? {
-    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-    return number as? Int
-}
 
 enum PanelContextReading: Equatable {
     case reading
@@ -43,9 +10,10 @@ enum PanelContextReading: Equatable {
     case unreadable
 }
 
-/// A token count, in thousands from 1,000: 3,100 as 3.1k, 200,000 as 200k.
+/// A token count, in thousands from 1,000 and millions from 1,000,000: 3,100 as 3.1k, 200,000 as 200k, 1,000,000 as 1M.
 func panelTokens(_ count: Int) -> String {
     guard count >= 1000 else { return String(count) }
+    if count >= 1_000_000 { return PanelWords.short(count) }
     let thousands = Double(count) / 1000
     return thousands >= 100 || thousands == thousands.rounded() ? "\(Int(thousands.rounded()))k"
         : String(format: "%.1fk", thousands)
@@ -55,6 +23,8 @@ func panelTokens(_ count: Int) -> String {
 struct PanelContextBlock: View {
     let reading: PanelContextReading
     let ink: PanelInk
+    /// The categories whose items are open, by name.
+    @State private var open: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -73,19 +43,69 @@ struct PanelContextBlock: View {
                 Text("\(panelTokens(breakdown.used)) of \(panelTokens(breakdown.window)) tokens")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(ink.fg)
                     .accessibilityIdentifier("tray.context.used")
-                ForEach(Array(breakdown.categories.enumerated()), id: \.offset) { _, category in
-                    HStack {
-                        Text(category.name).foregroundStyle(ink.fg)
-                        Spacer(minLength: 8)
-                        Text(panelTokens(category.tokens)).monospacedDigit().foregroundStyle(ink.dim)
-                    }
-                    .font(.footnote)
-                    .accessibilityElement(children: .combine)
+                ForEach(breakdown.loaded, id: \.name, content: category)
+                if breakdown.keptFree > 0 {
+                    Text("\(panelTokens(breakdown.keptFree)) kept free for compaction").font(.footnote).foregroundStyle(ink.dim)
+                }
+                if !breakdown.onUse.isEmpty {
+                    Text("Loaded on use, not counted").font(.footnote).foregroundStyle(ink.dim).padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(breakdown.onUse, id: \.name, content: category)
                 }
             }
         }
         .padding(.top, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tray.context")
+    }
+
+    /// A category's row; one with items opens to them.
+    @ViewBuilder private func category(_ category: PanelContextBreakdown.Category) -> some View {
+        if let items = category.items {
+            let isOpen = open.contains(category.name)
+            Button { open.formSymmetricDifference([category.name]) } label: {
+                line(category, chevron: isOpen ? "chevron.down" : "chevron.right").frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Open" : "Closed")
+            .accessibilityIdentifier("tray.context.category")
+            if isOpen { contents(items) }
+        } else {
+            line(category, chevron: nil)
+        }
+    }
+
+    private func line(_ category: PanelContextBreakdown.Category, chevron: String?) -> some View {
+        HStack(spacing: 6) {
+            Text(category.name).foregroundStyle(ink.fg)
+            if let chevron { Image(systemName: chevron).font(.caption2.weight(.semibold)).foregroundStyle(ink.dim) }
+            Spacer(minLength: 8)
+            Text(panelTokens(category.tokens)).monospacedDigit().foregroundStyle(ink.dim)
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func contents(_ items: PanelContextBreakdown.Items) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch items {
+            case let .unreadable(why):
+                Text(verbatim: why)
+            case let .listed(all):
+                let (shown, rest) = all.shown(panelTokens)
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
+                    HStack {
+                        Text(verbatim: item.name + (item.tools.map { " · \(PanelWords.counted($0, "tool"))" } ?? ""))
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(item.tokens.map(panelTokens) ?? item.below.map { "<\($0)" } ?? "").monospacedDigit()
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let rest { Text(rest) }
+            }
+        }
+        .font(.caption).foregroundStyle(ink.dim)
+        .padding(.leading, 12)
     }
 }

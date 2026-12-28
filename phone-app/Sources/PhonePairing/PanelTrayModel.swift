@@ -3,6 +3,8 @@
 
 /// One cell of a session menu's strip of facts.
 public enum PanelTrayFact: Equatable, Sendable {
+    /// The other machine it runs on.
+    case host(String)
     case branch(String)
     case model(String)
     /// The share of the context window in use, 0 to 100.
@@ -38,11 +40,12 @@ public struct PanelTrayFacts: Equatable, Sendable {
 
     public init(_ row: PanelRow, now: Double) {
         var cells: [PanelTrayFact] = []
+        if let host = row.host { cells.append(.host(host)) }
         if let branch = row.branch { cells.append(.branch(branch)) }
         if let model = row.model { cells.append(.model(model)) }
         if let used = row.context { cells.append(.context(used)) }
         self.cells = cells
-        guard let task = row.task, let activity = task.activity, activity.contains(where: { !$0.isWhitespace }) else {
+        guard let task = row.shownTask, let activity = task.activity, activity.contains(where: { !$0.isWhitespace }) else {
             report = nil
             return
         }
@@ -56,6 +59,7 @@ public struct PanelTrayFacts: Equatable, Sendable {
         switch PanelProviderMark.of(row) {
         case .claude?: "Claude asks"
         case .openai?: "Codex asks"
+        case .omp?: "omp asks"
         case nil: nil
         }
     }

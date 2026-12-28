@@ -47,15 +47,16 @@ private extension NoticePick {
 }
 
 extension PanelFrame {
-    /// Whether each session waits, and for which question, as the notices on the phone are checked against it; a row the
-    /// app could not read still says so when its session reads. Nil for the frame a stream opens with before the Mac's
-    /// first rebuild: it lists no session and carries no card settings.
+    /// A session's wait and unseen turn, for checking delivered notices. An unreadable row can still name
+    /// the session and report a wait. The first frame before a rebuild has no card settings or session list.
     public var noticeRows: [NoticeRow]? {
         guard cardSettings != nil else { return nil }
         return groups.flatMap { group in
-            group.rows.map { NoticeRow(session: $0.sessionID, waits: $0.state == .blocked, question: $0.question?.id) }
+            group.rows.map {
+                NoticeRow(session: $0.sessionID, waits: $0.state == .blocked, question: $0.question?.id, unseen: $0.unseen)
+            }
                 + group.unreadable.compactMap { row in
-                    row.sessionID.map { NoticeRow(session: $0, waits: row.waiting, question: nil) }
+                    row.sessionID.map { NoticeRow(session: $0, waits: row.waiting, question: nil, unseen: nil) }
                 }
         }
     }

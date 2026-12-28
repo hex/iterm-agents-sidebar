@@ -24,6 +24,23 @@ final class PanelActionUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "panel.unreadable").firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "panel.unreadableSection").firstMatch.exists)
 
+        // Windows iTerm2 closed: one offer restored, whose answer says what opened, and the next dismissed. Each goes
+        // from the list once the Mac's frame no longer has it.
+        let offer = app.descendants(matching: .any).matching(identifier: "panel.closedWindows").firstMatch
+        try await step("windows-closed", in: steps)
+        try await until("the offer of closed windows", upTo: .seconds(20)) { offer.exists }
+        // Its buttons take a tap once it has stood still for 700 ms.
+        try await Task.sleep(for: .milliseconds(800))
+        try await touch(app.buttons["closedWindows.restore"], in: app)
+        try await toast("Closed windows · 1 window and 3 panes opened, 2 agents resumed.", in: app)
+        try await until("the restored offer to go", upTo: .seconds(10)) { !offer.exists }
+        try await step("windows-closed-again", in: steps)
+        try await until("the next offer", upTo: .seconds(20)) { offer.exists }
+        try await Task.sleep(for: .milliseconds(800))
+        try await touch(app.buttons["closedWindows.dismiss"], in: app)
+        try await toast("Closed windows · Dismiss sent to the Mac", in: app)
+        try await until("the dismissed offer to go", upTo: .seconds(10)) { !offer.exists }
+
         // An idle agent: its pane shown on the Mac, a housekeeping command, a reply typed on the phone, and a link to
         // another card.
         try await openTray(of: "cache", in: app)
@@ -61,6 +78,22 @@ final class PanelActionUITests: XCTestCase {
         try await toast("web-shop · Close sent to the Mac", in: app)
         try await closeTray(in: app)
 
+        // A resting card's project commands: a chip's sent at once, and one found in the whole list with its filter.
+        let chip = element(app, "panel.command", "/test")
+        try await bringIntoList(chip, in: app)
+        try await touch(chip, in: app)
+        try await toast("api · /test sent to the Mac", in: app)
+        try await touch(app.buttons["panel.commands"], in: app)
+        let filter = app.searchFields["Filter commands"]
+        try await until("the list of commands", upTo: .seconds(10)) { filter.exists && filter.isHittable }
+        let listed = app.buttons.matching(identifier: "commands.command")
+        XCTAssertEqual(listed.allElementsBoundByIndex.map(\.label), ["/test", "/lint", "/docs", "/seed"])
+        filter.tap()
+        filter.typeText("see")
+        try await until("the filter to leave one command", upTo: .seconds(10)) { listed.count == 1 }
+        listed.firstMatch.tap()
+        try await toast("api · /seed sent to the Mac", in: app)
+
         // A partnered agent with a listener: a review and an untie for its partner, its context read, the commands
         // only a Claude Code session has, the last confirmed, and its listener opened and then stopped with a hold.
         try await openTray(of: "api", in: app)
@@ -72,6 +105,9 @@ final class PanelActionUITests: XCTestCase {
         let used = app.staticTexts.matching(identifier: "tray.context.used").firstMatch
         try await until("the context read", upTo: .seconds(15)) { used.exists }
         XCTAssertEqual(used.label, "3.1k of 200k tokens")
+        let skills = app.buttons.matching(identifier: "tray.context.category").firstMatch
+        try await touch(skills, in: app)
+        try await until("the skills in the context", upTo: .seconds(10)) { app.staticTexts["write-docs, 900"].exists }
         // A photo from the library, with a location the phone takes off: the Mac types its path into the prompt.
         try await tapTile("Send photo", in: app)
         try await chooseHostPhoto(in: app)
@@ -106,13 +142,19 @@ final class PanelActionUITests: XCTestCase {
         let readOnce = try onlyCardReads("atlas-tests is waiting on you", on: "atlas", in: app)
         XCTAssertTrue(readOnce, "a teammate's line read apart from atlas")
         // The teammate follows the last live option. Tap its heading and the middle of its first
-        // display-only option at the test device's default text size. Neither has a VoiceOver stop.
+        // display-only option at the test device's default text size: both open its own tray, never atlas's.
         for offset: CGFloat in [20, 72] {
             try await bringIntoList(sqlite, in: app)
             sqlite.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 1))
                 .withOffset(CGVector(dx: 0, dy: offset)).tap()
-            try await until("atlas tray from the teammate at +\(offset)", upTo: .seconds(10)) { tray.exists }
-            XCTAssertTrue(element(app, "tray.answer", "SQLite").exists)
+            try await until("the teammate's tray at +\(offset)", upTo: .seconds(10)) {
+                tray.exists && app.staticTexts["Teammate of atlas"].exists
+            }
+            XCTAssertFalse(element(app, "tray.answer", "SQLite").exists)
+            if offset == 72 {
+                try await tapTile("Show on the Mac", in: app)
+                try await toast("atlas-tests · Show sent to the Mac", in: app)
+            }
             try await closeTray(in: app)
         }
         try await bringIntoList(sqlite, in: app)
@@ -194,6 +236,11 @@ final class PanelActionUITests: XCTestCase {
         scroll(page, until: read, in: app)
         try await touch(read, in: app)
         try await toast("Accounts · Read every account sent to the Mac", in: app)
+        let auto = app.switches["Auto-switch"]
+        scroll(page, until: auto, in: app)
+        let was = try XCTUnwrap(auto.value as? String)
+        try await touch(auto.switches.firstMatch, in: app)
+        try await until("Auto-switch to turn over", upTo: .seconds(10)) { auto.value as? String != was && auto.isEnabled }
         try await step("accounts-off", in: steps)
         let add = app.buttons["limits.add"]
         try await until("the add of the login no account holds", upTo: .seconds(20)) { add.exists }
@@ -405,8 +452,14 @@ final class PanelActionUITests: XCTestCase {
         let day = app.descendants(matching: .any).matching(identifier: "activity.day").firstMatch
         try await until("the week's activity", upTo: .seconds(20)) { day.exists }
         // The day's two lines read as one: the date, then its counts.
-        XCTAssertTrue(day.label.hasPrefix("2026-12-04"), day.label)
+        XCTAssertTrue(day.label.hasPrefix("2026-12-04, 1.2k tokens"), day.label)
         XCTAssertTrue(day.label.hasSuffix("5 prompts in 2 conversations · +40 −3 lines · 1 PRs"), day.label)
+        let week = app.descendants(matching: .any).matching(identifier: "activity.week").firstMatch
+        XCTAssertEqual(week.label, "1 day · 5 prompts · 1.2k tokens")
+        try await touch(app.segmentedControls["activity.cache"].buttons["+ cache"], in: app)
+        try await until("the tokens with cache reads", upTo: .seconds(10)) {
+            week.label == "1 day · 5 prompts · 10k tokens"
+        }
         try await leavePage("Activity", in: app)
         try await openPage("panel", "The panel", in: app)
         let repository = app.buttons["Open the repository on the Mac"]

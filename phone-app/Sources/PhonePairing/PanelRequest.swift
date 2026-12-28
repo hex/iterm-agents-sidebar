@@ -97,7 +97,7 @@ public enum PanelReplyLimit {
     public static let onTheLoop: Duration = .seconds(12)
     /// A route the daemon answers from a worker thread (sidebar.py's answer): an account op on the Keychain and the
     /// network, a context read on a fork of claude, a GitHub page or a port's page opened, a port's Stop on lsof and
-    /// ps, the History rows on every project folder.
+    /// ps, the History rows on every project folder and a restore waiting for each pane's shell.
     public static let inAWorker: Duration = .seconds(120)
     /// An activity report, read from a worker thread on the logs of its seven days: a cold read of those logs has
     /// taken longer than the other worker routes are given.
@@ -199,7 +199,63 @@ public enum PanelGitHubPage: String, Sendable {
     case repository, releases
 }
 
+/// What opened before the restore finished or stopped, including each pane left at a shell.
+public struct PanelWindowRestore: Equatable, Sendable {
+    public let windows: Int
+    public let panes: Int
+    public let resumed: Int
+    public let shells: [Shell]
+    public let stopped: String?
+
+    public struct Shell: Equatable, Sendable {
+        public let path: String?
+        public let reason: String
+    }
+
+    /// Every pane came back with its agent. Anything short of it is worth reading twice.
+    public var complete: Bool { stopped == nil && shells.isEmpty }
+
+    /// page.html's words for what a Restore did: what opened, each pane left a shell and why, and where it stopped.
+    public var words: String {
+        var said = ["\(PanelWords.counted(windows, "window")) and \(PanelWords.counted(panes, "pane")) opened, "
+            + "\(PanelWords.counted(resumed, "agent")) resumed."]
+        said += shells.map { "\($0.path ?? "A pane with no folder") stayed a shell: \($0.reason)." }
+        if let stopped { said.append("Stopped: \(stopped).") }
+        return said.joined(separator: " ")
+    }
+}
+
+extension PanelRequest where Answer == PanelWindowRestore {
+    public static func restoreWindows(offer: PanelWindowOfferID) -> Self {
+        let body = Data(jsonText(["offer": .text(offer.text)]).utf8)
+        return PanelRequest("POST", "/closed-windows/restore", body: body,
+                            replyLimit: PanelReplyLimit.inAWorker) { fields throws(PanelAnswerProblem) in
+            _ = try done(fields)
+            guard let windows = fields["windows"].flatMap(strictInt), windows >= 0,
+                  let panes = fields["panes"].flatMap(strictInt), panes >= 0,
+                  let resumed = fields["resumed"].flatMap(strictInt), (0...panes).contains(resumed),
+                  let shells = fields["shells"] as? [[String: Any]],
+                  fields["stopped"] is NSNull || fields["stopped"] is String else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return PanelWindowRestore(windows: windows, panes: panes, resumed: resumed,
+                                      shells: try shells.map(shell), stopped: fields["stopped"] as? String)
+        }
+    }
+
+    private static func shell(_ row: [String: Any]) throws(PanelAnswerProblem) -> PanelWindowRestore.Shell {
+        guard let reason = row["reason"] as? String, row["path"] is NSNull || row["path"] is String else {
+            throw .unexpectedFields(row.keys.sorted())
+        }
+        return .init(path: row["path"] as? String, reason: reason)
+    }
+}
+
 extension PanelRequest where Answer == PanelDone {
+    public static func dismissWindows(offer: PanelWindowOfferID) -> Self {
+        post("/closed-windows/dismiss", ["offer": .text(offer.text)])
+    }
+
     /// Leaves the questions of all sessions in this folder to the owner while on.
     public static func leaveQuestions(of session: PanelSessionID, _ on: Bool) -> Self {
         let fields: [String: JSONBody] = ["op": .text("leave"), "session": .text(session.text), "on": .flag(on)]

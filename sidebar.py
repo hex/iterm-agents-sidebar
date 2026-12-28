@@ -301,7 +301,8 @@ MAC_SETTINGS = {"phone_access": "pairing is managed on the Mac", "phone_networks
 #: the panel does. Named one by one: the rest of the settings never reach a phone this way. The frame also says
 #: whether the taskmaster is on and how long a question waits for it (taskmaster_duty.Duty.step).
 CARD_SETTINGS = ("context_threshold", "show_branch", "show_model", "show_task", "show_task_activity",
-                 "show_task_age", "show_task_bar", "show_agents", "finished_wash")
+                 "show_task_age", "show_task_bar", "show_agents", "finished_first", "finished_wash", "project_commands",
+                 "show_task_list", "show_shells", "auto_switch")
 
 #: (low, high) for the values that are numbers.
 SETTING_RANGES = {"volume": (0.0, 1.0), "context_threshold": (0, 100),
@@ -4585,6 +4586,8 @@ class Sidebar:
                 done = self._effect(asker, act, asker, named) if restore else self._effect(asker, act, named)
             except layout.Refused as refusal:
                 return self._json(409, {"error": str(refusal)})
+            if restore and asker is not FROM_MAC and done:
+                done = {key: value for key, value in done.items() if key != "window_ids"}
             return self._json(200, {"ok": True, **(done or {})})
         if method == "GET" and path == "/past":
             return self._json(200, {"rows": self.past_fn() if self.past_fn else []})
@@ -6872,21 +6875,32 @@ class Bridge:
         self.last_ok = time.monotonic()
         self.read_once.set()
         if settings["phone_access"]:
-            self.step_phone_push(agent_rows, conversations)
+            self.step_phone_push(agent_rows, conversations, settings)
 
-    def step_phone_push(self, rows, conversations):
+    def step_phone_push(self, rows, conversations, settings):
         """Retire stale notices on this frame, even while a previous post is still in flight."""
         app = self.server.sidebar
         if not app.phone_on.value:
             return
-        app.push.update(rows, conversations)
+        # A pane that stayed in front is a candidate until the hardware clock says who was there.
+        if self.unseen.front is not None:
+            rows = [dict(row, unseen=True) if row["session_id"] == self.unseen.front else row for row in rows]
+        app.push.update(rows, conversations, settings)
         if (app.phone_proxy and app.push.due(time.monotonic())
                 and (self.presence_read is None or self.presence_read.done())):
             self.presence_read = asyncio.create_task(self.check_away())
 
     async def check_away(self):
-        away = await asyncio.to_thread(self.mac_presence.away)
-        for notice in self.server.sidebar.push.start(away, time.monotonic()):
+        reading = await asyncio.to_thread(self.mac_presence.reading)
+        if reading is None:
+            return
+        for notice in self.server.sidebar.push.start(reading.away, time.monotonic(), last_input=reading.last_input):
+            if notice.finished_at is not None and notice.session_id == self.unseen.front:
+                self.unseen.sids.add(notice.session_id)
+                row = find_row(self.latest, notice.session_id)
+                if row and not row.get("unseen"):
+                    row["unseen"] = True
+                    self._push_frame()
             task = asyncio.create_task(self.post_notice(notice))
             self.phone_posts.add(task)
             task.add_done_callback(self.phone_posts.discard)
@@ -6894,6 +6908,7 @@ class Bridge:
     async def post_notice(self, notice):
         app = self.server.sidebar
         if not app.phone_on.value or not app.push.holds(notice):
+            notice.unreachable()
             return
         reply = await asyncio.to_thread(app.phone_proxy.post_notice, notice.payload())
         if reply is None:
@@ -8007,10 +8022,12 @@ class Bridge:
                 windows.append(kept)
         return tuple(windows)
 
-    def take_offer(self, named):
+    def take_offer(self, named, check=None):
         """The offer whose layout.identity() is `named`, taken for a Restore or a Dismiss, and its windows out of
         layout.json, under the offer lock; see _take."""
         with self.offer_lock:
+            if check is not None:
+                check()
             return self._take(named)
 
     def _take(self, named):
@@ -8056,7 +8073,8 @@ class Bridge:
         """Rebuild the windows iTerm2 closed, as the offer saved them, and resume each agent pane's conversation
         -> what it did, for the page; the log gets the same. Raises layout.Refused when there is no offer: a
         second Restore, or one after Dismiss, opens nothing."""
-        offer = self.take_offer(named)
+        check = AdmissionCheck(asker)
+        offer = self.take_offer(named, check)
         live = {row["conversation"] for row in self.rows
                 if row.get("conversation") and row["agent_state"] not in ("exited", None)}
         planned = await asyncio.to_thread(layout.plan, offer.windows, live, str(Path.home()),
@@ -8064,12 +8082,11 @@ class Bridge:
         screens = await self.read_screens()
         made, opened, stopped = [], [], None
         for window in offer.windows:
-            if not asker.admits():
+            try:
+                await self.make_window(window, planned, screens, made, opened, check)
+            except PhoneAccessChanged:
                 stopped = "phone access changed"
                 break
-            try:
-                self.log(handoff_line("new window", Handoff.RESTORE, asker))
-                await self.make_window(window, planned, screens, made, opened)
             # iTerm2 refusing a window, a split, a layout or a frame: what opened stays, is reported and typed
             # into, and the answer says where it stopped.
             except Exception as error:           # noqa: BLE001
@@ -8099,7 +8116,7 @@ class Bridge:
             self.log(f"restore stopped: {stopped}")
         return done
 
-    async def make_window(self, window, planned, screens, made, opened):
+    async def make_window(self, window, planned, screens, made, opened, check):
         """One closed window again: its tabs in order, each split as saved, each pane in the directory its plan
         names and sized as saved, then its frame where a display still shows it. Adds the window's id to `opened`
         and (session, saved pane, its PanePlan) to `made` for each pane as soon as iTerm2 makes them, so a later
@@ -8109,7 +8126,9 @@ class Bridge:
         for tab_node in window.tabs:
             first = layout.panes(tab_node)[0]
             profile = directory_profile(planned[first.session].directory)
+            check()
             if created is None:
+                self.log(handoff_line("new window", Handoff.RESTORE, check.asker))
                 created = await iterm2.Window.async_create(self.connection, profile_customizations=profile)
                 if created is None:
                     raise RuntimeError("iTerm2 opened no window")
@@ -8120,20 +8139,24 @@ class Bridge:
             sessions, steps = [tab.current_session], layout.splits(tab_node)
             made.append((tab.current_session, first, planned[first.session]))
             for step in steps:
+                check()
                 sessions.append(await sessions[step.source].async_split_pane(
                     vertical=step.vertical, profile_customizations=directory_profile(planned[step.pane.session].directory)))
                 made.append((sessions[-1], step.pane, planned[step.pane.session]))
             saved = [first, *(step.pane for step in steps)]
-            await self.size_panes(tab.tab_id, {session.session_id: pane for session, pane in zip(sessions, saved)})
+            sizes = {session.session_id: pane for session, pane in zip(sessions, saved)}
+            await self.size_panes(tab.tab_id, sizes, check)
         if layout.on_display(window.frame, screens):
             x, y, width, height = window.frame
+            check()
             await created.async_set_frame(iterm2.util.Frame(iterm2.util.Point(x, y), iterm2.util.Size(width, height)))
 
-    async def size_panes(self, tab_id, saved):
+    async def size_panes(self, tab_id, saved, check):
         """Give each pane of the tab its saved columns and rows. `saved` maps a session id to its saved pane.
         Set on the tab as iTerm2 lists it after the splits, whose tree is what the layout update sends."""
         import iterm2
         await self.app.async_refresh()
+        check()
         tab = self.app.get_tab_by_id(tab_id)
         for session in tab.root.sessions:
             pane = saved[session.session_id]

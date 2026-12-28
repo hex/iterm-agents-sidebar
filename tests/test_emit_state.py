@@ -539,7 +539,7 @@ def test_a_single_question_carries_no_set():
 
 def test_any_other_gated_tool_names_itself_and_its_first_line():
     bash = {"tool_name": "Bash", "tool_input": {"command": "git push origin main\n&& echo ok"}}
-    assert emit_state.question_from(bash) == {"tool": "Bash", "summary": "git push origin main"}
+    assert emit_state.question_from(bash) == {"tool": "Bash", "summary": "git push origin main…"}
     edit = {"tool_name": "Edit", "tool_input": {"file_path": "/x/y.py", "old_string": "a"}}
     assert emit_state.question_from(edit) == {"tool": "Edit", "summary": "/x/y.py"}
 
@@ -549,7 +549,7 @@ def test_a_gate_that_says_why_carries_its_reason():
     Claude Code does its Bash description. Whitespace runs fold to one space."""
     bash = {"tool_name": "Bash", "tool_input": {"command": "python3 - <<'PY'\nimport os",
                                                 "description": "Allow the status post\noutside the sandbox?"}}
-    assert emit_state.question_from(bash) == {"tool": "Bash", "summary": "python3 - <<'PY'",
+    assert emit_state.question_from(bash) == {"tool": "Bash", "summary": "python3 - <<'PY'…",
                                               "reason": "Allow the status post outside the sandbox?"}
     long = {"tool_name": "Bash", "tool_input": {"command": "x", "description": "y" * 400}}
     assert emit_state.question_from(long)["reason"] == "y" * 299 + "…"

@@ -5,11 +5,13 @@ import PhoneNotice
 import UIKit
 import UserNotifications
 
-/// The session whose notification the owner tapped, until the panel opens its card after the unlock.
+/// The session whose notification the owner tapped, until the panel opens its card after the unlock, and the session
+/// whose menu, terminal or camera is open now.
 @MainActor
 @Observable
 final class NoticeTap {
     var session: String?
+    @ObservationIgnored var open: String?
 }
 
 final class NoticeDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -30,12 +32,19 @@ final class NoticeDelegate: NSObject, UIApplicationDelegate, UNUserNotificationC
         DeviceToken.received(.failure(error))
     }
 
-    /// In the open app the card already asks, so a push goes to the list alone; how an answer ended shows its banner.
+    /// In the open app a push shows its banner and sounds, unless its own session is the one open: that one asks on the
+    /// screen already. How an answer ended shows its banner.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler(notification.request.trigger is UNPushNotificationTrigger ? [.list] : [.banner, .list])
+        let pushed = notification.request.trigger is UNPushNotificationTrigger
+        let session = NoticeReference.session(in: notification.request.content.userInfo)
+        // Safe: called once, on the main actor.
+        nonisolated(unsafe) let present = completionHandler
+        Task { @MainActor in
+            present(!pushed ? [.banner, .list] : session != nil && session == tap.open ? [.list] : [.banner, .list, .sound])
+        }
     }
 
     nonisolated func userNotificationCenter(

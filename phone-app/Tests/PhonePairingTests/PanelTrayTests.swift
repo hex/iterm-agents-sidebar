@@ -50,8 +50,8 @@ private func row(branch: String?, model: String?, context: Double?, task: PanelT
 }
 
 @Test func eachFaceHasTheWordItsStateChipSays() {
-    #expect([CardFace.waiting, .working, .long("25m"), .done, .idle, .exited, .noReport].map(\.word)
-            == ["Waiting", "Working", "Long 25m", "Done", "Idle", "Exited", "No report"])
+    #expect([CardFace.waiting(nil), .waiting("4m"), .working, .long("25m"), .done, .idle, .exited, .noReport].map(\.word)
+            == ["Waiting", "Waiting 4m", "Working", "Long 25m", "Done", "Idle", "Exited", "No report"])
 }
 
 @Test func aWaitingCardSaysWhichAgentAsks() {
@@ -60,8 +60,7 @@ private func row(branch: String?, model: String?, context: Double?, task: PanelT
             == "Claude asks")
     #expect(PanelTrayFacts.asker(row(branch: nil, model: nil, context: nil, provider: "openai", state: .blocked))
             == "Codex asks")
-    // omp has no mark and no name the panel gives it.
-    #expect(PanelTrayFacts.asker(row(branch: nil, model: nil, context: nil, provider: "omp", state: .blocked)) == nil)
+    #expect(PanelTrayFacts.asker(row(branch: nil, model: nil, context: nil, provider: "omp", state: .blocked)) == "omp asks")
 }
 
 @Test func confirmationAfterFailedDeliveryMatchesTheControl() {

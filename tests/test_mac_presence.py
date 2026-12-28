@@ -18,5 +18,5 @@ def test_a_reading_that_fails_counts_as_at_the_mac_and_is_said_once(monkeypatch)
     said = []
     presence = Presence(said.append)
     assert presence.away() is False
-    assert presence.away() is False
+    assert presence.reading() is None
     assert said == ["Mac presence unreadable: no window server session"]

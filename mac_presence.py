@@ -2,6 +2,8 @@
 # ABOUTME: An unavailable reading counts as the owner at the Mac and is reported once.
 import ctypes
 import math
+import time
+from dataclasses import dataclass
 from functools import lru_cache
 
 HID_SYSTEM_STATE = 1
@@ -53,12 +55,23 @@ def _locked(graphics, foundation):
         foundation.CFRelease(session)
 
 
+@dataclass(frozen=True)
+class Reading:
+    away: bool
+    last_input: float  # Epoch seconds, like a row's idle_since.
+
+
 class Presence:
     def __init__(self, log_fn):
         self.log = log_fn
         self._reported = False
 
     def away(self) -> bool:
+        reading = self.reading()
+        return reading is not None and reading.away
+
+    def reading(self) -> Reading | None:
+        """One sample of the lock and hardware clock. No sample means at the Mac."""
         try:
             graphics, foundation = _frameworks()
             locked = _locked(graphics, foundation)
@@ -69,5 +82,5 @@ class Presence:
             if not self._reported:
                 self.log(f"Mac presence unreadable: {error}")
                 self._reported = True
-            return False
-        return away(locked, seconds)
+            return None
+        return Reading(away(locked, seconds), time.time() - seconds)

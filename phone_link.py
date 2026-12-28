@@ -18,7 +18,7 @@ GATEWAY_SOCK = LINK_DIR / "gateway.sock"
 DAEMON_LOCK = LINK_DIR / "daemon.lock"
 GATEWAY_LOCK = LINK_DIR / "gateway.lock"
 #: What the presence messages and the forwarded requests mean; both ends must say the same number.
-PROTOCOL = 4
+PROTOCOL = 5
 
 
 #: Darwin's sys/un.h and sys/ucred.h, which the socket module does not name: LOCAL_PEERCRED is an option of

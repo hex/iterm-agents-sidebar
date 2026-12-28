@@ -285,15 +285,19 @@ struct PanelScreen: View {
             openTapped()
         }
         .onChange(of: tap.session) { openTapped() }
+        .onChange(of: tray?.id, initial: true) { _, id in tap.open = id }
+        // The lock takes the panel off the screen with its tray.
+        .onDisappear { tap.open = nil }
     }
 
-    /// Opens the card of the session whose notification was tapped, over whatever else is open, once a frame says which
-    /// card shows it.
+    /// Opens the tray of the session whose notification was tapped, a teammate's its own, over whatever else is open, once
+    /// a frame says which card shows it.
     private func openTapped() {
         guard let session = tap.session, let frame = panel.frame, frame.noticeRows != nil else { return }
         tap.session = nil
         settingsOpen = nil
-        open(PanelBuckets(frame, now: Date().timeIntervalSince1970).card(holding: session)?.id ?? session)
+        let buckets = PanelBuckets(frame, now: Date().timeIntervalSince1970)
+        open(buckets.tray(session) == nil ? buckets.card(holding: session)?.id ?? session : session)
     }
 
     private func split(now: Double) -> some View {
@@ -409,10 +413,11 @@ struct PanelScreen: View {
     @ViewBuilder private func trayMenu(_ id: String, _ context: PanelContext, inSheet: Bool) -> some View {
         let buckets = panel.frame.map { PanelBuckets($0, now: context.now) }
         TrayPresentation(context: context) { terminal in
-            if let card = buckets?.card(id) {
+            if let shown = buckets?.tray(id) {
+                let card = shown.rows
                 let visible = panel.frame.map { PanelBuckets($0, now: context.now, text: findText, chip: findChip) }
                 PanelTray(card: card, context: context, actions: actions, capturing: capturing,
-                          isAgent: isAgent(id), taskmasterOn: panel.frame?.taskmaster?.on == true, links: links(card),
+                          teammateOf: shown.teammateOf, isAgent: isAgent(id), taskmasterOn: panel.frame?.taskmaster?.on == true, links: links(card),
                           neighbors: visible?.neighbors(of: id) ?? (nil, nil), onMove: open,
                           onClose: { tray = nil }, onQuestionEnded: inSheet ? { closeAfterAnswer(id) } : nil,
                           terminal: terminal)
@@ -579,6 +584,10 @@ extension PanelUnreadableSection {
         case "card_settings": "Card settings"
         case "terminal_background": "Terminal colour"
         case "taskmaster": "Taskmaster"
+        case "closed_windows": "Closed windows"
+        case "disk": "Low disk"
+        case "hosts": "Machines"
+        case "links": "Hand-offs"
         default: name
         }
     }
@@ -664,6 +673,13 @@ struct PanelListRows: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("panel.limits")
         }
+        ForEach(frame.warnings) { warning in
+            PanelWarningLine(warning: warning, frame: frame, context: context) { pick(.limits) }
+        }
+        if let closed = frame.closedWindows {
+            settling(PanelClosedWindowsCard(closed: closed, ink: context.ink, actions: actions), as: closed.offer.text)
+                .id(closed.offer)
+        }
         if !buckets.unreadable.isEmpty || !frame.unreadableSections.isEmpty {
             BucketHead(word: "Can't read", count: buckets.unreadable.count + frame.unreadableSections.count,
                        ink: context.ink)
@@ -693,20 +709,26 @@ struct PanelListRows: View {
                 .padding(.top, px(4))
                 .padding(.bottom, px(-1))
             ForEach(section.cards) { card in
-                PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id,
-                          actions: actions, open: open.map { show in { show(card.id) } })
-                    .taskmasterSeat(card.id == seat)
-                    .onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.frame(in: .named("panelListContent")).minY
-                    } action: { top in
-                        positions.record(card.id, top: Double(top), at: .now)
-                    }
-                    .environment(\.panelCardSettled, { positions.settled(card.id, at: .now) })
+                settling(PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id,
+                                   actions: actions, open: open.map { show in { show(card.id) } }, openMate: open)
+                    .taskmasterSeat(card.id == seat), as: card.id)
             }
         }
         // Lazy rows can leave the viewport without leaving the list.
-        .onChange(of: Set(buckets.sections.flatMap { $0.cards.map(\.id) })) { _, sessions in
-            positions.keepOnly(sessions)
+        .onChange(of: Set(buckets.sections.flatMap { $0.cards.map(\.id) } + [frame.closedWindows?.offer.text].compactMap { $0 })) { _, cards in
+            positions.keepOnly(cards)
         }
+    }
+
+    /// A card whose buttons take a tap only once it has stood still for a moment, so a list that moves under a thumb
+    /// presses nothing.
+    private func settling(_ card: some View, as id: String) -> some View {
+        card
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.frame(in: .named("panelListContent")).minY
+            } action: { top in
+                positions.record(id, top: Double(top), at: .now)
+            }
+            .environment(\.panelCardSettled, { positions.settled(id, at: .now) })
     }
 }

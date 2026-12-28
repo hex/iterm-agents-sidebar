@@ -7,9 +7,9 @@ the first line of its "Not in this design" ("Notices on the phone: push needs a 
 
 When a session waits for an answer and nobody is at the Mac, the phone shows a notification with
 the question and its options as buttons. A tap on a button answers the question without opening the
-app.
+app. The phone can also report a finished turn that the owner has yet to see.
 
-## Rulings (2026-12-23)
+## Rulings
 
 1. **Answers go out in the background.** The app's first key needs Face ID in the open app
    (decision 10), which a notification button cannot show. The phone gets a second key that needs
@@ -17,7 +17,9 @@ app.
    the Mac itself sent that phone. A locked phone asks for Face ID or the passcode first. Someone
    holding the unlocked phone can answer without Face ID; the owner chose this over opening the app
    for every answer.
-2. **Questions and permissions only.** A finished turn sends nothing.
+2. **Questions, permissions and finished turns.** A finished turn qualifies only when both
+   `notify` and `notify_done` are on, the session is idle and unseen, and the turn ended after
+   the last keyboard or pointer input at the Mac. Questions and permissions need neither switch.
 3. **Only while the owner is away:** the Mac is locked, or has had no keyboard or pointer input for
    2 minutes. A question still open when the owner leaves is sent then.
 
@@ -51,10 +53,13 @@ Mac only over Tailscale. Without it the answer fails and says so.
 - **Question id** (hook): `emit-state.py` gives each question an id, as it gives one to each
   permission prompt today, and a question keeps its id while it stands. Two questions with the same
   words then differ. A question with no id gets no buttons.
-- **Standing notice** (daemon, memory only): `{notice, session_id, question, pairings, posted}`.
-  `notice` is 128 random bits. `question` is the whole question with its id. `pairings` are the ones
-  the gateway says it posted to. It stands while `standing_question(row)` is that question, so a row
-  that keeps its question after the wait ended does not count.
+- **Standing notice** (daemon, memory only). One per conversation, or per pane when the
+  conversation is unknown. Each has a random 128-bit id, a session, a title and the pairings the
+  gateway reports as posted. An `asks` notice keeps the whole question, including its id, while
+  the row is blocked. A wait with no readable question still counts. A `finished` notice keeps
+  the end time (`idle_since`) and any `stop_error`. A later finish gets a new notice id.
+- **Mac presence**. A single reading pairs the away decision with the time of the last hardware
+  input in epoch seconds, on the same clock as `idle_since`.
 - **Push record** (gateway, `~/.config/agents-sidebar/phone-push.json`, mode 600), one per pairing:
   pairing id, APNs device token, environment (sandbox or production), bundle id, the answer
   certificate and the sealing public key. The file also holds the random key of the collapse ids. It
@@ -69,21 +74,21 @@ Mac only over Tailscale. Without it the answer fails and says so.
 
 ## The way out: Mac to phone
 
-1. A new `phone_push.py` keeps the standing notices and decides what to post, from the questions
-   that stand in the rows now, the reading of "away" and the clock. It is pure, as `alerts.py` is,
-   and does not read `alerts.Watch`: that announces changes only, so it is silent about a question
-   open at a daemon's start and about a second question in one wait, and it follows the Mac's own
-   notice setting. Two panes on one conversation get one notice.
-2. "Away" is two reads through `ctypes`: `CGSSessionScreenIsLocked` from
-   `CGSessionCopyCurrentDictionary`, and `CGEventSourceSecondsSinceLastEventType` for any input of
-   the hardware source (`kCGEventSourceStateHIDSystemState`), so an agent that drives an app does
-   not read as the owner. Both answered from a Python process on macOS 27.3 with no permission
-   prompt (2026-12-23). They run only while a question stands that was not posted. A read that fails
-   counts as at the Mac and is logged once.
-3. The daemon hands the notice to the gateway over the link (`POST /notice`, a new route, so
-   `phone_link.PROTOCOL` becomes 4). The gateway answers with the pairings it posted to, and only
-   then does the notice count as posted: with the gateway down, the next step tries again. The
-   gateway runs `agents-push`, a small Swift program `install.sh` compiles beside the notifier. One
+1. On each rebuild, `phone_push.py` checks the current rows after the daemon marks unseen turns.
+   A blocked row takes priority over a finish in the same conversation. An open question can
+   therefore be sent at startup or when it replaces another question in the same wait. A finish
+   pending delivery drops out if either switch goes off, the owner views the session or another
+   turn begins.
+2. While a notice is due, the daemon reads the lock from `CGSessionCopyCurrentDictionary` and
+   the time since hardware input from `CGEventSourceSecondsSinceLastEventType` using
+   `kCGEventSourceStateHIDSystemState`. An unreadable sample counts as at the Mac and is logged
+   once. Delivery waits for a lock or two minutes of inactivity. A turn ending 30 seconds after
+   input qualifies 90 seconds later if there is no further input. Input at or after the finish
+   rules it out even if the owner leaves later.
+3. The daemon sends the notice to the gateway over the link with `POST /notice`. The notice counts
+   as posted once the gateway answers with the pairings it reached. If the gateway is down, the
+   daemon tries again on the next rebuild.
+   The gateway runs `agents-push`, a small Swift program `install.sh` compiles beside the notifier. One
    JSON object on its standard input names the phones, the text and the key's path; nothing secret is
    in its arguments. It seals the text for each phone (HPKE, CryptoKit), signs the APNs token (ES256) and
    posts over HTTP/2 (URLSession). This adds no dependency: Python's standard library has none of
@@ -91,27 +96,27 @@ Mac only over Tailscale. Without it the answer fails and says so.
    token back on its standard output, and the gateway keeps it in memory for 40 minutes and passes it
    in again. A Mac with no `swiftc` has no `agents-push`, and Mobile access's row says so.
 4. In clear, Apple sees the device token, the app, the time, the size and "A session needs you".
-   The session's name and id, the question with its id, its options and the notice id are sealed.
-   The app needs the two ids to open the card and to match a notification with a question.
+   The seal covers the notice kind and id, session name and id, text, question id and buttons.
 5. The push carries a collapse id, the session's id hashed with the key in the push record file, so
-   a session has one notification at a time and a later question replaces the earlier one, across a
+   a session has one notification at a time and a later notice replaces the earlier one, across a
    restart too.
-6. The phone's notification extension opens the seal and fills in the title, the question and the
+6. The phone's notification extension opens the seal and fills in the title, the text and the
    buttons. If it cannot, the plain sentence stays, with no buttons. Each notice gets a category of its
    own, which only the extension registers: iOS replaces the whole set at each write, so the extension
    adds to it one notice at a time, and the app never writes it. A category goes a week after it was
    made; a notification that old keeps its words, and a tap opens the card.
 
-| The session asks | Buttons |
+| Notice | Buttons |
 |---|---|
 | A permission | Yes, No |
 | One question, one pick, up to 4 options | Each option, by its words |
 | More than 4 options, several picks, or a set of questions | None: a tap opens the card |
 | An agent whose prompts the card cannot answer (omp, a remote pane that refuses keys) | None: a tap opens the card |
 | Something the Mac cannot read (a wait with no question) | None: "Waiting for you", a tap opens the card |
+| A finished turn | None. A tap opens the card. |
 
 The hook cuts a question at 300 characters and an option at 60. `agents-push` counts the whole push in
-bytes and cuts the question further, with an ellipsis, when it would pass APNs's 4,096.
+bytes and shortens the notice text, with an ellipsis, when it would pass APNs's 4,096.
 
 A `410` from APNs, or `400 BadDeviceToken`, removes the push record, unless the phone has registered
 another token since. Any other failure is logged and retried once after 30 s while the notice
@@ -147,10 +152,11 @@ a key may be in the pane say "may have happened".
 
 ## Taking a notification down
 
-Opening the app removes every notification whose question no longer stands. Until then an old one can
-stay, and the daemon's check refuses its button. No push takes it down: Apple allows two or three
-background pushes an hour, and one sent to an offline phone would displace a question APNs keeps for
-it.
+Opening the app removes notices for questions that no longer stand. A finished notice stays while any
+row of its session is unseen or unreadable. It goes when every row is seen or the session is gone.
+Until the next frame, an old notification can remain visible. The daemon refuses its buttons.
+Apple allows two or three background pushes an hour, and one sent to an offline phone would
+displace a question APNs keeps for it. The app removes stale notices using the frame alone.
 
 ## Authorization matrix, added rows
 
@@ -177,12 +183,14 @@ keeps that one while the session waits.
 **The notice**, as the daemon makes it and the phone opens it:
 
 ```json
-{"notice": "<32 hex>", "session": "<session id>", "question": "<question id or null>",
+{"notice": "<32 hex>", "kind": "asks", "session": "<session id>", "question": "<question id or null>",
  "title": "<session name>", "text": "<question>",
  "buttons": [{"pick": "yes", "label": "Yes"}, {"pick": "no", "label": "No"}]}
 ```
 
-`pick` is `"yes"`, `"no"` or a number from 1 to 4. `buttons` is empty where the table above says none.
+`kind` is required. For `"finished"`, `question` is null, `buttons` is empty and `text` is
+`"Finished"` or `"Turn failed: <error>"` with the row's `stop_error`. Both kinds use the card label as the title.
+For `"asks"`, `pick` is `"yes"`, `"no"` or a number from 1 to 4. `buttons` is empty where the table above says none.
 
 **`POST /notice`**, daemon to gateway on `gateway.sock`: the notice. The answer comes within 40 s:
 
@@ -290,7 +298,7 @@ this phone, or sent without that button. The page's server answers the route 404
 
 ## Tests
 
-- `phone_push.py`: failure modes 4 and 5, exact decisions from rows, away and time.
+- `phone_push.py`: failure modes 4 and 5, exact decisions from rows, both switches, last input and time.
 - Gateway: the matrix with an answer certificate (2, 3), over real TLS as the phone tests do, and the
   push records after a restart and after Off and On (10).
 - Daemon: an answer to a changed, answered or unknown notice types nothing, a question that came
@@ -307,6 +315,6 @@ this phone, or sent without that button. The page's server answers the route 404
 
 ## Not in this design
 
-- A typed reply from the notification, and notices for finished turns (ruling 2).
+- A typed reply from the notification.
 - An Apple Watch app or buttons of our own. Check 5 covers what iOS mirrors there.
 - Android, the App Store and other owners' push keys.

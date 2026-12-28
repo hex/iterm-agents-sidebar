@@ -825,13 +825,49 @@ your next message. The sheet leaves the terminal closed. You can still
 tap **Open terminal** where available.
 
 The list shows answer rows for Claude Code and Codex. Tap anywhere else
-on the card to open its tray, including a teammate's name, a child line
-or an option you can only read. For omp, open the tray to see the options
-and answer in the pane on the Mac.
+on the card to open its tray, including a subagent's line or an option you can
+only read. A teammate's line, or what it asks, opens the teammate's own tray.
+For omp, open the tray to see the options and answer in the pane on the Mac.
 
-VoiceOver reads the card and its child lines as one button that opens the
-tray. Each answer and checkbox has its own button. While an answer goes
-to the Mac, even after you tap **Retry**, the list and tray wait for the
+A waiting card counts the time in its pill, such as `Waiting 4m`. When the
+session gave a reason for the command it wants to run, the card shows it above
+the command. A turn that stopped on an error leaves `Turn failed:` and the error
+in red on the card, and a Codex job that failed has a red cross and `failed`.
+
+A resting Claude Code card shows up to three of its
+[project's commands](#project-commands), and **+N** opens the whole list with a
+field to filter it. A tap types the command into the session and sends it.
+
+A card also counts what its session has going on one quiet line, such as
+`3 open · 2 running · 1 scheduled`: tasks, commands and prompts. A session that
+uses more CPU, memory or disk than the limits set under Rows gets an orange
+`CPU`, `Mem` or `Disk` beside its facts. The tray
+has a row for each of these, and a tap opens a page with the list: the open
+tasks, the commands with a button to copy each, and each scheduled prompt with
+its time. **Task list** and **Background shells** on the On a card page turn the
+first two off.
+A session on another machine shows that machine's name, and a card in a worktree
+says `worktree of` and the session it came from.
+
+More than three finished subagents fold into one line with their count. Tap a
+teammate's line to open a tray of its own, with its question, **Show on the
+Mac** and **Close**.
+
+A line at the top of the list says when something on the Mac needs you: low free
+disk space, a machine that is not connected, or an account that needs a login.
+Tap it for the page behind it: the sessions that wrote the most, the machines,
+or Limits. A card in a [link](#linking-two-sessions) shows the link's line, as
+on the Mac.
+
+While the Mac offers to reopen
+[the windows iTerm2 closed](#restoring-the-windows-iterm2-closed), the offer
+sits at the top of the list, under the limits, with **Dismiss** and
+**Restore**. The windows open on the Mac, and Dismiss forgets them.
+
+VoiceOver reads the card and its subagents' lines as one button that opens the
+tray. Each answer, checkbox and teammate's line has its own button, and a
+teammate that waits also has an action on the card that opens its tray. While
+an answer goes to the Mac, even after you tap **Retry**, the list and tray wait for the
 result before you can answer that session again.
 
 On iPhone the sheet grows to fit the message. Once it fills the screen,
@@ -857,7 +893,8 @@ title's place under a line such as “Waiting · Claude asks”.
   lone question or a set's Submit answers; a permission prompt's Yes or No, a
   step inside a set and an answer the Mac refuses leave it open.
 - In the bottom bar, **Show on the Mac** brings the pane forward in iTerm2.
-  For an exited agent, **Resume** takes its place and Show moves to **More**.
+  For an exited agent the Mac can resume, **Resume** takes its place and Show
+  moves to **More**.
   **Open terminal**, **Camera** and **Send photo** appear where available.
 - Tap **Reply** on the right to write a message across one or more lines.
   The up arrow turns orange when you enter text. It sends the text followed
@@ -876,8 +913,12 @@ Tap **More** (…) for the rest of the session's actions.
   leaves it out while the card cannot link, for example when Link cards is off
   in Settings.
 - Context reads what fills a Claude Code session's context window and shows
-  the total and each category in the message.
+  the total and each category in the message. A session on another machine
+  doesn't have it.
 - `/compact` for Claude Code, Codex and omp, and `/rotate` for Claude Code.
+- The commands the session's project defines, each with its description. Past six,
+  **Commands** opens them as a list. The Project commands setting decides whether
+  they show here, on the card, in both places or nowhere, as on the Mac.
 - **/clear…** for Claude Code and omp, and **Close session…**. Each opens
   a dialog naming the action and session. Confirm to send it or cancel
   to leave the session alone.
@@ -929,7 +970,8 @@ Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
 tab status to the panel. Not now declines an offer, as the foot's does. The last three rows open pages too. History lists
 the conversations written to lately that have no card, and a tap opens one again
 in a new tab on the Mac; Activity shows the Mac's last seven days and each
-project's sessions. On The panel, Rebuild the panel registers it again, so
+project's sessions with the tokens they took, and **Uncached** and **+ cache**
+choose whether cache reads count, on the Mac's panel too. On The panel, Rebuild the panel registers it again, so
 iTerm2 draws it anew in every window, and two more rows open the repository and
 its releases on the Mac.
 
@@ -940,12 +982,17 @@ nickname, and an empty one goes back to its own name. While Claude Code uses a
 login no stored account holds, Add stores it. Read every account now reads each
 account's figures again.
 
-Uninstall, Mobile access, **Restore** and **Dismiss** for the windows iTerm2
-closed, running a project command from a card's chips or menu, the **Disk** chip
-with its list, the low-disk warning, **Auto-switch**, dragging cards into order,
-and Activity's **Uncached** and **+ cache** toggle stay on the Mac, with no
-control in the app. The app's Settings still has Disk heavy at and Low disk
-under, which set the two limits for the Mac's panel.
+With two or more stored accounts, **Auto-switch** sits above them. Under it are
+the switch the Mac expects next and why, the last one it made, and any model
+whose limit is full on every account. With no stored account, the page shows
+Claude's limits as the Mac's sessions last read them.
+
+**Context** in a tray lists what fills the session's context window. Tap a
+category with an arrow for its largest items. A list of its own holds what
+Claude Code loads only on use, which does not count toward the window.
+
+Uninstall, Mobile access and dragging cards into order stay on the Mac, with no
+control in the app.
 
 **A photo from the phone.** A paired device can send a photo to a Claude Code
 session on this Mac. **Send photo** in a card's tray, and the camera beside the
@@ -1171,8 +1218,15 @@ notification with the question and its answers as buttons. Tap one, and the
 Mac types it. The app stays closed.
 
 Away means you locked the Mac, or nobody has touched its keyboard, mouse or trackpad for
-2 minutes. A question still open when you leave goes out then. A finished turn
-sends nothing.
+2 minutes. A question still open when you leave goes out then.
+
+A turn that finishes while you are away sends a notification too, as long as
+**Show macOS notifications** under Alerts and **Notification** under When one
+finishes are on in the Mac's settings. Only turns that end after the Mac's
+keyboard, mouse or trackpad was last touched count. A tap opens the session's
+card. It has no buttons. With the app open, a notification shows as a banner,
+unless its session's tray or terminal is the one on the screen. Update the Mac before the app: one of them older than
+the other shows every notification as "A session needs you", with no buttons.
 
 To set it up:
 
@@ -1206,7 +1260,8 @@ over Tailscale. Away from both, the notification arrives and the answer does
 not. When an answer does not go through, or may not have, a second
 notification says so. The Mac takes one answer for each notification, and
 refuses a button whose question has changed or gone. Opening the app removes
-the notifications of questions that no longer stand.
+the notifications of questions that no longer stand and of finished turns you
+have seen.
 
 Apple's push service carries the notification. Apple can read the device, the app, the
 time, the size and the words "A session needs you". The Mac seals the session's name, the question

@@ -83,7 +83,10 @@ struct Notice {
     let text: String
 
     init(_ value: Any?) throws {
-        object = try fields(value, "notice", ["notice", "session", "question", "title", "text", "buttons"])
+        object = try fields(value, "notice", ["notice", "kind", "session", "question", "title", "text", "buttons"])
+        let kind = try string(object, "kind")
+        guard kind == "asks" || kind == "finished" else { throw InvalidField("kind") }
+        if kind == "finished", !(object["question"] is NSNull) { throw InvalidField("question") }
         for name in ["notice", "question"] {
             if name == "question", object[name] is NSNull { continue }
             let id = try string(object, name)
@@ -95,6 +98,7 @@ struct Notice {
         guard let buttons = object["buttons"] as? [Object], buttons.count <= 4 else {
             throw InvalidField("buttons")
         }
+        if kind == "finished", !buttons.isEmpty { throw InvalidField("buttons") }
         for item in buttons {
             let button = try fields(item, "buttons", ["pick", "label"])
             _ = try string(button, "label")

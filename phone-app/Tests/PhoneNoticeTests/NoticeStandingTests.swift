@@ -11,7 +11,7 @@ private struct Case: Sendable, CustomTestStringConvertible {
 }
 
 private func row(_ question: String?, of session: String = "s1", waits: Bool = true) -> NoticeRow {
-    NoticeRow(session: session, waits: waits, question: question)
+    NoticeRow(session: session, waits: waits, question: question, unseen: false)
 }
 
 private let cases = [
@@ -30,8 +30,21 @@ private let cases = [
 
 @Test(arguments: cases)
 private func aNoticeStandsWhileItsSessionAsksItsQuestion(_ case_: Case) throws {
-    var userInfo = ["notice": "0123456789abcdef0123456789abcdef", "session": "s1"]
+    var userInfo = ["notice": "0123456789abcdef0123456789abcdef", "session": "s1", "kind": "asks"]
     userInfo["question"] = case_.question
     let notice = try #require(NoticeReference(userInfo: userInfo))
     #expect(noLongerStanding(["delivered": notice], in: case_.rows) == (case_.stands ? [] : ["delivered"]))
+}
+
+@Test func aFinishedNoticeStandsUntilEveryRowOfItsSessionIsSeen() throws {
+    let info = ["notice": "0123456789abcdef0123456789abcdef", "session": "s1", "kind": "finished"]
+    let delivered = ["done": try #require(NoticeReference(userInfo: info))]
+    let seen = row(nil, waits: false)
+    let unseen = NoticeRow(session: "s1", waits: false, question: nil, unseen: true)
+    let unreadable = NoticeRow(session: "s1", waits: false, question: nil, unseen: nil)
+    let other = NoticeRow(session: "s2", waits: false, question: nil, unseen: true)
+    #expect(noLongerStanding(delivered, in: [seen, unseen]) == [])
+    #expect(noLongerStanding(delivered, in: [unreadable]) == [])
+    #expect(noLongerStanding(delivered, in: [seen, other]) == ["done"])
+    #expect(noLongerStanding(delivered, in: []) == ["done"])
 }

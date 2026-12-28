@@ -29,7 +29,7 @@ def batch(tmp_path):
     for path in (signing, phone):
         run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-out", path)
     public = run("openssl", "pkey", "-in", phone, "-pubout", "-outform", "DER")
-    notice = dict(notice="ab" * 16, session="test-session", question="cd" * 16,
+    notice = dict(kind="asks", notice="ab" * 16, session="test-session", question="cd" * 16,
                   title="Greenhouse", text="Transplant 茉莉花苗?",
                   buttons=[dict(pick="yes", label="Proceed"), dict(pick="no", label="取消操作")])
     push = dict(pairing="test-phone", device_token="af" * 32, topic="test.example.sidebar",

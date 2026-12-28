@@ -6,14 +6,15 @@ private enum PanelCardSettled: EnvironmentKey {
     static let defaultValue: @MainActor @Sendable () -> Bool = { false }
 }
 
-private enum PanelAnswersHidden: EnvironmentKey {
+private enum PanelButtonsHidden: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
-    var panelAnswersHidden: Bool {
-        get { self[PanelAnswersHidden.self] }
-        set { self[PanelAnswersHidden.self] = newValue }
+    /// A card drawn as a picture of itself: its answers and commands take no tap, so VoiceOver passes them by.
+    var panelButtonsHidden: Bool {
+        get { self[PanelButtonsHidden.self] }
+        set { self[PanelButtonsHidden.self] = newValue }
     }
 
     /// The lead's position guards every answer drawn on its card, including a teammate's.
@@ -40,7 +41,7 @@ struct PanelAnswering {
 
     init(_ row: PanelRow, sent: PanelAnswerMark?) {
         let first: String? = switch row.question {
-        case let .gate(_, _, id): id
+        case let .gate(_, _, id, _): id
         case let .choice(text, _, _, _, _, _): text
         case nil: nil
         }
@@ -71,7 +72,7 @@ struct PanelAnswers: View {
     let actions: PanelActions?
     let surface: Surface
     @Environment(\.panelCardSettled) private var cardSettled
-    @Environment(\.panelAnswersHidden) private var answersHidden
+    @Environment(\.panelButtonsHidden) private var answersHidden
     /// Closes the sheet once the Mac took an answer that ends the question, whether or not these rows are still
     /// drawn by then; nil in the iPad's column, where the menu stays and the rows give way to it.
     let onQuestionEnded: (() -> Void)?

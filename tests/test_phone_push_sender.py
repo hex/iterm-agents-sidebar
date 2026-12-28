@@ -9,11 +9,18 @@ import sys
 import pytest
 
 from phone_push_records import PushRecords
-from phone_push_sender import Sender
+from phone_push_sender import Sender, valid_notice
 from test_phone import pairing_certificate
 
-NOTICE = dict(notice="ab" * 16, session="test", question="cd" * 16, title="Panel", text="Prompt",
+NOTICE = dict(kind="asks", notice="ab" * 16, session="test", question="cd" * 16, title="Panel", text="Prompt",
               buttons=[{"pick": "yes", "label": "Yes"}, {"pick": "no", "label": "No"}])
+
+
+def test_finished_notices_have_neither_question_nor_buttons():
+    finished = dict(NOTICE, kind="finished", text="Finished", question=None, buttons=[])
+    assert valid_notice(finished)
+    assert not valid_notice(dict(finished, question=NOTICE["question"]))
+    assert not valid_notice(dict(finished, buttons=NOTICE["buttons"]))
 
 
 def stand_in(folder):

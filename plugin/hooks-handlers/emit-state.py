@@ -441,8 +441,11 @@ def question_from(payload):
         # A set also travels whole: the card follows the pane through it.
         return {**shown[0], "more": len(questions) - 1, **({"set": shown} if len(shown) > 1 else {})}
     summary = given.get("command") or given.get("file_path") or given.get("path") or ""
-    asked = {"tool": tool,
-             "summary": clip(str(summary).strip().splitlines()[0], SUMMARY_LIMIT) if summary else ""}
+    lines = str(summary).strip().splitlines()
+    first = lines[0] if lines else ""
+    if len(lines) > 1:
+        first += "…"
+    asked = {"tool": tool, "summary": clip(first, SUMMARY_LIMIT)}
     # Why it wants to: Codex's escalation reason, Claude's Bash description.
     reason = " ".join(str(given.get("description") or "").split())
     if reason:

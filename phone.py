@@ -144,6 +144,7 @@ ROUTES = {
     ("GET", "/live"): RouteKind.LIVE,
     **{("POST", path): RouteKind.ACTION for path in (
         "/settings", "/taskmaster", "/action", "/accounts", "/update", "/statusline", "/tab-status",
+        "/closed-windows/restore", "/closed-windows/dismiss",
         "/context", "/reopen", "/link", "/untie", "/review", "/stop-port", "/open-port",
         "/github", "/rebuild", "/page-error",
     )},

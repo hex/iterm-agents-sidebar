@@ -99,6 +99,7 @@ SOURCES = {
     "postUntie": function(PAGE, "postUntie"), "postReview": function(PAGE, "postReview"),
     "openGithub": function(PAGE, "openGithub"), "render": function(PAGE, "render"),
     "takeRelease": function(PAGE, "takeRelease"), "takeOffer": function(PAGE, "takeOffer"),
+    "dismissOffer": function(PAGE, "dismissOffer"),
     "rebuild": listener("reload", "contextmenu"), "push": function(PAGE, "push"),
 }
 #: Fixture -> (method, path, the page code that sends it, the keys of its body the page leaves undefined there, which
@@ -130,6 +131,8 @@ SENT = {
     "update": ("POST", "/update", "takeRelease", set()),
     "statusline": ("POST", "/statusline", "takeOffer", set()),
     "tab-status": ("POST", "/tab-status", "takeOffer", set()),
+    "restore-windows": ("POST", "/closed-windows/restore", "takeOffer", set()),
+    "dismiss-windows": ("POST", "/closed-windows/dismiss", "dismissOffer", set()),
     "rebuild": ("POST", "/rebuild", "rebuild", set()),
     "context": ("POST", "/context", "readContext", set()),
     "past": ("GET", "/past", "readPast", set()),
@@ -330,6 +333,12 @@ class Recorder:
             link_fn=self.effect("/link", {"partnership": {"id": "p"}}), github_fn=self.effect("/github"),
             untie_fn=self.effect("/untie"), review_fn=self.effect("/review"), reopen_fn=self.effect("/reopen"),
             stop_port_fn=self.effect("/stop-port"), open_port_fn=self.effect("/open-port"),
+            restore_fn=self.effect("/closed-windows/restore", {
+                "windows": 1, "window_ids": ["window-0"], "panes": 3, "resumed": 1,
+                "shells": [{"path": "/tmp/project", "reason": "typing refused"},
+                           {"path": None, "reason": "no shell prompt after 10 s"}],
+                "stopped": "phone access changed"}),
+            dismiss_fn=self.effect("/closed-windows/dismiss"),
             rebuild_fn=self.effect("/rebuild"), log_fn=self.effect("/page-error"), past_fn=read_history,
             # The report itself, of folders with no logs, at one moment.
             activity_fn=lambda days: activity.report(logs, logs, days, REPORTED_AT, {}, datetime.timezone.utc))
@@ -374,19 +383,26 @@ def test_each_request_carries_the_keys_and_target_the_page_sends(name):
     # The page's own target, its token aside.
     page_targets = [re.sub(r"[?&]token=\$\{encodeURIComponent\(TOKEN\)\}", "", found)
                     for found in re.findall(r"fetch\(`([^`]+)`", code)]
-    if source == "takeOffer":
-        assert f'endpoint: "{path}"' in PAGE
+    if source in ("takeOffer", "dismissOffer"):
+        dismiss = source == "dismissOffer"
+        entry = offer_entry("/closed-windows/restore" if dismiss else path)
+        assert page_targets == (["${offer.dismiss}"] if dismiss else ["${offer.endpoint}"])
+        if dismiss:
+            assert f'dismiss: "{path}"' in entry
+        if "names:" in entry:
+            assert "JSON.stringify(named)" in code
+            assert "{offer: snapshot.closed_windows.offer}" in entry
+            assert json.loads(body) == {"offer": "a" * 64}
+        else:
+            assert body == b""
+        return
     elif source == "sendPortAct":
         assert page_targets == ["${path}"] and f'sendPortAct("{path}"' in PAGE
     else:
         assert path in page_targets
-    if method == "GET" or source in ("takeRelease", "takeOffer", "rebuild"):
+    if method == "GET" or source in ("takeRelease", "rebuild"):
         assert body == b""
-        if source == "takeOffer":
-            # takeOffer posts a body only for an offer whose entry names what it acts on.
-            assert "names:" not in offer_entry(path)
-        else:
-            assert "JSON.stringify" not in code or source == "push"
+        assert "JSON.stringify" not in code or source == "push"
         return
     if source == "push":
         # The change itself is the body; the schema test checks its keys and values.

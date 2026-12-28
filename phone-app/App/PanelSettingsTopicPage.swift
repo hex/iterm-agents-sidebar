@@ -342,13 +342,15 @@ struct PanelSettingsTopicPage: View {
         }
         var threshold = base.contextThreshold
         if case let .wholeNumber(_, value)? = store.values[PanelWholeNumber.contextThreshold.rawValue] { threshold = Double(value) }
+        var projectCommands = base.projectCommands
+        if case let .projectCommands(place)? = store.values[PanelChoice.projectCommands.key] { projectCommands = place }
         return PanelCardSettings(contextThreshold: threshold, showBranch: on(.showBranch, base.showBranch),
                                  showModel: on(.showModel, base.showModel), showTask: on(.showTask, base.showTask),
                                  showTaskActivity: on(.showTaskActivity, base.showTaskActivity),
                                  showTaskAge: on(.showTaskAge, base.showTaskAge),
                                  showTaskBar: on(.showTaskBar, base.showTaskBar),
                                  showAgents: on(.showAgents, base.showAgents),
-                                 finishedWash: on(.finishedWash, base.finishedWash))
+                                 finishedWash: on(.finishedWash, base.finishedWash), projectCommands: projectCommands)
     }
 
     private let previewCap: CGFloat = 220
@@ -379,7 +381,7 @@ struct PanelSettingsTopicPage: View {
                 PanelCard(rows: card, context: PanelContext(ink: ink, settings: cardSettings, now: context.now))
             }
             .mask { previewFade }
-            .environment(\.panelAnswersHidden, true)
+            .environment(\.panelButtonsHidden, true)
             .allowsHitTesting(false)
         }
         .padding(.horizontal, 16)

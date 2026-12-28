@@ -65,7 +65,7 @@ func heartbeatDefaultsToFreshUnlessExplicitlyFalse(_ text: String) throws {
     ])))
 }
 
-private let cardSettingsJSON = #"{"context_threshold":55,"show_branch":false,"show_model":true,"show_task":true,"show_task_activity":true,"show_task_age":false,"show_task_bar":true,"show_agents":true,"finished_wash":true}"#
+private let cardSettingsJSON = #"{"context_threshold":55,"show_branch":false,"show_model":true,"show_task":true,"show_task_activity":true,"show_task_age":false,"show_task_bar":true,"show_agents":true,"finished_first":true,"finished_wash":true,"project_commands":"card","show_task_list":false,"show_shells":true,"auto_switch":true}"#
 
 @Test func aFrameCarriesWhatAPhoneCardReads() throws {
     let text = snapshot(#"{"groups":[{"name":"AGENTS","rows":["#
@@ -78,13 +78,13 @@ private let cardSettingsJSON = #"{"context_threshold":55,"show_branch":false,"sh
         + ##","codex":{"windows":[{"label":"5-hour","used":22.0,"resets_at":1796014400,"minutes":300,"pace":null}]},"terminal_background":"#fdf6e3"}"##)
     let settings = PanelCardSettings(contextThreshold: 55, showBranch: false, showModel: true, showTask: true,
                                      showTaskActivity: true, showTaskAge: false, showTaskBar: true, showAgents: true,
-                                     finishedWash: true)
+                                     finishedWash: true, projectCommands: .card, showTaskList: false, autoSwitch: true)
     #expect(try PanelEvent.decode(text) == .snapshot(PanelFrame(
         groups: [PanelGroup(name: "AGENTS", rows: [
             PanelRow(sessionID: "s1", depth: 0, label: "beacon", state: .blocked,
                      task: PanelTask(title: "Ship it", activity: nil, percent: nil, done: false, reportedAt: 1795999990),
                      model: nil, context: nil, branch: nil, provider: nil,
-                     question: .gate(tool: "Bash", summary: "npm run migrate", id: "gate-1")),
+                     question: .gate(tool: "Bash", summary: "npm run migrate", id: "gate-1"), blockedSince: 1796000000),
             PanelRow(sessionID: "s2", depth: 0, label: "cache", state: .blocked, task: nil, model: nil, context: nil,
                      branch: nil, provider: nil,
                      question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 1)),
@@ -107,7 +107,7 @@ private let cardSettingsJSON = #"{"context_threshold":55,"show_branch":false,"sh
         ],
         codex: PanelCodex(windows: [PanelWindow(label: "5-hour", used: 22, resetsAt: 1796014400, paceExpected: nil)],
                           reserve: nil),
-        terminalBackground: "#fdf6e3")))
+        terminalBackground: "#fdf6e3", switching: PanelSwitching())))
 }
 
 // A section beside the sessions that cannot be read is named, and the sessions stay live: refusing the frame would
@@ -217,7 +217,7 @@ private let rowHead = #"{"groups":[{"name":"A","rows":[{"session_id":"s","depth"
 private let rowEnd = "}]}]}"
 private let settingsHead = #"{"groups":[],"card_settings":{"context_threshold":"#
 private let settingsTail = #","show_branch":true,"show_model":true,"show_task":true,"show_task_activity":true,"#
-    + #""show_task_age":true,"show_task_bar":true,"show_agents":true,"finished_wash":true}}"#
+    + #""show_task_age":true,"show_task_bar":true,"show_agents":true,"finished_first":true,"finished_wash":true,"project_commands":"both","show_task_list":true,"show_shells":true,"auto_switch":false}}"#
 private let codexWindow = #"{"groups":[],"codex":{"windows":[{"label":"5-hour","#
 
 // Each range at the end a mutant could move: one value past it refuses the row or the section it sits in, by name.
@@ -286,7 +286,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
         + #"{"session_id":"s1","depth":0,"label":"one","state":"blocked","question":{"question":"Which?","options":["a"],"id":"q1"}},"#
         + #"{"session_id":"s2","depth":0,"label":"two","state":"blocked","question":{"question":"Which?","options":["a"]}},"#
         + #"{"session_id":"s3","depth":0,"label":"three","state":"blocked","question":{"tool":"Bash","id":"g1"}},"#
-        + #"{"session_id":"s4","depth":0,"label":"four","state":"working"},"#
+        + #"{"session_id":"s4","depth":0,"label":"four","state":"idle","unseen":true},"#
         + #"{"session_id":"s5","depth":0,"label":5,"state":"blocked"}]}]}"#)
     guard case let .snapshot(frame) = try PanelEvent.decode(text) else {
         Issue.record("not a snapshot")
@@ -294,9 +294,11 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
     }
     #expect(frame.groups[0].rows.map { $0.question?.id } == ["q1", nil, "g1", nil])
     #expect(frame.noticeRows == [
-        NoticeRow(session: "s1", waits: true, question: "q1"), NoticeRow(session: "s2", waits: true, question: nil),
-        NoticeRow(session: "s3", waits: true, question: "g1"), NoticeRow(session: "s4", waits: false, question: nil),
-        NoticeRow(session: "s5", waits: true, question: nil),
+        NoticeRow(session: "s1", waits: true, question: "q1", unseen: false),
+        NoticeRow(session: "s2", waits: true, question: nil, unseen: false),
+        NoticeRow(session: "s3", waits: true, question: "g1", unseen: false),
+        NoticeRow(session: "s4", waits: false, question: nil, unseen: true),
+        NoticeRow(session: "s5", waits: true, question: nil, unseen: nil),
     ])
     // The frame a stream opens with before the Mac's first rebuild lists no session and says nothing of any.
     #expect(PanelFrame(groups: []).noticeRows == nil)
@@ -347,6 +349,42 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
             == .snapshot(PanelFrame(groups: [])))
 }
 
+/// The second frame tests/test_rebuild.py keeps equal to what a rebuild sends: why a command waits, a turn that failed
+/// over a failed Codex job, a project's commands, a session to resume and the windows iTerm2 closed.
+@Test func theFrameOfRestingCardsARebuildSendsDecodes() throws {
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/daemon-frame-resting.json")
+    let json = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture))
+    let line = String(decoding: try JSONSerialization.data(withJSONObject: json), as: UTF8.self)
+    guard case let .snapshot(frame) = try PanelEvent.decode(snapshot(line)) else {
+        Issue.record("not a snapshot")
+        return
+    }
+    #expect(frame.unreadableSections == [])
+    let offer = "eebbc83bce48aae2b3c6092964824f76416adf57d92c41f322c11535ee792209"
+    #expect(frame.closedWindows == PanelClosedWindows(windows: 2, panes: 6, offer: try #require(PanelWindowOfferID(offer))))
+    #expect(frame.groups.map(\.unreadable) == [[]])
+    #expect(frame.groups.first?.rows == [
+        PanelRow(sessionID: "s9", depth: 0, label: "web-shop", state: .blocked, task: nil, model: nil, context: nil,
+                 branch: nil, provider: nil,
+                 question: .gate(tool: "Bash", summary: "npm run migrate -- --env staging --to 20261228_add_cache_size --verbose",
+                                 id: "gate-1", reason: "Apply the new column to the staging database before the tests run"),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789479760),
+        PanelRow(sessionID: "s-cache", depth: 0, label: "cache", state: .idle, task: nil, model: "Fable 5.1", context: 40,
+                 branch: "feat/cache", provider: nil,
+                 subagents: [PanelSubagent(name: nil, type: "review", model: nil, since: 1789479400, ended: 1789479580,
+                                           provider: "codex", phase: "failed")],
+                 linkRefusal: "linking is off in Settings", stopError: "overloaded_error",
+                 commands: [PanelCommand(name: "test", description: "Runs the unit tests."),
+                            PanelCommand(name: "deploy-staging", description: "Deploys the branch to staging"),
+                            PanelCommand(name: "lint", description: nil),
+                            PanelCommand(name: "seed", description: "Fills the database")],
+                 contextReadable: true),
+        PanelRow(sessionID: "s-old", depth: 0, label: "old-api", state: .exited, task: nil, model: nil, context: nil,
+                 branch: nil, provider: nil, linkRefusal: "linking is off in Settings", resumable: true),
+    ])
+}
+
 /// The frame tests/test_rebuild.py keeps equal to what a rebuild sends: a Claude at a gate with a running and a
 /// finished subagent; a Claude asking a question, whose task note has no title, with a working teammate under it; a
 /// Codex that finished while you looked away, with its task, model, context and branch; a shell; accounts as
@@ -372,13 +410,13 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                                            ended: nil),
                              PanelSubagent(name: "indexer", type: "Explore", model: "Opus 5", since: 1789479000,
                                            ended: 1789480500)],
-                 linkRefusal: "linking is off in Settings"),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789480900),
         // A task note with no title: the row is still read, and stays a card that waits on you.
         PanelRow(sessionID: "s-ask", depth: 0, label: "atlas", state: .blocked,
                  task: PanelTask(title: nil, activity: nil, percent: nil, done: false, reportedAt: nil),
                  model: "Fable 5.1", context: nil, branch: nil, provider: nil,
                  question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 0),
-                 linkRefusal: "linking is off in Settings"),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789480800),
         PanelRow(sessionID: "s-mate", depth: 1, label: "atlas-tests", state: .working, task: nil, model: "Opus 5",
                  context: nil, branch: nil, provider: nil, workingSince: 1789479700,
                  linkRefusal: "linking is off in Settings"),
@@ -392,7 +430,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                                               task: nil, model: nil, context: nil, branch: "main", provider: nil,
                                               linkRefusal: "linking is off in Settings")])
     let buckets = PanelBuckets(frame, now: 1789480950)
-    #expect(buckets.sections.map { $0.cards.map(\.id) } == [["s9", "s-ask"], ["s-luna"], ["s-zsh"]])
+    #expect(buckets.sections.map { $0.cards.map(\.id) } == [["s-ask", "s9"], ["s-luna"], ["s-zsh"]])
     #expect(buckets.card("s-ask")?.teammates.map(\.sessionID) == ["s-mate"])
     #expect(frame.cardSettings == .panelDefaults)
     #expect(frame.terminalBackground == "#1e1e2e")

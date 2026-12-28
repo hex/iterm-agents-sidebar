@@ -137,8 +137,8 @@ nothing. With it, `install.sh` builds
 `~/.local/share/agents-sidebar/Agents.app`, macOS asks once to allow its
 notifications, and the app gets its own entry in System Settings where you set
 its sound and banner style. It also builds
-`~/.local/share/agents-sidebar/agents-push`, which sends a waiting question to
-your phone once you [set that up](docs/usage.md#answering-from-a-notification).
+`~/.local/share/agents-sidebar/agents-push`, which sends a waiting question or a
+finished turn to your phone once you [set that up](docs/usage.md#answering-from-a-notification).
 
 ## Using it
 
@@ -656,8 +656,8 @@ refresh token in its own Keychain item and calls Anthropic's token and usage
 endpoints with it, which [docs/accounts.md](docs/accounts.md#before-you-store-anything)
 explains before you do; while the taskmaster is on, a question it judges goes to
 Claude, as below; and once a phone turns on **Answer from notifications**,
-a session's question goes to Apple's push service while you are away from the
-Mac, sealed so that only your phone can read it
+a session's question, or word that its turn finished, goes to Apple's push service
+while you are away from the Mac, sealed so that only your phone can read it
 ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 The panel sends no telemetry.
 
@@ -680,8 +680,7 @@ Unix socket in `~/.local/share/agents-sidebar/link`, a folder only your user
 can open. No device reaches the daemon any other way. A paired device may ask the daemon for what
 the panel's own page asks, except Uninstall, Mobile access itself and showing a
 path in Finder, which stay on this Mac. The app also has no `Disk` chip or
-low-disk warning, no Restore or Dismiss for closed windows, no project command chips
-or menu entries, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice
+low-disk warning, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice
 on Activity, so those stay on this Mac too. A paired device can also
 open a terminal on a card whose session runs in a pane of this Mac's tmux, in a
 tab of iTerm2's tmux integration: the
@@ -709,7 +708,8 @@ transcript after the file goes.
 With **Answer from notifications** on, a question that waits while you are
 away from the Mac arrives as a notification with its answers as buttons. Its
 button works without opening the app, so anyone holding the unlocked phone can
-answer ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
+answer. A turn that finishes while you are away arrives too, when the Mac's own
+notifications of finished turns are on ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 
 The **Camera** tile sends a JPEG with your drawing and text already in it.
 The gateway keeps these shots in

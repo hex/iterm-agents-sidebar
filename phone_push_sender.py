@@ -22,7 +22,11 @@ def valid_id(value):
 
 
 def valid_notice(body):
-    if not isinstance(body, dict) or body.keys() != {"notice", "session", "question", "title", "text", "buttons"}:
+    if not isinstance(body, dict) or body.keys() != {"kind", "notice", "session", "question", "title", "text", "buttons"}:
+        return False
+    if body["kind"] not in ("asks", "finished"):
+        return False
+    if body["kind"] == "finished" and (body["question"] is not None or body["buttons"]):
         return False
     if not valid_id(body["notice"]) or body["question"] is not None and not valid_id(body["question"]):
         return False

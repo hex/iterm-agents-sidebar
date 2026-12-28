@@ -1,77 +1,12 @@
-// ABOUTME: The activity of the Mac's last seven days on the phone: each day's prompts, conversations, lines and pull
-// ABOUTME: requests from Claude Code and turns from Codex, then each project's sessions, read from the Mac when it opens.
+// ABOUTME: The activity of the Mac's last seven days on the phone: the week's tokens, each day's prompts, tokens, lines and
+// ABOUTME: pull requests, then each project's tokens and sessions, read from the Mac when it opens.
 import PhonePairing
 import SwiftUI
 
-/// What the phone shows of an activity report: `activity.report`'s days, each with its Claude Code rows summed and its
-/// Codex turns, and its projects.
-struct PanelActivityWeek: Equatable {
-    struct Day: Equatable {
-        let date: String
-        let prompts: Int
-        let conversations: Int
-        let added: Int
-        let removed: Int
-        let pullRequests: Int
-        let codexTurns: Int
-    }
-
-    struct Project: Equatable {
-        /// Its folder; nil for the rows no folder holds.
-        let path: String?
-        let sessions: Int
-        let pullRequests: Int
-    }
-
-    let days: [Day]
-    let projects: [Project]
-
-    /// The Mac's report; nil when a day or a project lacks a count the phone shows.
-    init?(_ json: Data) {
-        guard let report = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
-              let days = report["days"] as? [[String: Any]], let projects = report["projects"] as? [[String: Any]]
-        else { return nil }
-        var readDays: [Day] = []
-        for day in days {
-            guard let date = day["date"] as? String, let claude = day["claude"] as? [[String: Any]],
-                  let codex = day["codex"] as? [[String: Any]] else { return nil }
-            var prompts = 0, conversations = 0, added = 0, removed = 0, pullRequests = 0, turns = 0
-            for row in claude {
-                guard let rowPrompts = count(row["prompts"]), let rowConversations = count(row["conversations"]),
-                      let lines = row["lines"] as? [String: Any], let rowAdded = count(lines["added"]),
-                      let rowRemoved = count(lines["removed"]), let rowPRs = count(row["prs"]) else { return nil }
-                prompts += rowPrompts
-                conversations += rowConversations
-                added += rowAdded
-                removed += rowRemoved
-                pullRequests += rowPRs
-            }
-            for thread in codex {
-                guard let threadTurns = count(thread["turns"]) else { return nil }
-                turns += threadTurns
-            }
-            readDays.append(Day(date: date, prompts: prompts, conversations: conversations, added: added,
-                                removed: removed, pullRequests: pullRequests, codexTurns: turns))
-        }
-        var readProjects: [Project] = []
-        for project in projects {
-            guard let sessions = count(project["sessions"]), let pullRequests = count(project["prs"]) else { return nil }
-            readProjects.append(Project(path: project["project"] as? String, sessions: sessions,
-                                        pullRequests: pullRequests))
-        }
-        self.days = readDays
-        self.projects = readProjects
-    }
-}
-
-/// A JSON number that is a whole count, never a boolean.
-private func count(_ value: Any?) -> Int? {
-    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-    return number as? Int
-}
-
 struct PanelActivityView: View {
     let actions: PanelActions
+    /// Whether the tokens count cache reads is a setting of the Mac's, so its panel shows the same figures.
+    let store: PanelSettingsStore
     @State private var report: PanelActivityWeek?
     @State private var unreadable = false
     @State private var failed = false
@@ -79,10 +14,35 @@ struct PanelActivityView: View {
     var body: some View {
         List {
             if let report {
+                let withCache = store.isOn(.activityCache)
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(report.summary(withCache: withCache)).font(.headline)
+                        if let split = report.split(withCache: withCache) {
+                            Text(split).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("activity.week")
+                    Picker("Tokens", selection: Binding(get: { withCache }, set: {
+                        store.save(.toggle(.activityCache, $0), label: "Tokens")
+                    })) {
+                        Text("Uncached").tag(false)
+                        Text("+ cache").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("activity.cache")
+                }
                 Section("Days") {
                     ForEach(Array(report.days.enumerated()), id: \.offset) { _, day in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(day.date).monospacedDigit()
+                            HStack {
+                                Text(day.date)
+                                Spacer(minLength: 8)
+                                Text(PanelWords.short(day.claude.count(withCache: withCache) + day.codex.count(withCache: withCache)))
+                                    .accessibilityLabel("\(PanelWords.short(day.claude.count(withCache: withCache) + day.codex.count(withCache: withCache))) tokens")
+                            }
+                            .monospacedDigit()
                             Text(words(day)).font(.footnote).foregroundStyle(.secondary)
                         }
                         .frame(minHeight: 44, alignment: .leading)
@@ -92,13 +52,17 @@ struct PanelActivityView: View {
                 }
                 Section("Projects") {
                     if report.projects.isEmpty { Text("No project had a session this week.").foregroundStyle(.secondary) }
-                    ForEach(Array(report.projects.enumerated()), id: \.offset) { _, project in
+                    ForEach(Array(report.projects(withCache: withCache).enumerated()), id: \.offset) { _, project in
                         HStack {
-                            Text(project.path.map { ($0 as NSString).lastPathComponent } ?? "No folder")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(project.path.map { ($0 as NSString).lastPathComponent } ?? "No folder")
+                                Text("\(project.sessions) sessions · \(project.pullRequests) PRs")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
                             Spacer(minLength: 8)
-                            Text("\(project.sessions) sessions · \(project.pullRequests) PRs")
-                                .monospacedDigit().foregroundStyle(.secondary)
+                            Text(PanelWords.short(project.tokens.count(withCache: withCache)))
                         }
+                        .monospacedDigit()
                         .frame(minHeight: 44)
                         .accessibilityElement(children: .combine)
                     }

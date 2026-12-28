@@ -198,6 +198,8 @@ struct PanelInk {
     var sevCrit: Color { color(palette.sevCrit) }
     var hot: Color { color(palette.hot) }
     var alert: Color { color(palette.alert) }
+    /// Words that say a turn or a job failed, dark enough to read on a light card.
+    var failed: Color { color(dark ? 0xff6961 : 0xd70015) }
     var accentInk: Color { color(palette.accentInk) }
     var name: Color { color(palette.name) }
     var taskTitle: Color { color(palette.taskTitle) }
@@ -210,6 +212,8 @@ struct PanelInk {
     var hoodOff: Color { color(dark ? 0x8e8e93 : 0x8a8a90) }
     var onBadge: Color { color(dark ? 0x30d158 : 0x1a7f37) }
     var onBadgeInk: Color { color(dark ? 0x0b2912 : 0xffffff) }
+    /// A worktree's fork mark.
+    var worktree: Color { color(dark ? 0xc79bea : 0xa15bd6) }
     static let claude = Color(.sRGB, red: 0xd9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
     static let openai = Color(.sRGB, red: 0x10 / 255, green: 0xa3 / 255, blue: 0x7f / 255)
 
@@ -243,9 +247,30 @@ struct Mark: View {
 }
 
 extension PanelProviderMark {
-    var glyph: PanelMark.Glyph { self == .claude ? PanelMark.claude : PanelMark.openai }
-    var ink: Color { self == .claude ? PanelInk.claude : PanelInk.openai }
-    var spoken: String { self == .claude ? "Claude" : "Codex" }
+    var glyph: PanelMark.Glyph {
+        switch self {
+        case .claude: PanelMark.claude
+        case .openai: PanelMark.openai
+        case .omp: PanelMark.omp
+        }
+    }
+
+    /// Its colour on a card: omp has none of its own and takes the facts' ink.
+    func colour(_ ink: PanelInk) -> Color {
+        switch self {
+        case .claude: PanelInk.claude
+        case .openai: PanelInk.openai
+        case .omp: ink.dim
+        }
+    }
+
+    var spoken: String {
+        switch self {
+        case .claude: "Claude"
+        case .openai: "Codex"
+        case .omp: "omp"
+        }
+    }
 }
 
 // MARK: - What a card shows
@@ -281,7 +306,7 @@ struct PanelPill: View {
 
     private var parts: (String, Color, Color) {
         switch face {
-        case .waiting: ("Waiting", ink.warn, ink.sevWarn.opacity(0.2))
+        case .waiting: (face.word, ink.warn, ink.sevWarn.opacity(0.2))
         case .working: ("Working", ink.litInk, ink.lit.opacity(0.14))
         case let .long(figure): ("Long \(figure)", ink.warn, ink.warn.opacity(0.16))
         case .idle, .done: ("Idle", ink.dim, ink.fg.opacity(0.08))
@@ -332,13 +357,15 @@ func panelFigure(_ value: Double) -> String {
     value.rounded() == value ? String(PanelWords.whole(value)) : String(format: "%.1f", value)
 }
 
-/// Branch, model and the context figure once it reaches the warning threshold, in 10px mono.
+/// The other machine it runs on, branch, model and the context figure once it reaches the warning threshold, in 10px
+/// mono, then a chip for what the Mac calls heavy about it.
 struct PanelFacts: View {
     let row: PanelRow
     let context: PanelContext
 
     private var chips: [(glyph: PanelMark.Glyph, text: String, alert: Bool, branch: Bool)] {
         var chips: [(PanelMark.Glyph, String, Bool, Bool)] = []
+        if let host = row.host { chips.append((PanelMark.host, host, false, false)) }
         if context.settings.showBranch, let branch = row.branch { chips.append((PanelMark.branch, branch, false, true)) }
         if context.settings.showModel, let model = row.model { chips.append((PanelMark.model, model, false, false)) }
         if let used = row.context, used >= context.settings.contextThreshold {
@@ -347,7 +374,7 @@ struct PanelFacts: View {
         return chips
     }
 
-    var hasChips: Bool { !chips.isEmpty }
+    var hasChips: Bool { !chips.isEmpty || !row.work.alarms.isEmpty }
     @Environment(\.panelScale) private var scale
 
     var body: some View {
@@ -360,6 +387,7 @@ struct PanelFacts: View {
                 FactChip(glyph: chip.glyph, glyphInk: chipInk, text: chip.text, ink: chipInk,
                          first: index == 0 || scale > 1, splitsBranch: chip.branch)
             }
+            ForEach(row.work.alarms, id: \.word) { PanelAlarmChip(alarm: $0, ink: ink) }
         }
         .panelLine(10, alignment: .leading)
     }
@@ -443,7 +471,8 @@ struct PanelReport: View {
     }
 }
 
-/// What a waiting card asks: the tool and its command in mono, or the question.
+/// What a waiting card asks: why the agent wants to run something, then the tool and its whole command in mono, or the
+/// question.
 struct PanelAsk: View {
     let question: PanelQuestion
     let answer: PanelAnswering
@@ -453,11 +482,15 @@ struct PanelAsk: View {
     var body: some View {
         Group {
             switch question {
-            case let .gate(tool, summary, _):
-                HStack(alignment: .firstTextBaseline, spacing: px(5)) {
-                    Text(tool).panelFont(11, .semibold)
-                    if let summary, !summary.isEmpty { Text(summary).panelFont(10.5, mono: true).panelLineLimit(1) }
+            case let .gate(tool, summary, _, reason):
+                VStack(alignment: .leading, spacing: px(6)) {
+                    if let reason, !reason.isEmpty { Text(reason).panelFont(11) }
+                    HStack(alignment: .firstTextBaseline, spacing: px(5)) {
+                        Text(tool).panelFont(11, .semibold)
+                        if let summary, !summary.isEmpty { Text(summary).panelFont(10.5, mono: true) }
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             case let .choice(text, _, more, _, set, _):
                 let words = answer.words(text, set)
                 let remaining = set.isEmpty ? more : set.count - 1 - (answer.mark?.steps ?? 0)
@@ -536,8 +569,8 @@ struct PanelUnreadableGate: View {
 
 // MARK: - Children
 
-/// One line under a card: a subagent or a teammate, an elbow from the line above, stacked dots (a tick once finished),
-/// its name over a teammate's state, its model and how long it ran.
+/// One line under a card: a subagent or a teammate, an elbow from the line above, stacked dots (a tick once finished, a
+/// red cross for a Codex job that failed), its name over how it stands, its model and how long it ran.
 struct PanelChildLine: View {
     let child: PanelChild
     let provider: PanelProviderMark?
@@ -549,21 +582,28 @@ struct PanelChildLine: View {
     private var ran: String? { child.ran }
     private var finished: Bool { child.finished }
 
-    /// A teammate's state as its card would word it, in the ink of that word.
+    private var failed: Bool {
+        if case .subagent(.failed) = child.kind { true } else { false }
+    }
+
+    /// A teammate's state as its card would word it, or how a Codex job failed, in the ink of that word.
     private var state: (word: String, ink: Color)? {
-        guard case let .teammate(state) = child.kind, let state else { return nil }
-        return switch state {
-        case .blocked: ("Waiting", ink.warn)
-        case .working: ("Working", ink.litInk)
-        case .idle: ("Idle", ink.dim)
-        case .exited: ("Exited", ink.dim)
-        case .unknown: ("No report", ink.dim)
+        switch child.kind {
+        case let .subagent(.failed(phase)): (phase, ink.failed)
+        case .teammate(.blocked?): ("Waiting", ink.warn)
+        case .teammate(.working?): ("Working", ink.litInk)
+        case .teammate(.idle?): ("Idle", ink.dim)
+        case .teammate(.exited?): ("Exited", ink.dim)
+        case .teammate(.unknown?): ("No report", ink.dim)
+        case .subagent(.running), .subagent(.finished), .teammate(nil): nil
         }
     }
 
     private var spoken: String {
         let kind: String = switch child.kind {
-        case let .subagent(finished): finished ? "subagent, finished" : "subagent, running"
+        case .subagent(.running): "subagent, running"
+        case .subagent(.finished): "subagent, finished"
+        case let .subagent(.failed(phase)): "subagent, \(phase)"
         case .teammate: "teammate" + (state.map { ", " + $0.word.lowercased() } ?? "")
         }
         return ([name, kind] + [model, ran].compactMap { $0 }).joined(separator: ", ")
@@ -574,6 +614,8 @@ struct PanelChildLine: View {
             Group {
                 if finished {
                     Mark(glyph: PanelMark.check, size: 9, ink: ink.lit)
+                } else if failed {
+                    Mark(glyph: PanelMark.cross, size: 9, ink: ink.failed)
                 } else {
                     VStack(spacing: px(1.5)) {
                         ForEach(0..<3, id: \.self) { _ in
@@ -597,7 +639,7 @@ struct PanelChildLine: View {
                         if let state { FactChip(glyphInk: state.ink, text: state.word, ink: state.ink, first: true) }
                         if let model {
                             if flows, state != nil { PanelFlowDot(size: 10, mono: true, ink: ink.dim, faint: true) }
-                            FactChip(glyph: provider?.glyph, glyphInk: provider?.ink ?? ink.dim, text: model, ink: ink.dim,
+                            FactChip(glyph: provider?.glyph, glyphInk: provider?.colour(ink) ?? ink.dim, text: model, ink: ink.dim,
                                      first: state == nil || flows)
                         }
                         if let ran {
@@ -649,6 +691,8 @@ struct PanelCard: View {
     var selected = false
     var actions: PanelActions?
     var open: (() -> Void)?
+    /// Opens a teammate's own tray, by its session.
+    var openMate: ((String) -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var row: PanelRow { rows.lead }
@@ -656,8 +700,8 @@ struct PanelCard: View {
     private var face: CardFace? { rows.face(now: context.now) }
     /// The card's own session asks: its question and answers stand in for its report and children.
     private var asking: Bool { row.state == .blocked }
-    private var waits: Bool { face == .waiting }
-    private var children: [PanelChild] { rows.children(settings: context.settings, now: context.now) }
+    private var waits: Bool { face?.waits == true }
+    private var children: (shown: [PanelChild], folded: Int) { rows.childLines(settings: context.settings, now: context.now) }
     private var washed: Bool { face == .done && context.settings.finishedWash }
 
     var body: some View {
@@ -681,6 +725,13 @@ struct PanelCard: View {
                             }
                         }
                         .accessibilityIdentifier("panel.sessionCard")
+                        .accessibilityActions {
+                            if let openMate {
+                                ForEach(rows.waitingMates, id: \.sessionID) { mate in
+                                    Button("Open \(mate.label)") { openMate(mate.sessionID) }
+                                }
+                            }
+                        }
                     }
             } else {
                 nameRow(answer)
@@ -688,14 +739,30 @@ struct PanelCard: View {
             if asking { PanelAnswerRows(row: row, ink: ink, actions: actions, answer: answer) }
             ForEach(rows.waitingMates, id: \.sessionID) { mate in
                 let reply = PanelAnswering(mate, sent: actions?.marks[mate.sessionID])
-                PanelMateHeader(mate: mate, ink: ink, answer: reply)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(open != nil)
-                PanelAnswerRows(row: mate, ink: ink, actions: actions, answer: reply)
+                VStack(alignment: .leading, spacing: 0) {
+                    PanelMateHeader(mate: mate, ink: ink, answer: reply)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(open != nil)
+                    PanelAnswerRows(row: mate, ink: ink, actions: actions, answer: reply)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    // What it asks and an option it only shows open its own tray; VoiceOver has that as a card's action.
+                    if let openMate {
+                        Button { openMate(mate.sessionID) } label: { Color.clear.contentShape(.rect) }
+                            .buttonStyle(.plain)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
             details
                 .allowsHitTesting(false)
                 .accessibilityHidden(open != nil)
+            teammates
+            let commands = row.cardCommands(context.settings.projectCommands)
+            if !commands.isEmpty, let session = PanelSessionID(row.sessionID) {
+                PanelCommandChips(commands: commands, row: row, session: session, ink: ink, actions: actions)
+            }
         }
         .padding(.vertical, px(4))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -736,14 +803,39 @@ struct PanelCard: View {
             ForEach(Array(rows.waitingUnreadableMates.enumerated()), id: \.offset) { _, mate in
                 PanelUnreadableGate(who: mate.label ?? mate.sessionID ?? "A teammate", ink: ink)
             }
-            if !asking, !children.isEmpty {
+            if !asking {
+                let subagents = children.shown.filter { $0.session == nil }
                 VStack(spacing: 0) {
-                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                    if children.folded > 0 { PanelFinishedLine(count: children.folded, ink: ink) }
+                    ForEach(Array(subagents.enumerated()), id: \.offset) { _, child in
                         PanelChildLine(child: child, provider: PanelProviderMark.of(row), ink: ink)
                     }
                 }
-                .padding(.bottom, px(4))
+                .padding(.bottom, subagents.isEmpty && children.folded == 0 ? 0 : px(4))
             }
+        }
+    }
+
+    /// Its teammates, each a session of its own: a tap on one opens its tray. One that waits has its question on the card
+    /// in place of a line.
+    @ViewBuilder private var teammates: some View {
+        let mates = children.shown.filter { $0.session != nil && $0.kind != .teammate(.blocked) }
+        if !mates.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(mates.enumerated()), id: \.offset) { _, child in
+                    let line = PanelChildLine(child: child, provider: PanelProviderMark.of(row), ink: context.ink)
+                    if let openMate, let session = child.session {
+                        Button { openMate(session) } label: {
+                            line.frame(minHeight: 44, alignment: .top).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("panel.teammate")
+                    } else {
+                        line
+                    }
+                }
+            }
+            .padding(.bottom, px(4))
         }
     }
 
@@ -770,7 +862,7 @@ struct PanelCard: View {
     }
 
     private var facts: PanelFacts { PanelFacts(row: row, context: context) }
-    private var report: PanelTask? { context.settings.showTask ? row.task : nil }
+    private var report: PanelTask? { context.settings.showTask ? row.shownTask : nil }
 
     private var name: some View {
         Text(row.label)
@@ -785,7 +877,7 @@ struct PanelCard: View {
         if let face { PanelPill(face: face, ink: context.ink).padding(.top, px(1)) }
         // A lead the app could not read names no provider it can stand behind.
         if rows.unreadableLead == nil, let mark = PanelProviderMark.of(row) {
-            Mark(glyph: mark.glyph, size: 15, ink: mark.ink, spoken: mark.spoken).padding(.top, px(3))
+            Mark(glyph: mark.glyph, size: 15, ink: mark.colour(context.ink), spoken: mark.spoken).padding(.top, px(3))
         }
     }
 
@@ -806,13 +898,30 @@ struct PanelCard: View {
                     badges
                 }
             }
-            if asking, let question = row.question {
-                PanelAsk(question: question, answer: answer, ink: context.ink).padding(.top, px(8)).padding(.bottom, px(3))
+            if let failed = row.failedTurn {
+                PanelFailedTurn(words: failed, ink: context.ink).padding(.top, px(6))
+            }
+            if let session = rows.worktreeOf { PanelWorktreeLine(session: session, ink: context.ink).padding(.top, px(5)) }
+            if let command = row.work.job { PanelJobLine(command: command, ink: context.ink).padding(.top, px(5)) }
+            if asking {
+                if let question = row.question {
+                    PanelAsk(question: question, answer: answer, ink: context.ink).padding(.top, px(8)).padding(.bottom, px(3))
+                }
+                if let elsewhere = row.answerElsewhere {
+                    Text(verbatim: elsewhere).panelFont(11).foregroundStyle(context.ink.blockedText)
+                        .fixedSize(horizontal: false, vertical: true).padding(.top, px(6))
+                }
             } else if let report {
                 PanelReport(task: report, face: face, context: context).padding(.top, px(4))
                 if facts.hasChips { facts.padding(.top, px(15)) }
             } else if facts.hasChips {
                 facts.padding(.top, px(7))
+            }
+            let counts = asking ? [] : row.workCounts(context.settings)
+            if !counts.isEmpty { PanelWorkLine(counts: counts, ink: context.ink).padding(.top, px(9)) }
+            if let handOff = rows.handOff {
+                Text(verbatim: handOff).panelFont(11).foregroundStyle(context.ink.dim).panelLineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, px(7))
             }
             if let status = row.photoSend {
                 Text(verbatim: status.line)
@@ -826,6 +935,21 @@ struct PanelCard: View {
         .padding(.horizontal, px(10))
         .padding(.vertical, padding)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What a resting card's last turn failed on, behind a red cross.
+struct PanelFailedTurn: View {
+    let words: String
+    let ink: PanelInk
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: px(6)) {
+            Mark(glyph: PanelMark.cross, size: 9, ink: ink.failed)
+            Text(words).panelFont(11).foregroundStyle(ink.failed).panelLineLimit(3)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 

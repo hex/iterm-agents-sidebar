@@ -19,6 +19,7 @@ class Watch:
         #: runs a command flips a session to working for a few seconds
         #: without a new prompt, and only a prompt moves this.
         self.turns = {}
+        self.conversations = {}
         #: session id -> the turn it last finished, whether or not that was
         #: announced, so a setting turned back on cannot announce it late.
         self.finished = {}
@@ -35,13 +36,22 @@ class Watch:
         two panes, and a moment of that conversation is announced once.
         """
         now = {}
+        self.ended, self.began = set(), set()
         for group in snapshot.get("groups") or []:
             for row in group.get("rows") or []:
-                now[row["session_id"]] = row.get("state")
+                sid = row["session_id"]
+                now[sid] = row.get("state")
+                conversation = conversations.get(sid)
+                if conversation:
+                    # /clear can replace the conversation without changing the pane or its idle state.
+                    if sid in self.conversations and self.conversations[sid] != conversation:
+                        self.began.add(sid)
+                        self.turns.pop(sid, None)
+                        self.finished.pop(sid, None)
+                    self.conversations[sid] = conversation
                 if row.get("working_since") is not None:
-                    self.turns[row["session_id"]] = row["working_since"]
+                    self.turns[sid] = row["working_since"]
         before_all, self.states = self.states, now
-        self.ended, self.began = set(), set()
         if before_all is None:
             return []
 
@@ -49,7 +59,7 @@ class Watch:
         focused = False
         announced = set()
         for sid, state in now.items():
-            before = before_all.get(sid)
+            before = None if sid in self.began else before_all.get(sid)
             if state == before:
                 continue
             turn = self.turns.get(sid)
@@ -95,6 +105,7 @@ class Watch:
                 out.append(("return", sid, None))
 
         for sid in before_all.keys() - now.keys():
+            self.conversations.pop(sid, None)
             self.turns.pop(sid, None)
             self.finished.pop(sid, None)
             out.append(("notify", sid, "clear"))
@@ -113,6 +124,8 @@ class Unseen:
 
     def __init__(self):
         self.sids = set()
+        # A pane already in front at the finish may be facing an empty desk.
+        self.front = None
 
     def step(self, ended, began, looking_at, states):
         """Takes one reading: Watch's `ended` and `began`, the session in
@@ -121,9 +134,17 @@ class Unseen:
         self.sids = {sid for sid in self.sids - began
                      if sid in states and states[sid] not in ("blocked", "exited")}
         self.sids |= ended
-        self.sids.discard(looking_at)
+        if looking_at in ended:
+            self.front = looking_at
+            self.sids.discard(looking_at)
+        elif self.front != looking_at or self.front in began or states.get(self.front) not in ("idle", "working"):
+            self.front = None
+        if self.front is None:
+            self.sids.discard(looking_at)
 
     def seen(self, sid):
         """Takes the mark off before the next reading: the panel is about to
         put that session in front."""
+        if self.front == sid:
+            self.front = None
         self.sids.discard(sid)

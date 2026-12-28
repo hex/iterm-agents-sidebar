@@ -43,6 +43,19 @@ final class ActionsCapture: XCTestCase {
         ("toastNoAnswer", ["CAPTURE_TOAST": "noAnswer"], nil),
         ("toastUnexpected", ["CAPTURE_TOAST": "unexpected"], nil),
         ("terminalWaiting", ["CAPTURE_TRAY": "s9"], nil),
+        ("restingList", [:], nil),
+        ("restingCommands", [:], nil),
+        ("restingGate", ["CAPTURE_TRAY": "s9"], nil),
+        ("restingMenu", ["CAPTURE_TRAY": "s-cache"], nil),
+        ("busyList", [:], nil),
+        ("busyEnd", [:], nil),
+        ("busyTray", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("busyTasks", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("busyDisk", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("busyMate", [:], nil),
+        ("busyLowDisk", [:], nil),
+        ("busyMachines", [:], nil),
+        ("busyLimits", ["CAPTURE_PICK": "limits"], nil),
     ]
     /// The Mac's answer to GET /taskmaster: two sessions' decisions, one of each kind among them.
     private static let week = #"""
@@ -84,6 +97,8 @@ final class ActionsCapture: XCTestCase {
     private static let controls = ["tray.compose", "tray.more", "tray.answer", "tray.tick", "tray.tile", "tray.hold", "tray.send", "tray.replyBox",
                                    "toast.retry", "toast.stash", "panel.settings", "settings.alerts", "settings.waiting",
                                    "panel.taskmaster", "taskmaster.howItDecides", "taskmaster.decision", "taskmaster.goBack",
+                                   "panel.command", "panel.commands", "closedWindows.dismiss", "closedWindows.restore", "commands.command",
+                                   "panel.warning", "panel.teammate", "tray.work",
                                    "settings.finished", "settings.taskmaster", "settings.look", "settings.onACard", "settings.rows",
                                    "settings.experimental", "settings.history", "settings.activity", "settings.panel"]
 
@@ -99,14 +114,16 @@ final class ActionsCapture: XCTestCase {
         let accessible = environment["CAPTURE_AX"] == "1"
         let only = environment["CAPTURE_ONLY"].flatMap { $0.isEmpty ? nil : Set($0.split(separator: ",").map(String.init)) }
         let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let fixture = here.appendingPathComponent("../Tests/Fixtures/daemon-frame.json")
+        let fixtures = here.appendingPathComponent("../Tests/Fixtures")
         let answer = try Data(contentsOf: here.appendingPathComponent("../Tests/Fixtures/panel-answers/settings-read.http"))
         let settings = String(decoding: answer, as: UTF8.self).components(separatedBy: "\r\n\r\n")[1]
         try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
         var small: [String] = []
         var sizes = ""
         for state in Self.states where only?.contains(state.name) ?? true {
-            var frame = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+            let fixture = state.name.hasPrefix("resting") ? "daemon-frame-resting.json" : "daemon-frame.json"
+            let framed = try Data(contentsOf: fixtures.appendingPathComponent(fixture))
+            var frame = try XCTUnwrap(JSONSerialization.jsonObject(with: framed) as? [String: Any])
             frame["terminal_background"] = background
             if let question = state.question {
                 let asked = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(question.utf8)) as? [String: Any])
@@ -118,6 +135,10 @@ final class ActionsCapture: XCTestCase {
             }
             if Self.paned.contains(state.name) { frame = Self.inPane(frame, "s9") }
             if Self.onlyWaiting.contains(state.name) { frame = Self.waiting(frame) }
+            if state.name.hasPrefix("busy") {
+                let more = try Data(contentsOf: here.appendingPathComponent("BusyFrame.json"))
+                frame = Self.busy(frame, try XCTUnwrap(JSONSerialization.jsonObject(with: more) as? [String: Any]))
+            }
             if state.name == "settingsManyAgents" { frame = Self.manyAgents(frame, "s-luna") }
             let frameJSON = String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys]),
                                    as: UTF8.self)
@@ -226,6 +247,26 @@ final class ActionsCapture: XCTestCase {
                 return row.merging(["subagents": (1...20).map { ["name": "explorer-\($0)", "type": "Explore", "since": 1789479000] }]) { $1 }
             }]) { $1 }
         }
+        return frame
+    }
+
+    /// The frame with what `more`, BusyFrame.json, lays over it: work under way on its rows, three more rows, and what the
+    /// Mac warns of.
+    private static func busy(_ frame: [String: Any], _ more: [String: Any]) -> [String: Any] {
+        // Both files are read from the repository and have these shapes, or the capture stops here.
+        let rows = more["rows"] as! [String: [String: Any]]
+        var frame = frame.merging(more["frame"] as! [String: Any]) { $1 }
+        for section in ["accounts", "card_settings"] {
+            frame[section] = (frame[section] as! [String: Any]).merging(more[section] as! [String: Any]) { $1 }
+        }
+        var groups = (frame["groups"] as! [[String: Any]]).map { group in
+            group.merging(["rows": (group["rows"] as! [[String: Any]]).map { row in
+                // A null in the file takes the row's field away.
+                row.merging(rows[row["session_id"] as! String] ?? [:]) { $1 }.filter { !($0.value is NSNull) }
+            }]) { $1 }
+        }
+        groups[0]["rows"] = (groups[0]["rows"] as! [[String: Any]]) + (more["more"] as! [[String: Any]])
+        frame["groups"] = groups
         return frame
     }
 
@@ -365,9 +406,53 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(open.isHittable, "\(name) offers no Open terminal")
             open.tap()
             XCTAssertTrue(app.buttons["terminal.done"].waitForExistence(timeout: 10), "\(name) opened no terminal")
-            XCTAssertEqual(any("terminal.state").label, "Waiting", "\(name) does not say the card waits")
+            XCTAssertEqual(any("terminal.state").label, "Waiting <1m", "\(name) does not say the card waits")
             XCTAssertTrue(any("terminal.end").waitForExistence(timeout: 10), "\(name) never says why it did not open")
             XCTAssertFalse(app.buttons["terminal.send"].isEnabled, "\(name) sends with no text and no terminal")
+        case "restingList", "restingCommands":
+            XCTAssertTrue(any("closedWindows.restore").waitForExistence(timeout: 10), "\(name) offers no closed windows")
+            XCTAssertTrue(any("panel.commands").waitForExistence(timeout: 10), "\(name) has no list of commands")
+            let shown = labels("panel.command")
+            XCTAssertEqual(shown, Array(["/test", "/deploy-staging", "/lint"].prefix(shown.count)))
+            XCTAssertFalse(shown.isEmpty, "\(name) shows no command")
+            guard state == "restingCommands" else { return }
+            any("panel.commands").tap()
+            XCTAssertTrue(any("commands.command").waitForExistence(timeout: 10), "\(name) lists no commands")
+            XCTAssertEqual(app.buttons.matching(identifier: "commands.command").count, 4)
+        case "restingGate":
+            XCTAssertTrue(any("tray.answer").waitForExistence(timeout: 10), "\(name) shows no answers")
+        case "restingMenu":
+            XCTAssertTrue(any("tray.more").waitForExistence(timeout: 10))
+            any("tray.more").tap()
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '/deploy-staging'")).firstMatch
+                .waitForExistence(timeout: 10), "\(name)'s menu lists no project command")
+        case "busyList":
+            XCTAssertTrue(any("panel.warning").waitForExistence(timeout: 10), "\(name) warns of nothing")
+            XCTAssertEqual(labels("panel.warning"), ["12 GB free on this Mac", "mini is not connected", "Log in to old again"])
+        case "busyEnd":
+            let list = app.scrollViews.firstMatch
+            for _ in 0..<4 { list.swipeUp(velocity: .fast) }
+        case "busyTray", "busyTasks", "busyDisk":
+            XCTAssertTrue(any("tray.work").waitForExistence(timeout: 10), "\(name) shows no work")
+            let rows = app.buttons.matching(identifier: "tray.work")
+            XCTAssertEqual(rows.allElementsBoundByIndex.map(\.label), ["Tasks, 3 open, 1 started", "Commands, 2 running",
+                "Scheduled, next in 8m", "Memory, 6.2 GB · node", "Disk, 12.3 GB in 24 hours"])
+            guard state != "busyTray" else { return }
+            rows.element(boundBy: state == "busyTasks" ? 0 : 4).tap()
+            XCTAssertTrue(any("page.close").waitForExistence(timeout: 10), "\(name) opened no page")
+        case "busyMate":
+            XCTAssertTrue(any("panel.teammate").waitForExistence(timeout: 10), "\(name) has no teammate to tap")
+            // Clear of the bar at the foot, which takes a tap on what lies under it.
+            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+            any("panel.teammate").tap()
+            XCTAssertTrue(app.staticTexts["Teammate of atlas"].waitForExistence(timeout: 10), "\(name) opened no teammate's tray")
+        case "busyLowDisk", "busyMachines":
+            XCTAssertTrue(any("panel.warning").waitForExistence(timeout: 10), "\(name) warns of nothing")
+            app.buttons.matching(identifier: "panel.warning").element(boundBy: state == "busyLowDisk" ? 0 : 1).tap()
+            XCTAssertTrue(any("page.close").waitForExistence(timeout: 10), "\(name) opened no page")
+        case "busyLimits":
+            XCTAssertTrue(any("limits.autoSwitch").waitForExistence(timeout: 10), "\(name) has no Auto-switch")
+            XCTAssertTrue(any("limits.coming").exists, "\(name) names no coming switch")
         case "toastDraft":
             XCTAssertTrue(any("toast.stash").waitForExistence(timeout: 10))
         case let toast where toast.hasPrefix("toast"):

@@ -1,0 +1,52 @@
+{
+  "frame": {
+    "disk": {"free_gb": 12, "by": [{"session_id": "s-luna", "gb": 12.3}, {"session_id": "s-ask", "gb": 4.1}]},
+    "hosts": [{"host": "studio", "local": true, "agents": 5}, {"host": "air", "agents": 1},
+              {"host": "mini", "agents": 1, "reported": 1789479940, "reason": "mini is not connected"}],
+    "links": [{"id": "l1", "from": "s-luna", "to": "s9", "from_label": "cache", "to_label": "web-shop", "state": "sent",
+               "reason": null, "waits": "s9"}]
+  },
+  "accounts": {
+    "last_switch": {"at": 1789476400, "to": "work", "why": "spare reached 90%", "auto": true},
+    "next_switch": {"near": true, "why": "5-hour at 91%", "to": "spare"},
+    "exhausted": [{"model": "Fable", "resets_at": 1789487200, "account_id": "acct-2", "account": "spare"}]
+  },
+  "card_settings": {"auto_switch": true},
+  "rows": {
+    "s-luna": {
+      "provider": "claude", "model": "claude-opus-5-6",
+      "tasks": [
+        {"id": "1", "status": "in_progress", "subject": "Write the eviction tests", "doing": "Writing the eviction tests"},
+        {"id": "2", "status": "pending", "subject": "Read the size limit from config.toml", "doing": ""},
+        {"id": "3", "status": "pending", "subject": "Say the limit in the docs", "doing": ""}],
+      "tasks_done": 4,
+      "shells": [{"label": "npm test", "command": "npm test -- --watch=false"},
+                 {"label": "npm run dev", "command": "npm run dev -- --port 5173"}],
+      "crons": [{"id": "a", "schedule": "*/10 * * * *", "recurring": true, "prompt": "check the deploy",
+                 "next": 1789480480, "when": "every 10 min"}],
+      "heavy": ["memory", "disk"],
+      "usage": {"memory": {"gb": 6.2, "top": "node"},
+                "disk": {"gb": 12.3, "top": "target", "rest_gb": 0.4, "paths": [
+                  {"path": "/work/cache/target", "where": "/work/cache", "gb": 11.9, "at": 1789479000}]}}
+    },
+    "s-ask": {"state": "working", "question": null, "working_since": 1789479400},
+    "s-mate": {
+      "task": {"title": "Test the eviction", "activity": "Running the suite", "percent": 60, "done": false,
+               "reported_at": 1789479950}
+    }
+  },
+  "more": [
+    {"session_id": "s-tree", "label": "web-shop-search", "state": "idle", "depth": 0, "provider": "claude",
+     "worktree_of": "s9", "branch": "feat/search", "idle_since": 1789479000,
+     "task": {"title": "Search by category", "activity": "Complete", "percent": 100, "done": true, "reported_at": 1789479000}},
+    {"session_id": "s-mini", "label": "nightly", "state": "working", "depth": 0, "provider": "claude", "host": "mini",
+     "working_since": 1789479700, "model": "claude-opus-5-6",
+     "subagents": [
+       {"name": "read the logs", "type": null, "model": null, "since": 1789479710, "ended": 1789479900},
+       {"name": "find the slow test", "type": null, "model": null, "since": 1789479710, "ended": 1789479910},
+       {"name": "check the cache", "type": null, "model": null, "since": 1789479710, "ended": 1789479920},
+       {"name": "compare the runs", "type": null, "model": null, "since": 1789479710, "ended": 1789479930}]},
+    {"session_id": "s-omp", "label": "notes", "state": "idle", "depth": 0, "provider": "omp", "topic": "Tidy the notes",
+     "idle_since": 1789478000}
+  ]
+}

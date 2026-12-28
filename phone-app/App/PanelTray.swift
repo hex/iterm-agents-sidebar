@@ -33,7 +33,7 @@ struct PanelCardLinks: Equatable {
             let pair = frame.pairs.first { $0.upper == row.sessionID || $0.lower == row.sessionID }
             links.mayReview = pair.map { !$0.taskOpen } == true && row.state != .working
         }
-        if row.linkRefusal == nil, PanelSessionID(row.sessionID) != nil {
+        if row.depth == 0, row.linkRefusal == nil, PanelSessionID(row.sessionID) != nil {
             links.targets = agents
                 .filter { $0.depth == 0 && $0.sessionID != row.sessionID && $0.linkRefusal == nil }
                 .compactMap { card in PanelSessionID(card.sessionID).map { Target(id: $0, label: card.label) } }
@@ -47,6 +47,8 @@ struct PanelTray: View {
     let context: PanelContext
     let actions: PanelActions
     let capturing: Bool
+    /// The card this session is a teammate on, by name; nil for a card's own.
+    let teammateOf: String?
     /// A shell has no conversation, so More offers Close alone.
     let isAgent: Bool
     let taskmasterOn: Bool
@@ -65,6 +67,8 @@ struct PanelTray: View {
     @State private var confirming: PanelTileAction?
     /// Whether the list of cards a link can go to is open.
     @State private var linking = false
+    /// Whether the list of the project's commands is open.
+    @State private var listingCommands = false
     /// Whether the photo menu of Send photo is open.
     @State private var photoAsked = false
     @State private var cameraOpen = false
@@ -73,7 +77,8 @@ struct PanelTray: View {
     private var row: PanelRow { card.lead }
     private var session: PanelSessionID? { PanelSessionID(row.sessionID) }
     /// Whether the card's own session asks.
-    private var asking: Bool { row.question != nil }
+    private var asking: Bool { row.state == .blocked && row.question != nil }
+    private var commands: [PanelCommand] { row.menuCommands(context.settings.projectCommands) }
 
     var body: some View {
         let facts = PanelTrayFacts(row, now: context.now)
@@ -86,10 +91,17 @@ struct PanelTray: View {
                     if asking {
                         waiting
                         if let session { reply(session) }
-                    } else if let title = row.task?.title {
+                    } else if row.state == .blocked {
+                        waiting
+                    } else if let title = row.shownTask?.title {
                         Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
                     }
+                    if let elsewhere = row.answerElsewhere {
+                        Text(verbatim: elsewhere).font(.subheadline).foregroundStyle(ink.warn)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let report = facts.report { PanelReportBody(report: report, ink: ink) }
+                    PanelWorkRows(row: row, context: context)
                     ForEach(card.taskmasterLines, id: \.row.sessionID) { line in
                         PanelTaskmasterAnswers(line: line, ink: ink, actions: actions)
                     }
@@ -116,6 +128,12 @@ struct PanelTray: View {
             if let session {
                 PanelReplyField(row: row, session: session, ink: ink, actions: actions)
                     .glassSheet()
+                    .safeAreaInset(edge: .bottom) { PanelToasts(actions: actions, ink: ink) }
+            }
+        }
+        .sheet(isPresented: $listingCommands) {
+            if let session {
+                PanelCommandList(commands: commands, row: row, session: session, ink: ink, actions: actions)
                     .safeAreaInset(edge: .bottom) { PanelToasts(actions: actions, ink: ink) }
             }
         }
@@ -183,8 +201,15 @@ struct PanelTray: View {
                     if !asking, let face = card.face(now: context.now) { PanelPill(face: face, ink: ink) }
                 }
                 if !cells.isEmpty { PanelTrayFactsBlock(cells: cells, ink: ink) }
-                if let status = row.photoSend {
-                    Text(verbatim: status.line).font(.footnote).foregroundStyle(ink.dim)
+                if let failed = row.failedTurn {
+                    Text(failed).font(.footnote).foregroundStyle(ink.failed)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach([teammateOf.map { "Teammate of \($0)" }, card.worktreeOf.map { "Worktree of \($0)" },
+                         row.work.job.map { "Running \($0)" }, card.handOff, row.photoSend?.line].compactMap { $0 },
+                        id: \.self) { line in
+                    Text(verbatim: line).font(.footnote).foregroundStyle(ink.dim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -193,7 +218,7 @@ struct PanelTray: View {
     private var waiting: some View {
         HStack(spacing: 6) {
             Circle().fill(Color.panelOrange).frame(width: 7, height: 7)
-            Text("Waiting")
+            Text(CardFace(row, now: context.now)?.word ?? "Waiting")
             if let asker = PanelTrayFacts.asker(row) { Text("· \(asker)") }
         }
         .font(.subheadline).foregroundStyle(ink.dim)
@@ -253,6 +278,7 @@ struct PanelTray: View {
                     ForEach(quiet.filter(\.typesCommand)) { tile in
                         Button(tile.title, systemImage: tile.symbol) { perform(tile, session) }
                     }
+                    projectCommands(session)
                     Divider()
                     ForEach(all.filter(\.destructive)) { tile in
                         Button(tile.title == "Close" ? "Close session…" : "\(tile.title)…",
@@ -281,6 +307,23 @@ struct PanelTray: View {
         }
         .buttonStyle(.plain)
         .tint(ink.fg)
+    }
+
+    /// The project's own commands: each by its name while they are few, one item that opens them all past that, as
+    /// page.html's menu has it.
+    @ViewBuilder private func projectCommands(_ session: PanelSessionID) -> some View {
+        if commands.count > 6 {
+            Button("Commands (\(commands.count))…", systemImage: "list.bullet") { listingCommands = true }
+        } else if !commands.isEmpty {
+            Section(row.label) {
+                ForEach(commands, id: \.name) { command in
+                    Button { actions.type(command, into: session, subject: row.label) } label: {
+                        Text(command.typed)
+                        if let description = command.description { Text(description) }
+                    }
+                }
+            }
+        }
     }
 
     /// Keeps the taskmaster out of every session in the card's folder while it is ticked. The tick is the frame's, so it
@@ -413,7 +456,7 @@ struct PanelTileAction: Identifiable, Equatable {
 
     /// Every action `row` offers, the destructive ones last: Show on the Mac, the review and untie a partnered card has,
     /// Link to… where the card can link, Context for a
-    /// Claude Code session, Send photo where the Mac would type its path (PanelRow.takesPhoto), Resume for an exited agent, the housekeeping commands its agent has, then Close. A shell
+    /// Claude Code session, Send photo where the Mac would type its path (PanelRow.takesPhoto), Resume for an exited agent the Mac can resume, the housekeeping commands its agent has, then Close. A shell
     /// gets Show on the Mac and Close, plus Open terminal when it runs in this Mac's tmux.
     static func offered(for row: PanelRow, isAgent: Bool, links: PanelCardLinks) -> [PanelTileAction] {
         var tiles = [PanelTileAction(kind: .focus, title: "Show on the Mac", symbol: "desktopcomputer",
@@ -440,7 +483,7 @@ struct PanelTileAction: Identifiable, Equatable {
                                          hint: "hand another session this one's latest result, or partner two Claude Code sessions"))
         }
         let provider = row.provider ?? "claude"
-        if provider == "claude" {
+        if row.contextReadable {
             tiles.append(PanelTileAction(kind: .context, title: "Context", symbol: "chart.pie",
                                          hint: "read what fills its context window, with a fork of its conversation"))
         }
@@ -452,7 +495,7 @@ struct PanelTileAction: Identifiable, Equatable {
             tiles.append(PanelTileAction(kind: .photo, title: "Send photo", symbol: "photo",
                                          hint: "send a photo with an optional message"))
         }
-        if row.state == .exited {
+        if row.offersResume {
             tiles[0].showInMenu = true
             tiles.insert(PanelTileAction(kind: .resume, title: "Resume", symbol: "play.circle",
                                          hint: "reopen its conversation where it ran"), at: 0)
@@ -478,7 +521,7 @@ struct PanelTileAction: Identifiable, Equatable {
 // MARK: - Answers
 
 /// What a waiting session asks, at the head of its menu: the question as the subject (the step a set has reached), or a
-/// permission gate's tool and what it would run. The list's card keeps PanelAsk.
+/// permission gate's tool, why the agent wants it and what it would run. The list's card keeps PanelAsk.
 struct SessionQuestion: View {
     let question: PanelQuestion
     let answer: PanelAnswering
@@ -486,13 +529,15 @@ struct SessionQuestion: View {
 
     var body: some View {
         switch question {
-        case let .gate(tool, summary, _):
+        case let .gate(tool, summary, _, reason):
             VStack(alignment: .leading, spacing: 4) {
                 Text(tool).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                if let reason, !reason.isEmpty { Text(reason).font(.body).foregroundStyle(ink.fg) }
                 if let summary, !summary.isEmpty {
-                    Text(summary).font(.body.monospaced()).foregroundStyle(ink.fg).lineLimit(4)
+                    Text(summary).font(.body.monospaced()).foregroundStyle(ink.fg)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
         case let .choice(text, _, more, _, set, _):
             VStack(alignment: .leading, spacing: 4) {

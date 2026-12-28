@@ -65,7 +65,7 @@ private func rows(_ row: String) -> String {
     #expect(read.offersStatusline)
     #expect(read.tabStatusContested)
     #expect(read.pairs == [PanelPair(upper: "s1", lower: "s2", taskOpen: false),
-                           PanelPair(upper: "s3", lower: "s4", taskOpen: true)])
+                           PanelPair(upper: "s3", lower: "s4", taskOpen: true, lines: ["s3": "Asked"])])
     #expect(read.unreadableSections == [])
 }
 
@@ -145,4 +145,65 @@ private func rows(_ row: String) -> String {
     let read = try frame(#"{"groups":[],"accounts":{"accounts":[{"id":"acct-2","alias":"spare","name":"spare","active":false,"five_hour":null,"seven_day":null,"models":[]},{"id":"acct-3","alias":null,"name":"Account 3","active":false}]}}"#)
     #expect(read.accounts?.map(\.id) == ["acct-2", "acct-3"])
     #expect(read.accounts?.map(\.alias) == ["spare", nil])
+}
+
+// Why the agent wants to run a command, when it said, and since when it waits.
+@Test func aRowCarriesSinceWhenItWaitsAndWhyItsAgentAsks() throws {
+    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","state":"blocked","blocked_since":1789479000,"question":{"tool":"Bash","summary":"npm run migrate","reason":"The tests need the new column.","id":"gate-1"}}"#))
+    let row = try #require(read.groups.first?.rows.first)
+    #expect(row.blockedSince == 1789479000)
+    #expect(row.question == .gate(tool: "Bash", summary: "npm run migrate", id: "gate-1",
+                                  reason: "The tests need the new column."))
+}
+
+@Test func aRowCarriesTheErrorItsTurnFailedOnAndWhetherTheMacCanResumeIt() throws {
+    let failed = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","state":"idle","stop_error":"overloaded_error"}"#))
+    #expect(failed.groups.first?.rows.first?.stopError == "overloaded_error")
+    let exited = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","state":"exited","resumable":true}"#))
+    #expect(exited.groups.first?.rows.first?.resumable == true)
+    #expect(try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","state":"exited"}"#))
+        .groups.first?.rows.first?.resumable == false)
+}
+
+@Test func aRowCarriesItsProjectsCommandsInTheMacsOrder() throws {
+    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","commands":[{"name":"test","description":"Runs the tests"},{"name":"db:seed","description":null}]}"#))
+    #expect(read.groups.first?.rows.first?.commands == [PanelCommand(name: "test", description: "Runs the tests"),
+                                                       PanelCommand(name: "db:seed", description: nil)])
+}
+
+@Test func aCodexJobCarriesThePhaseItEndedIn() throws {
+    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","subagents":[{"id":"j1","type":"review","name":null,"model":null,"since":1789479000,"ended":1789479100,"provider":"codex","phase":"failed"}]}"#))
+    #expect(read.groups.first?.rows.first?.subagents == [
+        PanelSubagent(name: nil, type: "review", model: nil, since: 1789479000, ended: 1789479100, provider: "codex",
+                      phase: "failed"),
+    ])
+}
+
+@Test func theFrameCarriesTheWindowsITerm2Closed() throws {
+    let offer = String(repeating: "c0", count: 32)
+    let read = try frame(#"{"groups":[],"closed_windows":{"windows":2,"panes":6,"offer":"\#(offer)"}}"#)
+    #expect(read.closedWindows == PanelClosedWindows(windows: 2, panes: 6, offer: try #require(PanelWindowOfferID(offer))))
+    #expect(try frame(#"{"groups":[]}"#).closedWindows == nil)
+    let odd = try frame(#"{"groups":[],"closed_windows":{"windows":2,"panes":6,"offer":"c0ffee"}}"#)
+    #expect(odd.closedWindows == nil)
+    #expect(odd.unreadableSections == [
+        PanelUnreadableSection(name: "closed_windows", refusal: .wrongType(
+            path: "closed_windows.offer", expected: "64 hex digits", value: #""c0ffee""#)),
+    ])
+}
+
+@Test func theClosedWindowsAndTheirRestoreReadAsOnTheMac() throws {
+    let offer = try #require(PanelWindowOfferID(String(repeating: "c0", count: 32)))
+    #expect(PanelClosedWindows(windows: 2, panes: 6, offer: offer).title
+            == "6 sessions in 2 windows were open when iTerm2 closed")
+    #expect(PanelClosedWindows(windows: 1, panes: 1, offer: offer).title
+            == "1 session in 1 window was open when iTerm2 closed")
+    #expect(PanelWindowRestore(windows: 2, panes: 3, resumed: 1, shells: [], stopped: nil).words
+            == "2 windows and 3 panes opened, 1 agent resumed.")
+    #expect(PanelWindowRestore(windows: 1, panes: 3, resumed: 0,
+                               shells: [.init(path: "/work/api", reason: "its folder is gone"),
+                                        .init(path: nil, reason: "no shell prompt after 10 s")],
+                               stopped: "phone access changed").words
+            == "1 window and 3 panes opened, 0 agents resumed. /work/api stayed a shell: its folder is gone. "
+            + "A pane with no folder stayed a shell: no shell prompt after 10 s. Stopped: phone access changed.")
 }

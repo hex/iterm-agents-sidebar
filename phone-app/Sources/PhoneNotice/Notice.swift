@@ -1,20 +1,25 @@
-// ABOUTME: A notice the Mac sent this phone: which session asks what, and the buttons that answer it. Read from the JSON a
+// ABOUTME: A notice the Mac sent this phone: a question with its buttons or the result of a turn. Read from the JSON a
 // ABOUTME: push seals, with exactly the spec's fields; what is wrong with another is named by its field, never its words.
 import Foundation
 
 public struct Notice: Equatable, Sendable {
+    public enum Kind: String, Equatable, Sendable {
+        case asks, finished
+    }
+
     public struct Button: Equatable, Sendable {
         public let pick: NoticePick
         public let label: String
     }
 
     public let id: NoticeID
+    public let kind: Kind
     public let session: String
-    /// The id of the question, nil for a wait the Mac could read no question of.
+    /// The id of the question, nil for a finished turn or a wait with no readable question.
     public let question: String?
     public let title: String
     public let text: String
-    /// Empty for a question that only the session's card can answer.
+    /// Empty for a finished turn or a question that only the session's card can answer.
     public let buttons: [Button]
 }
 
@@ -33,12 +38,18 @@ public enum NoticeProblem: Error, Equatable, Sendable {
 extension Notice {
     init(json: Data) throws(NoticeProblem) {
         guard let value = try? JSONSerialization.jsonObject(with: json), value is [String: Any] else { throw .notAnObject }
-        let fields = try NoticeFields(value, at: "", named: ["notice", "session", "question", "title", "text", "buttons"])
+        let fields = try NoticeFields(value, at: "", named: ["notice", "kind", "session", "question", "title", "text", "buttons"])
         guard let id = NoticeID(try fields.text("notice")) else { throw .mistyped("notice") }
         guard let items = fields.values["buttons"] as? [Any] else { throw .mistyped("buttons") }
+        guard let kind = Kind(rawValue: try fields.text("kind")) else { throw .mistyped("kind") }
         self.id = id
+        self.kind = kind
         session = try fields.text("session")
         question = fields.values["question"] is NSNull ? nil : try fields.text("question")
+        if kind == .finished {
+            guard question == nil else { throw .mistyped("question") }
+            guard items.isEmpty else { throw .mistyped("buttons") }
+        }
         title = try fields.text("title")
         text = try fields.text("text")
         var buttons: [Button] = []

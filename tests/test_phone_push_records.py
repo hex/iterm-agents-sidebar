@@ -20,7 +20,7 @@ async def test_unreadable_records_stay_on_disk(tmp_path):
     assert logs == [error]
     store.prune(set())
     assert store.register("one", {"on": False}, set()) == (503, {"error": error})
-    notice = dict(notice="ab" * 16, session="test", question=None, title="Panel", text="Waiting", buttons=[])
+    notice = dict(kind="asks", notice="ab" * 16, session="test", question=None, title="Panel", text="Waiting", buttons=[])
     assert await Sender(store, logs.append).send(notice) == (503, {"error": error})
     assert path.read_bytes() == b'{"version":1,'
 

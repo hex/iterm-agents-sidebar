@@ -838,6 +838,7 @@ def approved(args=f"/bin/zsh -lc bash tests/codex-watcher/run.sh", started=ASKED
 
 def test_an_approved_codex_command_is_seen_running_under_codex():
     assert approved() is True
+    assert approved(question=dict(GATED, summary=GATED["summary"] + "…")) is True
 
 
 def test_a_command_started_before_the_prompt_is_not_its_answer():
@@ -1353,6 +1354,41 @@ def test_a_turn_that_ends_in_front_of_you_is_not_pushed_as_unseen(monkeypatch):
     pane.title = "π > Fix login"
     asyncio.run(b.rebuild())
     assert sidebar.find_row(b.server.sent[-1], "s3")["state"] == "idle"
+    assert "unseen" not in sidebar.find_row(b.server.sent[-1], "s3")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_the_front_pane_notifies_once_when_nobody_is_at_the_mac(monkeypatch, tmp_path):
+    sidebar.SETTINGS_FILE.write_text(json.dumps({"phone_access": True, "sound_done": False}))
+    b = bridge(monkeypatch, [])
+    b.server = Frames()
+    pane = OmpPaneRetitled()
+    b.app = in_front(one_session(pane), pane)
+    posts, readings = [], []
+
+    def post(payload):
+        posts.append((payload["session"], payload["text"]))
+        return types.SimpleNamespace(status=200, body=b'{"posted":["phone"],"failed":[]}')
+
+    def presence():
+        readings.append(True)
+        return sidebar.mac_presence.Reading(True, 1)
+
+    b.server.sidebar = sidebar.Sidebar("token", tmp_path / "page.html", b.frame, b.act, settings_path=sidebar.SETTINGS_FILE)
+    b.server.sidebar.phone_proxy = types.SimpleNamespace(post_notice=post)
+    monkeypatch.setattr(b.mac_presence, "reading", presence)
+    monkeypatch.setattr(b, "alert", lambda *_: None)
+    await b.rebuild()
+    pane.title = "π > Fix login"
+    for _ in range(2):
+        await b.rebuild()
+        if b.presence_read:
+            await b.presence_read
+        await asyncio.gather(*b.phone_posts)
+    assert (posts, readings) == ([("s3", "Finished")], [True])
+    assert sidebar.find_row(b.server.sent[-1], "s3")["unseen"] is True
+    b.unseen.seen("s3")
+    await b.rebuild()
     assert "unseen" not in sidebar.find_row(b.server.sent[-1], "s3")
 
 
@@ -2179,6 +2215,54 @@ def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch,
     assert PHONE_FRAME.read_text() == sent
 
 
+def test_the_frame_of_resting_cards_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch, tmp_path):
+    """phone-app/Tests/Fixtures/daemon-frame-resting.json: what a card shows past its first question and report. A
+    command and why the agent wants it, a turn that failed over a failed Codex job, a project's commands, an exited
+    session to resume, and the windows iTerm2 closed. WRITE_PHONE_FRAME=1 writes it afresh."""
+    pushed = []
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar.codex, "read_limits", lambda *_: None)
+    b.server = type("Frames", (Quiet,), {"broadcast": lambda self, frame: pushed.append(frame)})()
+    monkeypatch.setattr(sidebar, "HOOK_STATE_DIR", str(tmp_path))
+    saved = [sidebar.layout.Pane(f"closed-{at}", "/Users/x/web-shop", "claude", None, 120, 40) for at in range(6)]
+    b.offer = sidebar.layout.Layout(1789470000.0, tuple(
+        sidebar.layout.Window((0, 0, 1200, 800), tuple(saved[at:at + 3])) for at in (0, 3)))
+
+    def pane(session_id, tab, path, name, **more):
+        return {"session_id": session_id, "window_id": "w1", "tab_id": f"t{tab}", "window_index": 1, "tab_index": tab,
+                "pane_index": 1, "path": path, "auto_name": name, "job_name": None, "provider": "claude", **more}
+    asked = {"tool": "Bash", "summary": "npm run migrate -- --env staging --to 20261228_add_cache_size --verbose",
+             "reason": "Apply the new column to the staging database before the tests run", "id": "gate-1"}
+    panes = [
+        pane("s9", 1, "/Users/x/web-shop", "claude", agent_state="blocked", blocked_since=1789479760, question=asked),
+        pane("s-cache", 2, "/Users/x/cache", "claude", agent_state="idle", idle_since=1789479600, model="Fable 5.1",
+             context=40, branch="feat/cache", stop_error="overloaded_error",
+             conversation="0f8fad5b-d9cb-469f-a165-70867728950e",
+             commands=[{"name": "test", "description": "Runs the unit tests."},
+                       {"name": "deploy-staging", "description": "Deploys the branch to staging"},
+                       {"name": "lint", "description": None}, {"name": "seed", "description": "Fills the database"}],
+             subagents=[{"id": "job-1", "parent": None, "type": "review", "since": 1789479400, "ended": 1789479580,
+                         "name": None, "model": None, "provider": "codex", "phase": "failed"}]),
+        pane("s-old", 3, "/Users/x/old-api", "claude", agent_state="exited", resumable=True)]
+
+    async def only_panes():
+        return panes
+    monkeypatch.setattr(b, "read_sessions", only_panes)
+
+    async def unpainted(*_):
+        pass
+    for painter in (b.marks, b.tab_colours, b.status):
+        monkeypatch.setattr(painter, "step", unpainted)
+    asyncio.run(b.rebuild())
+    frame = json.loads(pushed[-1].decode().removeprefix("data: "))
+    frame["version"] = "0"
+    sent = json.dumps(frame, indent=1, sort_keys=True) + "\n"
+    fixture = PHONE_FRAME.with_name("daemon-frame-resting.json")
+    if os.environ.get("WRITE_PHONE_FRAME") == "1":
+        fixture.write_text(sent)
+    assert fixture.read_text() == sent
+
+
 def test_the_frame_carries_what_a_phone_card_reads(monkeypatch, tmp_path):
     """A phone draws the card from the frame alone: the row's question, clocks and subagents, and the
     settings that change what a card shows, read from the settings file at this rebuild."""
@@ -2199,7 +2283,8 @@ def test_the_frame_carries_what_a_phone_card_reads(monkeypatch, tmp_path):
     assert frame["card_settings"] == {
         "context_threshold": 55, "show_branch": False, "show_model": True, "show_task": True,
         "show_task_activity": True, "show_task_age": False, "show_task_bar": True, "show_agents": True,
-        "finished_wash": True}
+        "finished_first": True, "finished_wash": True, "project_commands": "both", "show_task_list": True,
+        "show_shells": True, "auto_switch": False}
     [card] = [row for group in frame["groups"] for row in group["rows"] if row["session_id"] == "s9"]
     assert card["state"] == "blocked"
     assert card["blocked_since"] == 1789480900

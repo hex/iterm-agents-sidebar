@@ -430,6 +430,21 @@ final class PanelActions {
                 retryAnswer: Resend { [weak self] in self?.goBack(session, on: answer, subject: subject) })
     }
 
+    /// The sessions a project's command is out to: their commands wait for its end, so a second tap types none twice.
+    private(set) var typingCommand: Set<String> = []
+
+    /// Types a project's command into its session with Return, as page.html's sendCommand does.
+    func type(_ command: PanelCommand, into session: PanelSessionID, subject: String) {
+        guard !typingCommand.contains(session.text), let text = PanelPrompt(command.typed + "\n") else { return }
+        typingCommand.insert(session.text)
+        let id = toast(subject: subject, action: command.typed, progress: nil)
+        deliver(.prompt(session, text: text), toast: id, subject: subject, action: command.typed,
+                quietWhenAccepted: false, heldToConfirm: false, accepted: nil, countsBytes: false,
+                answered: { _ in },
+                ended: { [weak self] in self?.typingCommand.remove(session.text) },
+                retryAnswer: Resend { [weak self] in self?.type(command, into: session, subject: subject) })
+    }
+
     /// The Mac's settings, with no toast: a reading behind an open sheet tells its owner nothing. Nil once cancelled.
     func settings() async -> PanelResult<PanelSettings>? {
         try? await panel.send(.settings)

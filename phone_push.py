@@ -1,8 +1,9 @@
-# ABOUTME: Tracks one standing phone notice per blocked conversation, independent of Mac alerts.
+# ABOUTME: Tracks a question or an unseen finished turn for each conversation on the phone.
 # ABOUTME: Only a phone acknowledged by the gateway can turn an offered button into a card click.
 import copy
 import json
 import re
+import time
 from dataclasses import dataclass, field
 
 RETRY_SECONDS = 30
@@ -52,6 +53,9 @@ class Notice:
     question: dict | None
     title: str
     buttons: list
+    turn: float | None = None
+    finished_at: float | None = None
+    stop_error: str | None = None
     pairings: set[str] = field(default_factory=set)
     sending: bool = False
     attempts: int = 0
@@ -61,7 +65,10 @@ class Notice:
     def payload(self):
         asked = self.question or {}
         text = asked.get("question") or asked.get("summary") or asked.get("reason") or asked.get("tool")
-        return {"notice": self.id, "session": self.session_id, "title": self.title,
+        if self.finished_at is not None:
+            text = f"Turn failed: {self.stop_error}" if self.stop_error else "Finished"
+        return {"kind": "finished" if self.finished_at is not None else "asks",
+                "notice": self.id, "session": self.session_id, "title": self.title,
                 "question": asked.get("id") if valid_id(asked.get("id")) else None,
                 "text": text or "Waiting for you", "buttons": self.buttons}
 
@@ -94,46 +101,89 @@ class Click:
         return json.dumps({"pick": self.pick, "question": asked["question"]})
 
 
+def finish_turn(row):
+    """The prompt identifies the turn. For agents without a prompt clock, use the rest itself."""
+    turn = row.get("turn_started")
+    return turn if turn is not None else row.get("idle_since")
+
+
 class Notices:
     def __init__(self, make_id):
         self.make_id = make_id
         self._standing = {}
+        # A finish keeps its first timestamp and delivery receipt across a Stop command or muted alerts.
+        self._finishes = {}
 
-    def update(self, rows, conversations):
+    def update(self, rows, conversations, settings=None):
+        finishes = settings and settings["notify"] and settings["notify_done"]
         chosen = {}
+        retained = {}
         for row in rows:
-            if row.get("state") != "blocked":
-                continue
             sid = row["session_id"]
             conversation = conversations.get(sid)
             key = ("conversation", conversation) if conversation else ("pane", sid)
+            if row.get("state") != "blocked":
+                if not row.get("unseen") or row.get("state") not in ("idle", "working"):
+                    continue
+                finish = self._finishes.get(key)
+                if finish and finish.turn == finish_turn(row):
+                    retained[key] = finish
+                if row["state"] != "idle" or row.get("idle_since") is None and not row.get("host"):
+                    continue
             previous = self._standing.get(key)
-            # Keep addressing the same pane when the panel changes its sort order.
-            if key not in chosen or previous and previous.session_id == sid:
+            # A question takes precedence over a finish in another pane. Within a kind, keep
+            # addressing the same pane when the panel changes its sort order.
+            other = chosen.get(key)
+            if (not other or row["state"] == "blocked" and other["state"] == "idle"
+                    or row["state"] == other["state"] and previous and previous.session_id == sid):
                 chosen[key] = row
         current = {}
         for key, row in chosen.items():
             previous = self._standing.get(key)
             asked = standing_question(row)
             sid = row["session_id"]
-            if previous and previous.session_id == sid and previous.question == asked:
+            title = row.get("label") or "Session"
+            if row["state"] == "idle":
+                turn = finish_turn(row)
+                finish = retained.get(key)
+                if finish is None or finish.turn != turn:
+                    ended = time.time() if row.get("host") else row["idle_since"]
+                    finish = Notice(self.make_id(), sid, None, title, [], turn=turn,
+                                    finished_at=ended, stop_error=row.get("stop_error"))
+                elif not finish.sending and not finish.attempts:
+                    finish.session_id = sid
+                    finish.title = title
+                    finish.stop_error = row.get("stop_error")
+                retained[key] = finish
+                if finishes:
+                    current[key] = finish
+            elif previous and previous.finished_at is None and previous.session_id == sid and previous.question == asked:
                 # Before the first post, a remote pane may gain or lose permission to take keys.
                 if not previous.sending and not previous.attempts:
                     previous.buttons = buttons(row, asked or {})
-                    previous.title = row.get("label") or "Session"
+                    previous.title = title
                 current[key] = previous
             else:
-                current[key] = Notice(self.make_id(), sid, copy.deepcopy(asked), row.get("label") or "Session",
-                                      buttons(row, asked or {}))
+                current[key] = Notice(self.make_id(), sid, copy.deepcopy(asked), title, buttons(row, asked or {}))
+        self._finishes = retained
         self._standing = current
 
     def due(self, now):
         return any(item.due(now) for item in self._standing.values())
 
-    def start(self, away, now):
-        ready = [item for item in self._standing.values() if away and item.due(now)]
-        for item in ready:
-            item.sending = True
+    def start(self, away, now, *, last_input=None):
+        ready = []
+        for item in self._standing.values():
+            if item.finished_at is not None:
+                if last_input is None:
+                    continue
+                if item.finished_at <= last_input:
+                    # Leaving later cannot make this turn eligible again.
+                    item.due_at = None
+                    continue
+            if away and item.due(now):
+                item.sending = True
+                ready.append(item)
         return ready
 
     def holds(self, item):

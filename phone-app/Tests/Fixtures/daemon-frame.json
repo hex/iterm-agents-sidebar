@@ -75,15 +75,20 @@
   "next_switch": null
  },
  "card_settings": {
+  "auto_switch": false,
   "context_threshold": 40,
+  "finished_first": true,
   "finished_wash": true,
+  "project_commands": "both",
   "show_agents": true,
   "show_branch": true,
   "show_model": true,
+  "show_shells": true,
   "show_task": true,
   "show_task_activity": true,
   "show_task_age": true,
-  "show_task_bar": true
+  "show_task_bar": true,
+  "show_task_list": true
  },
  "codex": {
   "reserve": {

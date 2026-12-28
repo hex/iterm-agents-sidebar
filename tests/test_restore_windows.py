@@ -4,6 +4,7 @@ import asyncio
 import json
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 
 with warnings.catch_warnings():
     # The SDK's enums warn under Python 3.12; iTerm2 runs the daemon on its own Python 3.10.
@@ -229,6 +230,43 @@ def test_a_take_that_can_neither_forget_nor_file_the_offer_again_keeps_its_windo
     bridge.file_unfiled()
     assert (bridge.offer, bridge.unfiled) == (Layout(5.0, (window,)), None)
     assert layout.parse((status / layout.OFFER_FILE).read_bytes()) == Layout(5.0, (window,))
+
+
+def test_a_phone_losing_access_between_windows_gets_only_what_opened(tmp_path, monkeypatch):
+    first = Window(FRAME, (Pane("a", str(tmp_path), "claude", FIRST_ID, 80, 24),))
+    second = Window(FRAME, (Pane("b", None, None, None, 80, 24),))
+    bridge = started((first, second))
+    fake = Iterm(untypable=set())
+    monkeypatch.setattr(iterm2.Window, "async_create", staticmethod(fake.create))
+    monkeypatch.setattr(sidebar, "transcript_saved", lambda provider, conversation: True)
+    bridge.app = fake
+    bridge.read_screens = lambda: asyncio.sleep(0, result=[])
+    admitted = True
+
+    async def finish_window(tab):
+        nonlocal admitted
+        admitted = False
+
+    monkeypatch.setattr(Tab, "async_update_layout", finish_window)
+    server = Sidebar("token", tmp_path / "page.html", lambda: {}, lambda *args: None,
+                     restore_fn=lambda asker, named: asyncio.run(bridge.restore_windows(asker, named)))
+    body = json.dumps({"offer": layout.identity(bridge.offer)}).encode()
+    status, _, answer = server.route("POST", "/closed-windows/restore", body, SimpleNamespace(admits=lambda: admitted))
+    assert [session.typed for session in fake.sessions] == [[]]
+    assert (status, json.loads(answer)) == (200, {
+        "ok": True, "windows": 1, "panes": 1, "resumed": 0,
+        "shells": [{"path": str(tmp_path), "reason": "typing refused"}], "stopped": "phone access changed"})
+
+
+def test_a_phone_cannot_restore_an_offer_another_device_dismissed(tmp_path):
+    bridge = started((Window(FRAME, (Pane("a", None, None, None, 80, 24),)),))
+    server = Sidebar("token", tmp_path / "page.html", lambda: {}, lambda *args: None,
+                     dismiss_fn=bridge.dismiss_windows,
+                     restore_fn=lambda asker, named: asyncio.run(bridge.restore_windows(asker, named)))
+    body = json.dumps({"offer": layout.identity(bridge.offer)}).encode()
+    assert server.route("POST", "/closed-windows/dismiss", body, sidebar.FROM_MAC)[0] == 200
+    status, _, answer = server.route("POST", "/closed-windows/restore", body, SimpleNamespace(admits=lambda: True))
+    assert (status, json.loads(answer)) == (409, {"error": "nothing to restore: the windows were restored or dismissed"})
 
 
 def test_a_late_failure_still_reports_and_types_into_every_pane_that_opened(tmp_path, monkeypatch):

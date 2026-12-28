@@ -34,6 +34,7 @@ from panel_actions_e2e import (FRAME, Listeners, Panes, booted, isolated, load_s
 
 import pytest  # noqa: E402
 
+import mac_presence  # noqa: E402
 import sidebar  # noqa: E402
 from e2e_teardown import ran  # noqa: E402
 from gateway_peer import TOKEN, until  # noqa: E402
@@ -45,6 +46,8 @@ BUNDLE = "com.hexul.agents-sidebar"
 APP_GROUP = f"group.{BUNDLE}"
 #: What a push says in clear, which iOS shows when it did not run the extension or the extension opened no seal.
 PLAIN = ("Agents Sidebar", "A session needs you")
+#: The rounds ask questions, so no turn that ends between them may send a push of its own.
+QUESTIONS_ONLY = {"notify": False, "notify_done": False}
 #: What the notification extension must reach in the Keychain: the key that opens a notice, and nothing else.
 SEALING_KEY = "generic password agents-sidebar.notice sealing-key"
 #: What the app's own list must hold for the extension's to say anything: the key that answers and its certificate.
@@ -101,7 +104,7 @@ class Asked:
 
     def notice(self):
         """The notice as the daemon makes it, its own id aside."""
-        return {"session": self.session_id, "question": self.question["id"], "title": self.label, "text": self.text,
+        return {"kind": "asks", "session": self.session_id, "question": self.question["id"], "title": self.label, "text": self.text,
                 "buttons": self.buttons}
 
     def shown(self):
@@ -159,13 +162,13 @@ def moves(env, session_id, **state):
     row.update(state)
     env.bridge.app.panes[session_id].state = row["state"]
     env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
-    env.bridge.step_phone_push(agent_rows(env), {})
+    env.bridge.step_phone_push(agent_rows(env), {}, QUESTIONS_ONLY)
 
 
 async def step_notices(env):
     """Steps the daemon's notices at its own pace, for the retries and the second looks only a later rebuild takes."""
     while True:
-        env.bridge.step_phone_push(agent_rows(env), {})
+        env.bridge.step_phone_push(agent_rows(env), {}, QUESTIONS_ONLY)
         await asyncio.sleep(sidebar.POLL_SECONDS)
 
 
@@ -317,7 +320,7 @@ async def main(derived, logs, exchange):
         bridge.latest = staged(json.loads(FRAME.read_text()), asking)
         bridge.app = Panes(bridge.latest, done, agent_pid)
         # Somebody may be at this Mac; the two reads behind the answer are tests/test_mac_presence.py's.
-        bridge.mac_presence = SimpleNamespace(away=lambda: True)
+        bridge.mac_presence = SimpleNamespace(reading=lambda: mac_presence.Reading(away=True, last_input=0.0))
         env.sampling = asyncio.ensure_future(sample_load(logs / "load.log"))
         try:
             env.udid = new_simulator(listeners, name="notice-ui-e2e")

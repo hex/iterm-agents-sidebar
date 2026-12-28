@@ -1,6 +1,10 @@
 # ABOUTME: Exercises standing phone notices across rebuilds, delayed departures and replacement questions.
 # ABOUTME: A submission in flight is distinct from a gateway acknowledgement.
+import pytest
+
 from phone_push import Notices
+
+ENABLED = {"notify": True, "notify_done": True}
 
 ASK = {"id": "1" * 32, "question": "Choose", "options": ["Red", "Blue"], "multi": False, "more": 0}
 
@@ -20,7 +24,7 @@ def test_a_question_open_at_start_waits_for_departure_and_one_gateway_receipt():
     assert notices.due(0)
     assert notices.start(False, 0) == []
     first, = notices.start(True, 1)
-    assert first.payload() == {"notice": "a" * 32, "session": "pane", "question": "1" * 32, "title": "Colours",
+    assert first.payload() == {"kind": "asks", "notice": "a" * 32, "session": "pane", "question": "1" * 32, "title": "Colours",
                                "text": "Choose", "buttons": [{"pick": 1, "label": "Red"}, {"pick": 2, "label": "Blue"}]}
     assert notices.start(True, 2) == []
     first.unreachable()
@@ -59,7 +63,7 @@ def test_one_conversation_in_two_panes_and_a_wait_without_a_question():
     assert notices.start(True, 2) == []
     notices.update([row(None)], {})
     waiting, = notices.start(True, 3)
-    assert waiting.payload() == {"notice": "b" * 32, "session": "pane", "question": None,
+    assert waiting.payload() == {"kind": "asks", "notice": "b" * 32, "session": "pane", "question": None,
                                  "title": "Colours", "text": "Waiting for you", "buttons": []}
 
 
@@ -85,3 +89,89 @@ def test_failed_post_retries_once_after_thirty_seconds():
     first.received([], True, 34)
     assert notices.start(True, 64) == []
     assert notices.click(first.id, "phone", 2).session_id == "pane"
+
+
+def finished(at=130, session="pane", **fields):
+    return row(None, session, state="idle", unseen=True, idle_since=at, **fields)
+
+
+def test_two_finished_turns_in_a_shared_conversation_each_post_once():
+    notices = book()
+    conversations = {"pane": "shared", "second": "shared"}
+    panes = [finished(), finished(session="second")]
+    notices.update(panes, conversations, ENABLED)
+    first, = notices.start(True, 0, last_input=10)
+    assert first.payload() == {"kind": "finished", "notice": "a" * 32, "session": "pane", "question": None,
+                               "title": "Colours", "text": "Finished", "buttons": []}
+    first.received(["phone"], False, 0)
+    notices.update(panes[::-1], conversations, ENABLED)
+    assert notices.start(True, 1, last_input=10) == []
+    notices.update([panes[1]], conversations, ENABLED)
+    assert notices.start(True, 2, last_input=10) == []
+    notices.update([finished(150, stop_error="Out of credit")], conversations, ENABLED)
+    second, = notices.start(True, 20, last_input=10)
+    assert second.payload() == {"kind": "finished", "notice": "b" * 32, "session": "pane", "question": None,
+                                "title": "Colours", "text": "Turn failed: Out of credit", "buttons": []}
+
+
+def test_only_turns_after_the_last_input_wait_for_two_minutes_of_inactivity():
+    notices = book()
+    notices.update([finished(90, "old"), finished(100, "same"), finished(130)], {}, ENABLED)
+    assert notices.start(False, 0, last_input=100) == []
+    post, = notices.start(True, 90, last_input=100)
+    assert post.session_id == "pane"
+
+
+@pytest.mark.parametrize("later, settings", [
+    (finished(), dict(ENABLED, notify=False)),
+    (finished(), dict(ENABLED, notify_done=False)),
+    (dict(finished(), unseen=False), ENABLED),
+    (dict(finished(), state="working"), ENABLED),
+])
+def test_a_finish_retires_before_departure(later, settings):
+    notices = book()
+    notices.update([finished()], {}, ENABLED)
+    assert notices.due(0)
+    notices.update([later], {}, settings)
+    assert notices.start(True, 90, last_input=100) == []
+
+
+def test_a_question_takes_precedence_over_a_finish_and_needs_no_mac_alerts():
+    notices = book()
+    panes = [finished(), row(session="second", unseen=True)]
+    conversations = {"pane": "shared", "second": "shared"}
+    notices.update(panes, conversations, ENABLED)
+    question, = notices.start(True, 0, last_input=10)
+    assert (question.payload()["kind"], question.session_id, question.question) == ("asks", "second", ASK)
+    question.unreachable()
+    notices.update(panes, conversations, {"notify": False, "notify_done": False})
+    assert notices.start(True, 1, last_input=200) == [question]
+
+
+def test_a_stop_command_and_a_setting_change_keep_the_first_finish_of_the_turn():
+    notices = book()
+    panes = [finished(130, "sent", turn_started=110), finished(90, "old", turn_started=60)]
+    notices.update(panes, {}, ENABLED)
+    first, = notices.start(True, 0, last_input=100)
+    first.received(["phone"], False, 0)
+    notices.update([dict(pane, state="working") for pane in panes], {}, ENABLED)
+    rested = [dict(pane, idle_since=150) for pane in panes]
+    notices.update(rested, {}, ENABLED)
+    after_stop = [item.session_id for item in notices.start(True, 20, last_input=100)]
+    notices.update(rested, {}, dict(ENABLED, notify=False))
+    notices.update(rested, {}, ENABLED)
+    after_switch = [item.session_id for item in notices.start(True, 21, last_input=100)]
+    assert (after_stop, after_switch) == ([], [])
+
+
+def test_remote_finishes_use_the_first_local_sighting_even_when_the_clock_is_skewed(monkeypatch):
+    notices = book()
+    monkeypatch.setattr("time.time", lambda: 130)
+    panes = [finished(10, "behind", host="remote"), finished(900, "ahead", host="remote")]
+    notices.update(panes, {}, ENABLED)
+    posts = notices.start(True, 0, last_input=100)
+    for post in posts:
+        post.unreachable()
+    monkeypatch.setattr("time.time", lambda: 300)
+    notices.update(panes, {}, ENABLED)
+    assert ([item.session_id for item in posts], notices.start(True, 170, last_input=150)) == (["behind", "ahead"], [])

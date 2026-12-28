@@ -4,6 +4,8 @@ import Foundation
 import Testing
 @testable import PhonePairing
 
+private let windowOffer = PanelWindowOfferID(String(repeating: "a", count: 64))!
+
 /// The bytes this app sends for each request. tests/test_phone_panel_requests.py checks each against the page's own code
 /// for it (its target, its keys, the values the page writes itself, the keys an answer types), admits and routes it
 /// through the daemon, and writes the daemon's answer, which eachAnswerTheDaemonGivesReadsAsTheAppExpectsIt reads.
@@ -52,6 +54,8 @@ private let fixtures: [(String, Sent)] = {
         ("untie", bytes(.untie(pane: "w0t0p0:SESSION"))),
         ("review", bytes(.review(pane: "w0t0p0:SESSION"))),
         ("github", bytes(.github(.releases))),
+        ("restore-windows", bytes(.restoreWindows(offer: windowOffer))),
+        ("dismiss-windows", bytes(.dismissWindows(offer: windowOffer))),
         ("rebuild", bytes(.rebuild)),
         ("page-error", bytes(.pageError("TypeError: x is undefined\npaint@panel"))),
     ]
@@ -211,6 +215,12 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
         try expectAnswer(name, PanelRequest.readAccounts, PanelAccountChange(id: "acct-2", name: "work"))
     }
     try expectAnswer("accounts-read", PanelRequest.readAccounts, PanelAccountChange(id: nil, name: "accounts"))
+    try expectAnswer("dismiss-windows", PanelRequest.dismissWindows(offer: windowOffer), done)
+    try expectAnswer("restore-windows", PanelRequest.restoreWindows(offer: windowOffer), PanelWindowRestore(
+        windows: 1, panes: 3, resumed: 1,
+        shells: [.init(path: "/tmp/project", reason: "typing refused"),
+                 .init(path: nil, reason: "no shell prompt after 10 s")],
+        stopped: "phone access changed"))
     try expectAnswer("tab-status", PanelRequest.handOverTabStatus, PanelHandOver(removed: 3))
     try expectAnswer("link", PanelRequest.link(from: PanelSessionID("a")!, to: PanelSessionID("b")!), .partnership)
     try expectAnswer("context", PanelRequest.context(PanelSessionID("s")!), PanelContextRead(json: Data(#"{"rows":[]}"#.utf8)))

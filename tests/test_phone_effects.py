@@ -28,6 +28,8 @@ from test_update import Mirror, fake_git, head, template  # noqa: F401  (templat
 JSON = [("Content-Type", "application/json")]
 CHANGED = (503, "application/json", b'{"error": "phone access changed"}')
 PID, PORT, START = 4242, 5173, 1789646400
+OFFER = "a" * 64
+WINDOWS_BODY = json.dumps({"offer": OFFER}).encode()
 LISTENER_BODY = json.dumps({"pid": PID, "port": PORT, "started_at": START}).encode()
 
 # Route -> (a body that reaches its effect, the effect's recorded call for an asker, its success answer).
@@ -36,6 +38,8 @@ LISTENER_BODY = json.dumps({"pid": PID, "port": PORT, "started_at": START}).enco
 EFFECTS = {
     "/settings": (b'{"ui_scale":1.3}', None, None),
     "/taskmaster": (b'{"op":"leave","session":"abc","on":true}', lambda asker: ("/taskmaster",), {"ok": True}),
+    "/closed-windows/restore": (WINDOWS_BODY, lambda asker: ("/closed-windows/restore", asker, OFFER), {"ok": True}),
+    "/closed-windows/dismiss": (WINDOWS_BODY, lambda asker: ("/closed-windows/dismiss", OFFER), {"ok": True}),
     "/action": (b'{"verb":"focus","session_id":"abc"}', lambda asker: ("/action", "abc", "focus", None, asker), {"ok": True}),
     "/accounts": (b'{"op":"read"}', lambda asker: ("/accounts", "read", {"op": "read"}, sidebar.AdmissionCheck(asker)), {"ok": True, "account": None}),
     "/update": (b"{}", lambda asker: ("/update", sidebar.AdmissionCheck(asker)), {"ok": True}),
@@ -90,6 +94,7 @@ async def two_phones(tmp_path, monkeypatch):
             "panel-token-placeholder", tmp_path / "page.html", lambda: {"groups": []}, recording("/action"),
             settings_path=env.settings, accounts_fn=recording("/accounts"), update_fn=recording("/update", (True, "")),
             statusline_fn=recording("/statusline"), hand_over_fn=recording("/tab-status", 3),
+            restore_fn=recording("/closed-windows/restore"), dismiss_fn=recording("/closed-windows/dismiss"),
             context_fn=recording("/context"), link_fn=recording("/link"), github_fn=recording("/github"),
             untie_fn=recording("/untie"), review_fn=recording("/review"), reopen_fn=recording("/reopen"),
             stop_port_fn=recording("/stop-port"), open_port_fn=recording("/open-port"),

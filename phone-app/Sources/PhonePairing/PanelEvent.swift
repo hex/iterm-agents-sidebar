@@ -26,14 +26,25 @@ public struct PanelFrame: Equatable, Sendable {
     public let taskmaster: PanelTaskmaster?
     /// A number that moves when a setting is saved, on the Mac or on a device; nil from a Mac that sends none.
     public let settingsRev: Int?
+    /// The windows iTerm2 closed with sessions open, which the Mac offers to restore; nil while it holds none.
+    public let closedWindows: PanelClosedWindows?
+    /// The Mac's disk is nearly full; nil while there is room.
+    public let lowDisk: PanelLowDisk?
+    /// The machines the Mac's panes reach, itself first; empty while they reach no other.
+    public let machines: [PanelMachine]
+    /// How the Claude accounts change; absent while the daemon reads no meters.
+    public let switching: PanelSwitching?
+    /// The one-time hand-offs between cards.
+    public let handOffs: [PanelHandOff]
     /// The sections the app could not read, each with why: the sessions stay live without them.
     public let unreadableSections: [PanelUnreadableSection]
 
     public init(groups: [PanelGroup], cardSettings: PanelCardSettings? = nil, accounts: [PanelAccount]? = nil,
                 loginToAdd: String? = nil, codex: PanelCodex? = nil, terminalBackground: String? = nil, update: String? = nil,
                 offersStatusline: Bool = false, tabStatusContested: Bool = false, pairs: [PanelPair] = [],
-                taskmaster: PanelTaskmaster? = nil, settingsRev: Int? = nil,
-                unreadableSections: [PanelUnreadableSection] = []) {
+                taskmaster: PanelTaskmaster? = nil, settingsRev: Int? = nil, closedWindows: PanelClosedWindows? = nil,
+                lowDisk: PanelLowDisk? = nil, machines: [PanelMachine] = [], switching: PanelSwitching? = nil,
+                handOffs: [PanelHandOff] = [], unreadableSections: [PanelUnreadableSection] = []) {
         self.groups = groups
         self.cardSettings = cardSettings
         self.accounts = accounts
@@ -46,20 +57,49 @@ public struct PanelFrame: Equatable, Sendable {
         self.pairs = pairs
         self.taskmaster = taskmaster
         self.settingsRev = settingsRev
+        self.closedWindows = closedWindows
+        self.lowDisk = lowDisk
+        self.machines = machines
+        self.switching = switching
+        self.handOffs = handOffs
         self.unreadableSections = unreadableSections
     }
 }
 
-/// Two partnered cards, by session id, and whether a task is open between them: a review waits until none is.
+/// The windows iTerm2 closed while their sessions ran: how many, how many panes they held, and the offer a Restore or a
+/// Dismiss names.
+public struct PanelClosedWindows: Equatable, Sendable {
+    public let windows: Int
+    public let panes: Int
+    public let offer: PanelWindowOfferID
+
+    public init(windows: Int, panes: Int, offer: PanelWindowOfferID) {
+        self.windows = windows
+        self.panes = panes
+        self.offer = offer
+    }
+
+    /// page.html's words for the offer: "6 sessions in 2 windows were open when iTerm2 closed".
+    public var title: String {
+        "\(PanelWords.counted(panes, "session")) in \(PanelWords.counted(windows, "window")) "
+            + "\(panes == 1 ? "was" : "were") open when iTerm2 closed"
+    }
+}
+
+/// Two partnered cards, by session id, whether a task is open between them, which a review waits out, and the line each
+/// carries about the last one.
 public struct PanelPair: Equatable, Sendable {
     public let upper: String
     public let lower: String
     public let taskOpen: Bool
+    /// By session id, in the Mac's words.
+    public let lines: [String: String]
 
-    public init(upper: String, lower: String, taskOpen: Bool) {
+    public init(upper: String, lower: String, taskOpen: Bool, lines: [String: String] = [:]) {
         self.upper = upper
         self.lower = lower
         self.taskOpen = taskOpen
+        self.lines = lines
     }
 }
 
@@ -120,7 +160,8 @@ public struct PanelPort: Equatable, Sendable {
     }
 }
 
-/// A section of the frame beside the sessions (accounts, codex, card_settings, terminal_background, taskmaster) that
+/// A section of the frame beside the sessions (accounts, codex, card_settings, terminal_background, taskmaster,
+/// closed_windows) that
 /// the app could not read, by its key in the frame, and why.
 public struct PanelUnreadableSection: Equatable, Sendable {
     public let name: String
@@ -141,10 +182,19 @@ public struct PanelCardSettings: Equatable, Sendable {
     public let showTaskAge: Bool
     public let showTaskBar: Bool
     public let showAgents: Bool
+    /// A session that finished unseen comes before the working ones.
+    public let finishedFirst: Bool
     public let finishedWash: Bool
+    public let projectCommands: PanelProjectCommandsPlace
+    public let showTaskList: Bool
+    public let showShells: Bool
+    /// The Mac changes accounts by itself, so a coming change is worth a word.
+    public let autoSwitch: Bool
 
     public init(contextThreshold: Double, showBranch: Bool, showModel: Bool, showTask: Bool, showTaskActivity: Bool,
-                showTaskAge: Bool, showTaskBar: Bool, showAgents: Bool, finishedWash: Bool) {
+                showTaskAge: Bool, showTaskBar: Bool, showAgents: Bool, finishedWash: Bool,
+                projectCommands: PanelProjectCommandsPlace, showTaskList: Bool = true, showShells: Bool = true,
+                autoSwitch: Bool = false, finishedFirst: Bool = true) {
         self.contextThreshold = contextThreshold
         self.showBranch = showBranch
         self.showModel = showModel
@@ -153,13 +203,18 @@ public struct PanelCardSettings: Equatable, Sendable {
         self.showTaskAge = showTaskAge
         self.showTaskBar = showTaskBar
         self.showAgents = showAgents
+        self.finishedFirst = finishedFirst
         self.finishedWash = finishedWash
+        self.projectCommands = projectCommands
+        self.showTaskList = showTaskList
+        self.showShells = showShells
+        self.autoSwitch = autoSwitch
     }
 
     /// The panel's defaults, which page.html also uses before its settings arrive.
     public static let panelDefaults = PanelCardSettings(
         contextThreshold: 40, showBranch: true, showModel: true, showTask: true, showTaskActivity: true,
-        showTaskAge: true, showTaskBar: true, showAgents: true, finishedWash: true)
+        showTaskAge: true, showTaskBar: true, showAgents: true, finishedWash: true, projectCommands: .both)
 }
 
 public struct PanelAccount: Equatable, Sendable {
@@ -240,13 +295,14 @@ public struct PanelWindow: Equatable, Sendable {
 /// an answer's ticks and step follow; empty for a lone question. Its id is the one the hook gave it, nil from a Mac
 /// that gives none.
 public enum PanelQuestion: Equatable, Sendable {
-    case gate(tool: String, summary: String?, id: String?)
+    /// `reason` is why the agent wants to run it, in its own words, when it said.
+    case gate(tool: String, summary: String?, id: String?, reason: String? = nil)
     case choice(question: String?, options: [String], more: Int?, multi: Bool = false, set: [PanelSetQuestion] = [],
                 id: String? = nil)
 
     public var id: String? {
         switch self {
-        case let .gate(_, _, id), let .choice(_, _, _, _, _, id): id
+        case let .gate(_, _, id, _), let .choice(_, _, _, _, _, id): id
         }
     }
 }
@@ -272,14 +328,47 @@ public struct PanelSubagent: Equatable, Sendable {
     public let ended: Double?
     /// Who runs it, when not Claude: a Codex job a Claude session started.
     public let provider: String?
+    /// How far a Codex job got: "failed" and "cancelled" are ends that did not finish.
+    public let phase: String?
 
-    public init(name: String?, type: String?, model: String?, since: Double?, ended: Double?, provider: String? = nil) {
+    public init(name: String?, type: String?, model: String?, since: Double?, ended: Double?, provider: String? = nil,
+                phase: String? = nil) {
         self.name = name
         self.type = type
         self.model = model
         self.since = since
         self.ended = ended
         self.provider = provider
+        self.phase = phase
+    }
+}
+
+/// A slash command the card's project defines: typed as "/" and its name.
+public struct PanelCommand: Equatable, Sendable {
+    public let name: String
+    public let description: String?
+
+    public init(name: String, description: String?) {
+        self.name = name
+        self.description = description
+    }
+
+    /// What is typed for it.
+    public var typed: String { "/" + name }
+    /// What it does and where a tap types it, as page.html's tip says it.
+    public func hint(typedInto label: String) -> String {
+        let types = "Runs \(typed) in \(label)."
+        guard let description, !description.isEmpty else { return types }
+        return description + (description.hasSuffix(".") ? " " : ". ") + types
+    }
+}
+
+extension [PanelCommand] {
+    /// The commands whose name, slash and all, or description holds `text`, in any letter case.
+    public func matching(_ text: String) -> [PanelCommand] {
+        let sought = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !sought.isEmpty else { return self }
+        return filter { $0.typed.lowercased().contains(sought) || ($0.description ?? "").lowercased().contains(sought) }
     }
 }
 
@@ -371,6 +460,18 @@ public struct PanelRow: Equatable, Sendable {
     /// The turn ended while you looked elsewhere: the panel's Done.
     public let unseen: Bool
     public let workingSince: Double?
+    /// Since when it waits on you.
+    public let blockedSince: Double?
+    /// What its last turn failed on; nil for one that ended well.
+    public let stopError: String?
+    /// The Mac can resume this exited session where it ran.
+    public let resumable: Bool
+    /// The slash commands its project defines, the most used first.
+    public let commands: [PanelCommand]
+    /// The Mac can read what fills its context window.
+    public let contextReadable: Bool
+    /// What it has under way beside its turn.
+    public let work: PanelWork
     /// The session id of the card this one is partnered with.
     public let partner: String?
     /// The listeners the card's processes hold, by port.
@@ -398,7 +499,9 @@ public struct PanelRow: Equatable, Sendable {
                 partner: String? = nil, ports: [PanelPort] = [], linkRefusal: String? = nil, tmuxPane: PanelPane? = nil,
                 host: String? = nil, inFront: String? = nil, vim: String? = nil, photoSend: PanelPhotoSend? = nil,
                 shots: [PanelShot] = [], shotReplies: Bool = false, title: String? = nil, path: String? = nil,
-                taskmasterAnswers: [PanelTaskmasterAnswer] = [], leftToOwner: Bool = false) {
+                taskmasterAnswers: [PanelTaskmasterAnswer] = [], leftToOwner: Bool = false, blockedSince: Double? = nil,
+                stopError: String? = nil, resumable: Bool = false, commands: [PanelCommand] = [],
+                contextReadable: Bool = false, work: PanelWork = PanelWork()) {
         self.sessionID = sessionID
         self.depth = depth
         self.label = label
@@ -414,6 +517,12 @@ public struct PanelRow: Equatable, Sendable {
         self.subagents = subagents
         self.unseen = unseen
         self.workingSince = workingSince
+        self.blockedSince = blockedSince
+        self.stopError = stopError
+        self.resumable = resumable
+        self.commands = commands
+        self.contextReadable = contextReadable
+        self.work = work
         self.partner = partner
         self.ports = ports
         self.linkRefusal = linkRefusal
@@ -573,7 +682,8 @@ public enum PanelEvent: Equatable, Sendable {
             }
             // page.html offers to add the login only while no stored account is it.
             let live = try fields.optional("live", nullIsAbsent: true)?.string()
-            return (accounts: accounts, loginToAdd: accounts.contains(where: \.active) ? nil : live)
+            return (accounts: accounts, loginToAdd: accounts.contains(where: \.active) ? nil : live,
+                    switching: try field.switching())
         }
         let codex = section("codex", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
             let fields = try field.object()
@@ -597,11 +707,23 @@ public enum PanelEvent: Equatable, Sendable {
         }
         let taskmaster = section("taskmaster") { (field) throws(PanelEventRefusal) in try field.taskmaster() }
         let settingsRev = section("settings_rev") { (field) throws(PanelEventRefusal) in try field.integer() }
+        let closed = section("closed_windows", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            try field.closedWindows()
+        }
+        let lowDisk = section("disk", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.lowDisk() }
+        let machines = section("hosts", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            try field.array().map { (value) throws(PanelEventRefusal) in try value.machine() }
+        }
+        let handOffs = section("links", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
+            try field.array().map { (value) throws(PanelEventRefusal) in try value.handOff() }
+        }
         return .snapshot(PanelFrame(groups: groups, cardSettings: cardSettings, accounts: store?.accounts,
                                     loginToAdd: store?.loginToAdd, codex: codex,
                                     terminalBackground: background, update: update,
                                     offersStatusline: statusline ?? false, tabStatusContested: tabStatus ?? false,
                                     pairs: pairs ?? [], taskmaster: taskmaster, settingsRev: settingsRev,
+                                    closedWindows: closed, lowDisk: lowDisk, machines: machines ?? [],
+                                    switching: store?.switching, handOffs: handOffs ?? [],
                                     unreadableSections: unreadableSections))
     }
 
@@ -715,7 +837,7 @@ public enum PanelEvent: Equatable, Sendable {
     }
 }
 
-private struct FrameFields {
+struct FrameFields {
     let values: [String: Any]
     let path: String
 
@@ -732,7 +854,7 @@ private struct FrameFields {
     private func fieldPath(_ key: String) -> String { path.isEmpty ? key : "\(path).\(key)" }
 }
 
-private struct FrameJSON {
+struct FrameJSON {
     let value: Any
     let path: String
 
@@ -840,7 +962,14 @@ private struct FrameJSON {
                         title: try? row.optional("title")?.string(),
                         path: try? row.optional("path")?.string(),
                         taskmasterAnswers: try row.optional("taskmaster")?.taskmasterAnswers() ?? [],
-                        leftToOwner: try row.optional("taskmaster_left")?.boolean() ?? false)
+                        leftToOwner: try row.optional("taskmaster_left")?.boolean() ?? false,
+                        blockedSince: try row.optional("blocked_since", nullIsAbsent: true)?.time(),
+                        stopError: try row.optional("stop_error", nullIsAbsent: true)?.string(),
+                        resumable: try row.optional("resumable")?.boolean() ?? false,
+                        commands: try row.optional("commands", nullIsAbsent: true)?.array()
+                            .map { (value) throws(PanelEventRefusal) in try value.command() } ?? [],
+                        contextReadable: try row.optional("context_readable")?.boolean() ?? false,
+                        work: try row.work())
     }
 
     private func photoSend() -> PanelPhotoSend? {
@@ -917,8 +1046,12 @@ private struct FrameJSON {
     /// A pair of partnered cards; its open task is read only for whether there is one.
     func pair() throws(PanelEventRefusal) -> PanelPair {
         let fields = try object()
+        var lines: [String: String] = [:]
+        if let given = try fields.optional("lines", nullIsAbsent: true)?.object() {
+            for session in given.values.keys { lines[session] = try given.required(session).string() }
+        }
         return PanelPair(upper: try fields.required("upper").string(), lower: try fields.required("lower").string(),
-                         taskOpen: fields.optional("open", nullIsAbsent: true) != nil)
+                         taskOpen: fields.optional("open", nullIsAbsent: true) != nil, lines: lines)
     }
 
     /// What reads of a row the app could not read.
@@ -942,7 +1075,37 @@ private struct FrameJSON {
                                  showTaskAge: try fields.required("show_task_age").boolean(),
                                  showTaskBar: try fields.required("show_task_bar").boolean(),
                                  showAgents: try fields.required("show_agents").boolean(),
-                                 finishedWash: try fields.required("finished_wash").boolean())
+                                 finishedWash: try fields.required("finished_wash").boolean(),
+                                 projectCommands: try fields.required("project_commands").projectCommandsPlace(),
+                                 showTaskList: try fields.required("show_task_list").boolean(),
+                                 showShells: try fields.required("show_shells").boolean(),
+                                 autoSwitch: try fields.required("auto_switch").boolean(),
+                                 finishedFirst: try fields.required("finished_first").boolean())
+    }
+
+    func projectCommandsPlace() throws(PanelEventRefusal) -> PanelProjectCommandsPlace {
+        guard let place = PanelProjectCommandsPlace(rawValue: try string()) else {
+            throw wrongType("off, menu, card or both")
+        }
+        return place
+    }
+
+    func command() throws(PanelEventRefusal) -> PanelCommand {
+        let fields = try object()
+        return PanelCommand(name: try fields.required("name").string(),
+                            description: try fields.optional("description", nullIsAbsent: true)?.string())
+    }
+
+    func closedWindows() throws(PanelEventRefusal) -> PanelClosedWindows {
+        let fields = try object()
+        return PanelClosedWindows(windows: try fields.required("windows").integer(),
+                                  panes: try fields.required("panes").integer(),
+                                  offer: try fields.required("offer").windowOffer())
+    }
+
+    func windowOffer() throws(PanelEventRefusal) -> PanelWindowOfferID {
+        guard let offer = PanelWindowOfferID(try string()) else { throw wrongType("64 hex digits") }
+        return offer
     }
 
     /// A permission gate names its tool; a question lists its options. One with neither asks nothing a card can show.
@@ -959,7 +1122,8 @@ private struct FrameJSON {
         }
         return .gate(tool: try fields.required("tool").string(),
                      summary: try fields.optional("summary", nullIsAbsent: true)?.string(),
-                     id: try fields.optional("id", nullIsAbsent: true)?.string())
+                     id: try fields.optional("id", nullIsAbsent: true)?.string(),
+                     reason: try fields.optional("reason", nullIsAbsent: true)?.string())
     }
 
     /// One question of a set: its options, and whether it takes ticks.
@@ -980,7 +1144,8 @@ private struct FrameJSON {
                              model: try fields.optional("model", nullIsAbsent: true)?.string(),
                              since: try fields.optional("since", nullIsAbsent: true)?.time(),
                              ended: try fields.optional("ended", nullIsAbsent: true)?.time(),
-                             provider: try fields.optional("provider", nullIsAbsent: true)?.string())
+                             provider: try fields.optional("provider", nullIsAbsent: true)?.string(),
+                             phase: try fields.optional("phase", nullIsAbsent: true)?.string())
     }
 
     func account() throws(PanelEventRefusal) -> PanelAccount {
@@ -1035,7 +1200,7 @@ private struct FrameJSON {
                          reportedAt: try fields.optional("reported_at", nullIsAbsent: true)?.time())
     }
 
-    private func wrongType(_ expected: String) -> PanelEventRefusal {
+    func wrongType(_ expected: String) -> PanelEventRefusal {
         .wrongType(path: path.isEmpty ? "$" : path, expected: expected, value: diagnosticValue)
     }
 
