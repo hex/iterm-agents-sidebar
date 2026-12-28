@@ -55,9 +55,12 @@ struct PanelAccountSwitch: View {
     }
 }
 
-/// The strip's foot: Add the login Claude Code uses now, while no stored account is it, and read every account again.
+/// The strip's foot: Add the login Claude Code uses now, while no stored account is it, or that it has none, and read
+/// every account again.
 struct PanelAccountsFoot: View {
     let loginToAdd: String?
+    /// Claude Code on the Mac has no login to add.
+    let lacksLogin: Bool
     let actions: PanelActions
 
     var body: some View {
@@ -69,6 +72,12 @@ struct PanelAccountsFoot: View {
                 .frame(minHeight: 44)
                 .accessibilityHint("Stores this login so the panel can meter it and switch to it.")
                 .accessibilityIdentifier("limits.add")
+            } else if lacksLogin {
+                Text("Claude Code on the Mac has no login to add. Run claude there and log in first.")
+                    .fontWeight(.regular)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("limits.noLogin")
             }
             Button("Read every account now") {
                 actions.send(.readAccounts, subject: "Accounts", action: "Read every account")

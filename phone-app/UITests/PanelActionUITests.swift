@@ -41,6 +41,24 @@ final class PanelActionUITests: XCTestCase {
         try await toast("Closed windows · Dismiss sent to the Mac", in: app)
         try await until("the dismissed offer to go", upTo: .seconds(10)) { !offer.exists }
 
+        // A question asked by a card below the screen brings the card into view.
+        let api = card("api", in: app), review = card("api-review", in: app)
+        XCTAssertFalse(onScreen(review, in: app), "the card to ask is on screen before it asks")
+        try await step("question-asked", in: steps)
+        try await until("the card that asks", upTo: .seconds(20)) {
+            onScreen(review, in: app) && review.label.contains("Ship the review?")
+        }
+        try await step("question-gone", in: steps)
+        try await until("its question to go", upTo: .seconds(20)) { app.staticTexts["10 sessions · 6 need you"].exists }
+
+        // A held card dragged onto another of its section takes that one's place: the host checks the order it saved.
+        try await bringIntoList(review, in: app)
+        // The card was on screen as it went to its next section, and says there what it says now.
+        try await until("the card without its question", upTo: .seconds(10)) { !review.label.contains("Ship the review?") }
+        XCTAssertTrue(onScreen(api, in: app), "the two cards are not on screen together")
+        review.press(forDuration: 1.2, thenDragTo: api, withVelocity: .slow, thenHoldForDuration: 0.5)
+        try await toast("api-review · Untie sent to the Mac", in: app)
+
         // An idle agent: its pane shown on the Mac, a housekeeping command, a reply typed on the phone, and a link to
         // another card.
         try await openTray(of: "cache", in: app)
@@ -108,6 +126,16 @@ final class PanelActionUITests: XCTestCase {
         let skills = app.buttons.matching(identifier: "tray.context.category").firstMatch
         try await touch(skills, in: app)
         try await until("the skills in the context", upTo: .seconds(10)) { app.staticTexts["write-docs, 900"].exists }
+        // What the session is and has spent, on a page of its own that shows the same reading.
+        let details = app.buttons.matching(NSPredicate(format: "identifier == 'tray.work' AND label BEGINSWITH 'Details'")).firstMatch
+        try await touch(details, in: app)
+        let facts = app.descendants(matching: .any).matching(identifier: "details.line")
+        try await until("the details", upTo: .seconds(10)) { facts.firstMatch.exists }
+        XCTAssertEqual(facts.allElementsBoundByIndex.prefix(4).map(\.label),
+                       ["Model, Opus 5", "Effort, High, thinking", "Cost, $4.21", "Lines, +1,204 −340"])
+        XCTAssertTrue(app.staticTexts.matching(identifier: "tray.context.age").firstMatch.exists, "the page shows no reading")
+        app.buttons["page.close"].tap()
+        try await until("the details to close", upTo: .seconds(10)) { !facts.firstMatch.exists }
         // A photo from the library, with a location the phone takes off: the Mac types its path into the prompt.
         try await tapTile("Send photo", in: app)
         try await chooseHostPhoto(in: app)
@@ -449,17 +477,22 @@ final class PanelActionUITests: XCTestCase {
         try await toast("Fix the flaky test · Reopen sent to the Mac", in: app)
         try await leavePage("History", in: app)
         try await openPage("activity", "Activity", in: app)
-        let day = app.descendants(matching: .any).matching(identifier: "activity.day").firstMatch
-        try await until("the week's activity", upTo: .seconds(20)) { day.exists }
-        // The day's two lines read as one: the date, then its counts.
-        XCTAssertTrue(day.label.hasPrefix("2026-12-04, 1.2k tokens"), day.label)
-        XCTAssertTrue(day.label.hasSuffix("5 prompts in 2 conversations · +40 −3 lines · 1 PRs"), day.label)
+        let days = app.buttons.matching(identifier: "activity.day")
+        try await until("the week's activity", upTo: .seconds(20)) { days.count == 2 }
         let week = app.descendants(matching: .any).matching(identifier: "activity.week").firstMatch
-        XCTAssertEqual(week.label, "1 day · 5 prompts · 1.2k tokens")
+        let project = app.descendants(matching: .any).matching(identifier: "activity.project").firstMatch
+        XCTAssertEqual(week.label, "2 days · 8 prompts · 2.1k tokens")
+        XCTAssertTrue(project.label.contains("3 sessions · 9 commits · +40 −3 · 1 PR"), project.label)
         try await touch(app.segmentedControls["activity.cache"].buttons["+ cache"], in: app)
         try await until("the tokens with cache reads", upTo: .seconds(10)) {
-            week.label == "1 day · 5 prompts · 10k tokens"
+            week.label == "2 days · 8 prompts · 11k tokens"
         }
+        // The earlier day alone, then the week again.
+        try await touch(days.firstMatch, in: app)
+        try await until("one day's activity", upTo: .seconds(10)) { week.label.hasSuffix("· 3 prompts · 900 tokens") }
+        XCTAssertTrue(project.label.contains("1 session · 2 commits"), project.label)
+        try await touch(days.firstMatch, in: app)
+        try await until("the week again", upTo: .seconds(10)) { week.label == "2 days · 8 prompts · 11k tokens" }
         try await leavePage("Activity", in: app)
         try await openPage("panel", "The panel", in: app)
         let repository = app.buttons["Open the repository on the Mac"]

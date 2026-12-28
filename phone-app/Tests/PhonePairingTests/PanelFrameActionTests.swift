@@ -16,11 +16,14 @@ private func rows(_ row: String) -> String {
 }
 
 @Test func aRowCarriesItsPartnerItsListenersAndWhyItCannotLink() throws {
-    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","partner":{"side":"upper","with":"s2"},"ports":[{"port":5173,"addresses":["127.0.0.1"],"pid":4242,"program":"node","kind":"js","started_at":1789479000}],"link_refusal":"linking is off in Settings"}"#))
+    let read = try frame(rows(#"{"session_id":"s1","depth":0,"label":"api","partner":{"side":"upper","with":"s2"},"ports":[{"port":5173,"addresses":["127.0.0.1"],"pid":4242,"program":"node","kind":"js","started_at":1789479000},{"port":8080,"addresses":["*"],"pid":4250,"program":"nginx","kind":"other","started_at":1789479000},{"port":9000,"addresses":["127.0.0.1","192.168.1.20"],"pid":4260,"program":null,"kind":"python","started_at":1789479000}],"link_refusal":"linking is off in Settings"}"#))
     let row = try #require(read.groups.first?.rows.first)
     #expect(row.partner == "s2")
-    #expect(row.ports == [PanelPort(listener: try #require(PanelListener(pid: 4242, port: 5173, startedAt: 1789479000)),
-                                    program: "node")])
+    #expect(row.ports.first == PanelPort(listener: try #require(PanelListener(pid: 4242, port: 5173, startedAt: 1789479000)),
+                                         program: "node", addresses: ["127.0.0.1"], kind: .js))
+    // Which of them another machine can reach, and where.
+    #expect(row.ports.map(\.exposedOn) == [nil, "all interfaces", "127.0.0.1, 192.168.1.20"])
+    #expect(row.ports.first?.up(now: 1789490400) == "3h 10m")
     #expect(row.linkRefusal == "linking is off in Settings")
 }
 
@@ -63,7 +66,7 @@ private func rows(_ row: String) -> String {
     let read = try frame(#"{"groups":[],"update":"2026.12.9","statusline":"missing","tab_status":"contested","partners":[{"id":"p1","upper":"s1","lower":"s2","open":null,"landings":0,"landed":null,"lines":{}},{"id":"p2","upper":"s3","lower":"s4","open":{"from":"s3","to":"s4","state":"asked"},"landings":1,"landed":null,"lines":{"s3":"Asked"}}]}"#)
     #expect(read.update == "2026.12.9")
     #expect(read.offersStatusline)
-    #expect(read.tabStatusContested)
+    #expect(read.tabStatus == .contested)
     #expect(read.pairs == [PanelPair(upper: "s1", lower: "s2", taskOpen: false),
                            PanelPair(upper: "s3", lower: "s4", taskOpen: true, lines: ["s3": "Asked"])])
     #expect(read.unreadableSections == [])
@@ -73,7 +76,7 @@ private func rows(_ row: String) -> String {
     let read = try frame(#"{"groups":[],"update":null,"tab_status":"unavailable","partners":[]}"#)
     #expect(read.update == nil)
     #expect(!read.offersStatusline)
-    #expect(!read.tabStatusContested)
+    #expect(read.tabStatus == .unavailable)
     #expect(read.pairs == [])
     #expect(read.unreadableSections == [])
 }

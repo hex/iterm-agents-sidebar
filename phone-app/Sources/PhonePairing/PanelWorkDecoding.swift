@@ -22,6 +22,30 @@ extension FrameFields {
             job: try optional("job")?.string())
     }
 
+    /// The fields of one row that make its Details page; an agent the Mac knows little of sends few of them.
+    func sessionFacts() throws(PanelEventRefusal) -> PanelSessionFacts {
+        let details = try optional("details", nullIsAbsent: true)?.object()
+        return PanelSessionFacts(
+            // The statusline's own value, passed on as it came: only text is a name.
+            model: try? details?.optional("model", nullIsAbsent: true)?.string(),
+            effort: try optional("effort", nullIsAbsent: true)?.string(),
+            thinking: try details?.optional("thinking", nullIsAbsent: true)?.boolean() ?? false,
+            fast: try details?.optional("fast_mode", nullIsAbsent: true)?.boolean() ?? false,
+            beyond200k: try details?.optional("beyond_200k", nullIsAbsent: true)?.boolean() ?? false,
+            cost: try details?.optional("cost", nullIsAbsent: true)?.figure(),
+            linesAdded: try details?.optional("lines_added", nullIsAbsent: true)?.integer() ?? 0,
+            linesRemoved: try details?.optional("lines_removed", nullIsAbsent: true)?.integer() ?? 0,
+            startedAt: try optional("started_at", nullIsAbsent: true)?.time(),
+            cacheHit: try details?.optional("cache_hit", nullIsAbsent: true)?.figure(),
+            cacheColdAt: try details?.optional("cache_cold_at", nullIsAbsent: true)?.time(),
+            // Claude Code may name a colour the panel draws none for.
+            colour: try optional("colour", nullIsAbsent: true).flatMap { (value) throws(PanelEventRefusal) in
+                PanelSessionColour(rawValue: try value.string())
+            },
+            commits: try optional("commits", nullIsAbsent: true)?.array()
+                .map { (value) throws(PanelEventRefusal) in try value.integer() })
+    }
+
     private func alarms() throws(PanelEventRefusal) -> [PanelAlarm] {
         guard let kinds = try optional("heavy")?.array() else { return [] }
         let usage = try required("usage").object()
@@ -62,6 +86,13 @@ extension FrameFields {
 }
 
 extension FrameJSON {
+    /// The model a new Codex session starts on, with its effort.
+    func codexModel() throws(PanelEventRefusal) -> String {
+        let fields = try object()
+        return [try fields.required("name").string(), try fields.optional("effort", nullIsAbsent: true)?.string()]
+            .compactMap { $0 }.joined(separator: " ")
+    }
+
     func openTask() throws(PanelEventRefusal) -> PanelOpenTask {
         let fields = try object()
         let doing = try fields.optional("doing", nullIsAbsent: true)?.string()

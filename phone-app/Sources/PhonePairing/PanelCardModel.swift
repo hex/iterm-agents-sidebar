@@ -64,16 +64,27 @@ public struct PanelCardRows: Identifiable, Equatable, Sendable {
     public let worktreeOf: String?
     /// What the Mac says of a task or a hand-off between this card and another.
     public let handOff: String?
+    /// The session it is linked with, by the name its card has.
+    public let linkedWith: String?
     public var id: String { lead.sessionID }
 
+    /// What the card's sessions listen on, its teammates' too, by port.
+    public var ports: [PanelPort] {
+        ([lead] + teammates).flatMap(\.ports).sorted {
+            ($0.listener.port, $0.listener.pid) < ($1.listener.port, $1.listener.pid)
+        }
+    }
+
     public init(lead: PanelRow, teammates: [PanelRow], unreadableMates: [PanelUnreadableRow] = [],
-                unreadableLead: PanelUnreadableRow? = nil, worktreeOf: String? = nil, handOff: String? = nil) {
+                unreadableLead: PanelUnreadableRow? = nil, worktreeOf: String? = nil, handOff: String? = nil,
+                linkedWith: String? = nil) {
         self.lead = lead
         self.teammates = teammates
         self.unreadableMates = unreadableMates
         self.unreadableLead = unreadableLead
         self.worktreeOf = worktreeOf
         self.handOff = handOff
+        self.linkedWith = linkedWith
     }
 
     /// A card for a lead the app could not read that says it waits on you, so it heads Needs you as it does on the
@@ -94,7 +105,8 @@ public struct PanelCardRows: Identifiable, Equatable, Sendable {
     fileprivate func placed(in frame: PanelFrame) -> PanelCardRows {
         PanelCardRows(lead: lead, teammates: teammates, unreadableMates: unreadableMates, unreadableLead: unreadableLead,
                       worktreeOf: lead.work.worktreeOf.flatMap { frame.row($0)?.label },
-                      handOff: frame.handOff(on: lead.sessionID))
+                      handOff: frame.handOff(on: lead.sessionID),
+                      linkedWith: lead.partner.flatMap { frame.row($0)?.label })
     }
 
     /// The unreadable teammates that say they wait on you.
@@ -135,7 +147,7 @@ public func panelAnswers(_ row: PanelRow) -> [PanelAnswer] {
         let yes: [String: String] = ["claude": "1", "openai": "y"]
         guard let key = yes[provider] else { return [] }
         return [PanelAnswer(key: key, label: "Yes"), PanelAnswer(key: "esc", label: "No")]
-    case let .choice(_, options, _, _, _, _)? where ["claude", "openai"].contains(provider):
+    case let .choice(_, options, _, _, _, _, _)? where ["claude", "openai"].contains(provider):
         return options.enumerated().map { PanelAnswer(key: String($0.offset + 1), label: $0.element) }
     default:
         return []
@@ -178,13 +190,29 @@ public struct PanelChild: Equatable, Sendable {
     public let kind: Kind
     /// A teammate's own session, whose tray its line opens; nil for a subagent, which has none.
     public let session: String?
+    /// The colour a teammate gave its session.
+    public let colour: PanelSessionColour?
+    /// How deep a subagent sits under the session's own.
+    public let depth: Int
+    /// What an omp subagent says of itself: its context once it passes the card's threshold, its cost, and while it runs
+    /// what it does.
+    public let context: Double?
+    public let cost: String?
+    public let doing: String?
 
-    public init(name: String, model: String?, ran: String?, kind: Kind, session: String? = nil) {
+    public init(name: String, model: String?, ran: String?, kind: Kind, session: String? = nil,
+                colour: PanelSessionColour? = nil, depth: Int = 0, context: Double? = nil, cost: String? = nil,
+                doing: String? = nil) {
         self.name = name
         self.model = model
         self.ran = ran
         self.kind = kind
         self.session = session
+        self.colour = colour
+        self.depth = depth
+        self.context = context
+        self.cost = cost
+        self.doing = doing
     }
 
     public var finished: Bool {
@@ -202,12 +230,15 @@ extension PanelCardRows {
         let model = { (text: String?) in settings.showModel ? text : nil }
         let subagents = !settings.showAgents ? [] : lead.subagents.map { sub in
             PanelChild(name: sub.title, model: model(sub.model),
-                       ran: sub.since.map { PanelWords.forHumans((sub.ended ?? now) - $0) }, kind: .subagent(sub.run))
+                       ran: sub.since.map { PanelWords.forHumans((sub.ended ?? now) - $0) }, kind: .subagent(sub.run),
+                       depth: sub.depth, context: sub.context.flatMap { $0 >= settings.contextThreshold ? $0 : nil },
+                       cost: sub.cost.flatMap { $0 > 0 ? PanelWords.dollars($0) : nil },
+                       doing: settings.showTask && sub.ended == nil ? sub.doing : nil)
         }
         let mates = teammates.map { mate in
             PanelChild(name: mate.label, model: model(mate.model),
                        ran: mate.state == .working ? mate.workingSince.map { PanelWords.forHumans(now - $0) } : nil,
-                       kind: .teammate(mate.state), session: mate.sessionID)
+                       kind: .teammate(mate.state), session: mate.sessionID, colour: mate.facts.colour)
         }
         return subagents + mates
     }
@@ -250,7 +281,8 @@ extension PanelRow {
     /// What a card without a report of the session's own says it is on: the agent's name for it, then what it does now.
     public var standIn: PanelTask? {
         guard task == nil, work.topic != nil || work.doing != nil else { return nil }
-        return PanelTask(title: work.topic ?? work.doing, activity: work.topic == nil ? nil : work.doing, percent: nil, done: nil)
+        return PanelTask(title: work.topic ?? work.doing, activity: work.topic == nil ? nil : work.doing, percent: nil, done: nil,
+                         isLive: true)
     }
 
     /// Its report as the card shows it. Codex's own name for a conversation is what its status line shows, so a Codex
@@ -416,6 +448,18 @@ public struct PanelBuckets: Sendable {
         card(session) ?? sections.lazy.flatMap(\.cards).first { card in
             card.teammates.contains { $0.sessionID == session } || card.unreadableMates.contains { $0.sessionID == session }
         }
+    }
+}
+
+extension PanelFrame {
+    /// The sessions that ask something they did not in `before`, in the frame's order: a second question after the first
+    /// is a new one, which the state alone does not show.
+    public func asksAnew(since before: PanelFrame) -> [String] {
+        func asks(_ frame: PanelFrame) -> [(id: String, question: PanelQuestion?)] {
+            frame.groups.flatMap(\.rows).filter { $0.state == .blocked }.map { ($0.sessionID, $0.question) }
+        }
+        let known = asks(before)
+        return asks(self).filter { ask in !known.contains { $0.id == ask.id && $0.question == ask.question } }.map(\.id)
     }
 }
 
@@ -606,7 +650,8 @@ public enum PanelLimits {
             let run = 1 - (reset - now) / length
             return min(max(run, 0), 1) * 100
         }
-        return PanelWindow(label: window.label, used: window.used, resetsAt: window.resetsAt, paceExpected: pace)
+        return PanelWindow(label: window.label, used: window.used, resetsAt: window.resetsAt, paceExpected: pace,
+                           aheadOfPace: pace.map { window.used > $0 && window.used >= 80 } ?? false)
     }
 
     public static func sentence(_ frame: PanelFrame, now: Double, zone: TimeZone = .current) -> PanelLimitSentence? {

@@ -56,30 +56,56 @@ private let context = Data("""
 
 private let activity = Data("""
 {"days": [
-   {"date": "2026-12-27", "codex": [],
-    "claude": [{"project": "/Users/example/api", "conversations": 2, "prompts": 5, "lines": {"added": 40, "removed": 3},
-                "prs": 1, "tokens": {"input": 1000, "output": 2000, "cache_write": 3000, "cache_read": 900000}}]},
    {"date": "2026-12-28",
-    "claude": [{"project": "/Users/example/web", "conversations": 1, "prompts": 1, "lines": {"added": 0, "removed": 0},
-                "prs": 0, "tokens": {"input": 10000, "output": 0, "cache_write": 0, "cache_read": 500}}],
-    "codex": [{"project": "/Users/example/api", "turns": 4, "tokens": {"total": 50000, "cached_input": 47500}}]}],
+    "claude": [{"project": "/Users/example/demo/web", "scratch": false, "conversations": 1, "prompts": 1,
+                "lines": {"added": 0, "removed": 0}, "prs": 0,
+                "tokens": {"input": 10000, "output": 0, "cache_write": 0, "cache_read": 500}},
+               {"project": "/private/tmp/try", "scratch": true, "conversations": 1, "prompts": 2,
+                "lines": {"added": 9, "removed": 0}, "prs": 0,
+                "tokens": {"input": 100, "output": 0, "cache_write": 0, "cache_read": 0}}],
+    "codex": [{"project": "/Users/example/api", "scratch": false, "turns": 4, "rollouts": 1,
+               "tokens": {"total": 50000, "cached_input": 47500}}]},
+   {"date": "2026-12-27", "codex": [],
+    "claude": [{"project": "/Users/example/api", "scratch": false, "conversations": 2, "prompts": 5,
+                "lines": {"added": 1240, "removed": 3}, "prs": 1,
+                "tokens": {"input": 1000, "output": 2000, "cache_write": 3000, "cache_read": 900000}},
+               {"project": "/Users/example/client/Web", "scratch": false, "conversations": 1, "prompts": 1,
+                "lines": {"added": 0, "removed": 0}, "prs": 0,
+                "tokens": {"input": 1, "output": 0, "cache_write": 0, "cache_read": 0}}]}],
  "projects": [{"project": "/Users/example/api", "sessions": 3, "prs": 1},
-              {"project": "/Users/example/web", "sessions": 1, "prs": 0}, {"project": null, "sessions": 1, "prs": 0}]}
+              {"project": "/Users/example/demo/web", "sessions": 1, "prs": 0},
+              {"project": "/Users/example/client/Web", "sessions": 1, "prs": 0},
+              {"project": "/private/tmp/try", "sessions": 1, "prs": 0}, {"project": null, "sessions": 1, "prs": 0}],
+ "commits": [{"project": "/Users/example/api", "days": {"2026-12-27": 7, "2026-12-28": 1}}],
+ "unread": [{"path": "/a.jsonl", "error": "line 3"}, {"path": "/a.jsonl", "error": "line 9"},
+            {"path": "/b.jsonl", "error": "permission denied"}]}
 """.utf8)
 
 @Test func aWeekCountsItsTokensWithAndWithoutCacheReads() throws {
     let week = try #require(PanelActivityWeek(activity))
-    #expect(week.summary(withCache: false) == "2 days · 10 prompts · 19k tokens")
-    #expect(week.summary(withCache: true) == "2 days · 10 prompts · 967k tokens")
-    #expect(week.split(withCache: false) == "Claude 16k · Codex 2.5k")
-    #expect(week.days[1].codex == PanelTokens(uncached: 2500, cached: 47500))
+    #expect(week.days.map(\.date) == ["2026-12-27", "2026-12-28"])
+    let uncached = week.span(withCache: false), cached = week.span(withCache: true)
+    #expect(uncached.words == "13 prompts · 19k tokens")
+    #expect(cached.words == "13 prompts · 967k tokens")
+    #expect((uncached.claude, uncached.codex) == (16101, 2500))
+    #expect(week.unreadLogs == 2)
 }
 
-@Test func theProjectThatTookTheMostTokensComesFirst() throws {
+@Test func theProjectThatTookTheMostTokensComesFirstWithWhatItDidThatWeek() throws {
+    let week = try #require(PanelActivityWeek(activity)).span(withCache: false)
+    #expect(week.projects.map(\.name) == [PanelProjectName(parents: "demo/", name: "web"), PanelProjectName(name: "api"),
+                                          PanelProjectName(parents: "client/", name: "Web")])
+    #expect(week.projects.map(\.tokens) == [10000, 8500, 1])
+    #expect(week.projects.map(\.facts.words) == ["1 session", "3 sessions · 8 commits · +1.2k −3 · 1 PR", "1 session"])
+    #expect(week.scratch.map(\.tokens) == [100])
+}
+
+@Test func aDayAloneCountsOnlyWhatWasDoneOnIt() throws {
     let week = try #require(PanelActivityWeek(activity))
-    #expect(week.projects(withCache: false).map(\.path) == ["/Users/example/web", "/Users/example/api"])
-    #expect(week.projects(withCache: true).map(\.path) == ["/Users/example/api", "/Users/example/web"])
-    #expect(week.projects(withCache: false)[1].tokens == PanelTokens(uncached: 8500, cached: 947_500))
+    let day = week.span(day: 1, withCache: false)
+    #expect(day.words == "7 prompts · 13k tokens")
+    #expect(day.projects.map(\.path) == ["/Users/example/demo/web", "/Users/example/api"])
+    #expect(day.projects[1].facts.words == "1 session · 1 commit")
 }
 
 @Test(arguments: [(999, "999"), (1000, "1k"), (1249, "1.2k"), (9949, "9.9k"), (9950, "10k"), (999_499, "999k"),

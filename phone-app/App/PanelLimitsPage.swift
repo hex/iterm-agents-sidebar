@@ -86,7 +86,8 @@ struct PanelLimitsPage<Status: View>: View {
             let read = PanelLimits.sessionWindows(frame, now: now)
             if !read.isEmpty { LimitsSourceCard(source: .sessions(read), now: now, ink: ink, actions: actions) }
             if frame.accounts != nil {
-                PanelAccountsFoot(loginToAdd: frame.loginToAdd, actions: actions).padding(.horizontal, px(4))
+                PanelAccountsFoot(loginToAdd: frame.loginToAdd, lacksLogin: frame.lacksLogin, actions: actions)
+                    .padding(.horizontal, px(4))
             }
             if let codex = frame.codex, !codex.meters.isEmpty {
                 LimitsSourceCard(source: .codex(codex), now: now, ink: ink, actions: actions)
@@ -144,7 +145,7 @@ struct LimitsSourceCard: View {
                     MeterRow(window: window, now: now, ink: ink)
                 }
             case let .codex(codex):
-                AccountLine(name: "Codex", codex: true, active: false, ink: ink).panelLine(22, alignment: .leading)
+                AccountLine(name: "Codex", codex: true, active: false, ink: ink, model: codex.model).panelLine(22, alignment: .leading)
                 ForEach(Array(codex.windows.enumerated()), id: \.offset) { _, window in
                     MeterRow(window: window, now: now, ink: ink)
                 }

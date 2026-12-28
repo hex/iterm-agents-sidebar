@@ -295,6 +295,8 @@ struct PanelSettingsTopicPage: View {
     let store: PanelSettingsStore
     /// The card pinned to the top, as the page's switches would draw it; nil on a page that changes nothing of a card.
     let preview: PanelCardRows?
+    /// What the Mac says of itself, for the rows that depend on it.
+    var frame: PanelFrame?
     let context: PanelContext
 
     private var ink: PanelInk { context.ink }
@@ -396,7 +398,7 @@ struct PanelSettingsTopicPage: View {
         let dimmed = row.needs.map { !$0.isMet(in: store.values) } ?? false
         switch row {
         case let .toggle(toggle, label, _, note):
-            labelled(label, note: note, dimmed: dimmed) {
+            labelled(label, note: macNote(toggle) ?? note, dimmed: dimmed) {
                 PanelSettingSwitch(label: label, isOn: Binding(get: { store.isOn(toggle) },
                                                                set: { store.save(.toggle(toggle, $0), label: label) }),
                                    ink: ink)
@@ -427,7 +429,7 @@ struct PanelSettingsTopicPage: View {
         case let .choice(choice, label, note):
             if let current = choice.value(store.values[choice.key]) {
                 labelled(label, note: note, dimmed: dimmed) {
-                    PanelSettingMenu(label: label, options: choice.options, current: current, ink: ink) { picked in
+                    PanelSettingMenu(label: label, options: options(choice), current: current, ink: ink) { picked in
                         if let setting = choice.setting(picked) { store.save(setting, label: label) }
                     }
                 }
@@ -447,6 +449,24 @@ struct PanelSettingsTopicPage: View {
             }
             .panelFont(12)
         }
+    }
+
+    /// What the Mac says under a switch: that its iTerm2 is too old for a status under a tab's title, or which background
+    /// it read from the terminal while the panel follows it.
+    private func macNote(_ toggle: PanelToggle) -> String? {
+        guard let frame else { return nil }
+        switch toggle {
+        case .tabStatus: return frame.tabStatus == .unavailable ? "Needs iTerm2 3.7.6" : nil
+        case .followTerminal where store.isOn(.followTerminal):
+            return frame.terminalBackground.map { "Terminal background \($0)" } ?? "Terminal background (not read)"
+        default: return nil
+        }
+    }
+
+    /// The Mac reads its terminals' font once; where it could not, the choice says so.
+    private func options(_ choice: PanelChoice) -> [(value: String, label: String)] {
+        guard choice == .shellFont, let frame, !frame.readsTerminalFont else { return choice.options }
+        return choice.options.map { ($0.value, $0.value == "terminal" ? "Terminal font (not read)" : $0.label) }
     }
 
     private func labelled(_ label: String, note: String? = nil, dimmed: Bool,

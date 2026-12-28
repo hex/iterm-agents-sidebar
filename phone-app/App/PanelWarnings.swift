@@ -9,7 +9,11 @@ struct PanelWarningLine: View {
     let context: PanelContext
     /// Opens Limits, where an account's login shows.
     let openLimits: () -> Void
+    /// Opens a session's tray; nil where no card opens.
+    let open: ((String) -> Void)?
     @State private var opened = false
+    /// The session picked on the page, whose tray opens once the page is off the screen.
+    @State private var picked: String?
 
     private var ink: PanelInk { context.ink }
 
@@ -33,7 +37,11 @@ struct PanelWarningLine: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("panel.warning")
-        .sheet(isPresented: $opened) { page }
+        .sheet(isPresented: $opened, onDismiss: {
+            guard let session = picked else { return }
+            picked = nil
+            open?(session)
+        }) { page }
     }
 
     private var symbol: String {
@@ -50,7 +58,22 @@ struct PanelWarningLine: View {
             PanelPage(title: warning.words, ink: ink) {
                 Section {
                     ForEach(frame.diskWriters, id: \.row.sessionID) { writer in
-                        LabeledContent(writer.row.label, value: PanelWords.gigabytes(writer.gigabytes))
+                        Button {
+                            picked = writer.row.sessionID
+                            opened = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(verbatim: writer.row.label).foregroundStyle(ink.fg)
+                                Spacer(minLength: 8)
+                                Text(PanelWords.gigabytes(writer.gigabytes)).monospacedDigit().foregroundStyle(ink.dim)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(ink.dim).accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
+                        }
+                        .disabled(open == nil)
+                        .accessibilityIdentifier("disk.session")
                     }
                     if frame.diskWriters.isEmpty {
                         Text("No session's folders grew much.").foregroundStyle(ink.dim)

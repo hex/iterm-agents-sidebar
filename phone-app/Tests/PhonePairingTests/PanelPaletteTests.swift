@@ -46,12 +46,12 @@ private func hex(_ value: UInt32) -> String { String(format: "#%06x", value) }
 @Test func withNoTerminalTheSystemThemePicksPageHtmlsFixedPalette() {
     let light = PanelPalette.of(terminalBackground: nil, systemDark: false)
     #expect(light.theme == .light)
-    #expect([light.bg, light.card, light.finishedBg, light.blockedBg, light.blockedBorder].map(hex)
-            == ["#f2f2f7", "#ffffff", "#e8f5ec", "#fff3dc", "#ff9500"])
+    #expect([light.bg, light.card, light.finishedBg, light.blockedBg, light.blockedBorder, light.restedBg, light.neglectedBg]
+            .map(hex) == ["#f2f2f7", "#ffffff", "#e8f5ec", "#fff3dc", "#ff9500", "#f6f6f9", "#eeeef2"])
     let dark = PanelPalette.of(terminalBackground: nil, systemDark: true)
     #expect(dark.theme == .dark)
-    #expect([dark.bg, dark.card, dark.finishedBg, dark.blockedBg, dark.blockedBorder, dark.name].map(hex)
-            == ["#1c1c1e", "#2c2c2e", "#1f2e22", "#3a2500", "#ff9f0a", "#f2f2f7"])
+    #expect([dark.bg, dark.card, dark.finishedBg, dark.blockedBg, dark.blockedBorder, dark.name, dark.restedBg, dark.neglectedBg]
+            .map(hex) == ["#1c1c1e", "#2c2c2e", "#1f2e22", "#3a2500", "#ff9f0a", "#f2f2f7", "#272729", "#222224"])
 }
 
 // WCAG relative luminance of #777777 is 0.184, of #bbbbbb 0.497: dark below 0.4.

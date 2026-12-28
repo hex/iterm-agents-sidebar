@@ -26,7 +26,7 @@ private func row(branch: String?, model: String?, context: Double?, task: PanelT
     let unstamped = PanelTask(title: "Fix the login redirect", activity: "Editing auth/session.ts", percent: nil,
                               done: false)
     #expect(PanelTrayFacts(row(branch: nil, model: nil, context: nil, task: unstamped), now: 1000).report
-            == PanelTrayReport(age: nil, activity: "Editing auth/session.ts", percent: nil))
+            == PanelTrayReport(age: nil, activity: "Last: Editing auth/session.ts", percent: nil))
     // A title alone is the head's line, not a report.
     let titled = PanelTask(title: "Fix the login redirect", activity: nil, percent: nil, done: nil)
     #expect(PanelTrayFacts(row(branch: nil, model: nil, context: nil, task: titled), now: 1000).report == nil)

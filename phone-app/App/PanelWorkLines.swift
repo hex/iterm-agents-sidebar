@@ -69,6 +69,21 @@ struct PanelWorktreeLine: View {
     }
 }
 
+/// Whom the card's session is linked with, by the link mark.
+struct PanelLinkedLine: View {
+    let session: String
+    let ink: PanelInk
+
+    var body: some View {
+        HStack(spacing: px(6)) {
+            Mark(glyph: PanelMark.link, size: 11, ink: ink.dim)
+            Text("linked with \(session)").panelFont(11).foregroundStyle(ink.dim).panelLineLimit(1)
+        }
+        .panelLine(14.3, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The command a plain terminal runs now, behind moving dots.
 struct PanelJobLine: View {
     let command: String
@@ -112,17 +127,19 @@ struct PanelFinishedLine: View {
 
 /// A row of the tray's list of what a session has under way, and the page it opens.
 enum PanelWorkTopic: Hashable, Identifiable {
-    case tasks, commands, scheduled
+    case tasks, commands, scheduled, details
     /// By the alarm's title: its figure moves while the page is open.
     case alarm(String)
 
     var id: Self { self }
 }
 
-/// The tray's rows: tasks, commands, scheduled prompts and what is heavy, each opening its page, then a cache gone cold.
+/// The tray's rows: tasks, commands, scheduled prompts and what is heavy, each opening its page, then a cache gone cold
+/// and the way to the session's details.
 struct PanelWorkRows: View {
     let row: PanelRow
     let context: PanelContext
+    let actions: PanelActions
     @State private var opened: PanelWorkTopic?
 
     private struct Entry: Identifiable {
@@ -154,6 +171,10 @@ struct PanelWorkRows: View {
         if let cold = row.work.cache?.cold(now: context.now) {
             entries.append(Entry(topic: nil, symbol: "snowflake", title: "Cache", figure: cold))
         }
+        if !row.details(now: context.now).isEmpty {
+            entries.append(Entry(topic: .details, symbol: "info.circle", title: "Details",
+                                 figure: row.detailsFigure(now: context.now)))
+        }
         return entries
     }
 
@@ -177,7 +198,7 @@ struct PanelWorkRows: View {
                 }
             }
             .background(context.ink.card, in: .rect(cornerRadius: 16))
-            .sheet(item: $opened) { PanelWorkPage(topic: $0, row: row, context: context) }
+            .sheet(item: $opened) { PanelWorkPage(topic: $0, row: row, context: context, actions: actions) }
         }
     }
 
@@ -210,11 +231,12 @@ private extension PanelAlarm {
     }
 }
 
-/// One page of a session's work, over its tray: its tasks, its commands, its scheduled prompts, or an alarm.
+/// One page of a session, over its tray: its tasks, its commands, its scheduled prompts, an alarm, or its details.
 struct PanelWorkPage: View {
     let topic: PanelWorkTopic
     let row: PanelRow
     let context: PanelContext
+    let actions: PanelActions
 
     private var ink: PanelInk { context.ink }
 
@@ -225,6 +247,7 @@ struct PanelWorkPage: View {
             case .commands: commands
             case .scheduled: scheduled
             case let .alarm(name): alarm(name)
+            case .details: PanelDetailsRows(row: row, context: context, actions: actions)
             }
         }
     }
@@ -234,6 +257,7 @@ struct PanelWorkPage: View {
         case .tasks: "Tasks"
         case .commands: "Commands"
         case .scheduled: "Scheduled"
+        case .details: "Details"
         case let .alarm(name): name
         }
     }
@@ -340,6 +364,6 @@ struct PanelPage<Rows: View>: View {
         }
         .tint(ink.fg)
         .presentationDetents([.medium, .large])
-        .glassSheet()
+        .presentationBackground(ink.bg)
     }
 }

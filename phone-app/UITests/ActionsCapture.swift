@@ -56,6 +56,11 @@ final class ActionsCapture: XCTestCase {
         ("busyLowDisk", [:], nil),
         ("busyMachines", [:], nil),
         ("busyLimits", ["CAPTURE_PICK": "limits"], nil),
+        ("busyDetails", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("busyDetailsEnd", ["CAPTURE_TRAY": "s-luna"], nil),
+        ("busyActivity", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("busyActivityDay", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("busyActivityEnd", ["CAPTURE_SETTINGS": "fixture"], nil),
     ]
     /// The Mac's answer to GET /taskmaster: two sessions' decisions, one of each kind among them.
     private static let week = #"""
@@ -144,6 +149,14 @@ final class ActionsCapture: XCTestCase {
                                    as: UTF8.self)
             var launch = ["CAPTURE_SCREEN": "panel", "CAPTURE_FRAME": frameJSON, "CAPTURE_NOW": Self.now]
             launch.merge(state.launch) { $1 }
+            if state.name.hasPrefix("busy") {
+                let answers = try Data(contentsOf: here.appendingPathComponent("BusyAnswers.json"))
+                let read = try XCTUnwrap(JSONSerialization.jsonObject(with: answers) as? [String: Any])
+                for (name, key) in ["CAPTURE_CONTEXT": "context", "CAPTURE_ACTIVITY": "activity"] {
+                    let answer = try JSONSerialization.data(withJSONObject: try XCTUnwrap(read[key]))
+                    launch[name] = String(decoding: answer, as: UTF8.self)
+                }
+            }
             if let kind = launch["CAPTURE_SETTINGS"] {
                 var shown = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any])
                 if kind == "taskmaster" { shown["taskmaster"] = true }
@@ -436,10 +449,30 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(any("tray.work").waitForExistence(timeout: 10), "\(name) shows no work")
             let rows = app.buttons.matching(identifier: "tray.work")
             XCTAssertEqual(rows.allElementsBoundByIndex.map(\.label), ["Tasks, 3 open, 1 started", "Commands, 2 running",
-                "Scheduled, next in 8m", "Memory, 6.2 GB · node", "Disk, 12.3 GB in 24 hours"])
+                "Scheduled, next in 8m", "Memory, 6.2 GB · node", "Disk, 12.3 GB in 24 hours", "Details, $4.21 · 3h"])
             guard state != "busyTray" else { return }
             rows.element(boundBy: state == "busyTasks" ? 0 : 4).tap()
             XCTAssertTrue(any("page.close").waitForExistence(timeout: 10), "\(name) opened no page")
+        case "busyDetails", "busyDetailsEnd":
+            let row = app.buttons.matching(NSPredicate(format: "identifier == 'tray.work' AND label BEGINSWITH 'Details'")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "\(name) has no Details row")
+            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+            row.tap()
+            XCTAssertTrue(any("details.line").waitForExistence(timeout: 10), "\(name) opened no details")
+            app.navigationBars["Details"].swipeUp(velocity: .fast)
+            guard state == "busyDetailsEnd" else { return }
+            for _ in 0..<3 { app.collectionViews.firstMatch.swipeUp(velocity: .fast) }
+            XCTAssertTrue(any("details.commits").exists, "\(name) draws no commits")
+        case "busyActivity", "busyActivityDay", "busyActivityEnd":
+            let row = any("settings.activity")
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "\(name) has no settings")
+            bringUp(row, in: app.scrollViews["settings.list"])
+            row.tap()
+            let days = app.buttons.matching(identifier: "activity.day")
+            XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 10), "\(name) shows no days")
+            XCTAssertEqual(days.count, 7)
+            if state == "busyActivityDay" { days.element(boundBy: 2).tap() }
+            if state == "busyActivityEnd" { for _ in 0..<3 { app.collectionViews.firstMatch.swipeUp(velocity: .fast) } }
         case "busyMate":
             XCTAssertTrue(any("panel.teammate").waitForExistence(timeout: 10), "\(name) has no teammate to tap")
             // Clear of the bar at the foot, which takes a tap on what lies under it.

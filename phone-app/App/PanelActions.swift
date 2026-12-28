@@ -177,6 +177,8 @@ final class PanelActions {
     /// Each card's context read, by session id, from its start to the breakdown the Mac answered.
     private(set) var contexts: [String: PanelContextReading] = [:]
     @ObservationIgnored private let panel: PanelSession
+    /// A card's move is on its way to the Mac's order.
+    @ObservationIgnored private var moving = false
     private var photoInFlight: Int?
     var uploading: Bool { photoInFlight != nil }
     var cameraRows: [PanelRow] { panel.frame?.groups.first { $0.name == "AGENTS" }?.rows ?? [] }
@@ -188,9 +190,15 @@ final class PanelActions {
     }
     @ObservationIgnored private var resends: [Int: Resend] = [:]
 
-    init(panel: PanelSession) {
+    /// `contexts` and `activity` are a capture's own answers from the Mac.
+    init(panel: PanelSession, contexts: [String: PanelContextReading] = [:], activity: PanelActivityWeek? = nil) {
         self.panel = panel
+        self.contexts = contexts
+        capturedActivity = activity
     }
+
+    /// The report the activity page then shows without a reading.
+    let capturedActivity: PanelActivityWeek?
 
     /// How long an outcome stays: an accepted one briefly, the others long enough to read twice.
     static func shownFor(_ kind: PanelOutcome.Kind) -> Duration {
@@ -462,6 +470,46 @@ final class PanelActions {
         TerminalSession(pane: pane, label: label, panel: panel)
     }
 
+    /// Puts the card of session `moved` where `target`'s stands, as a drag on the Mac's panel does: the Mac orders its cards
+    /// by hand from then on, and a card dragged from the one it is linked with is untied from it. The order and the names
+    /// the Mac remembers come from its settings, which only a save carries back. The cards are the Mac's latest, not those
+    /// of a list held still for the drag, so a move starts from what the one before it left; only one is out at a time.
+    func reorder(_ moved: String, to target: String) {
+        guard let label = panel.frame?.row(moved)?.label else { return }
+        guard !moving else {
+            return refuseMove(of: label, because: "the last move is still being saved")
+        }
+        moving = true
+        var sheet: PanelSettings?
+        send(.settings, subject: label, action: "Move", quietWhenAccepted: true, answered: { sheet = $0 }, ended: { [self] in
+            moving = false
+            guard let values = sheet?.values, let frame = panel.frame, let row = frame.row(moved),
+                  let other = frame.row(target) else { return }
+            if case .providerMark(.groups)? = values["provider_mark"], (row.provider ?? "claude") != (other.provider ?? "claude") {
+                return refuseMove(of: label, because: "Group by provider keeps each provider's cards together")
+            }
+            var remembered: [String] = []
+            if case let .names(_, names)? = values[PanelNameList.handOrder.rawValue] { remembered = names }
+            var byHand = false
+            if case .order(.hand)? = values["order"] { byHand = true }
+            guard let names = PanelHandOrder.names(moving: moved, to: target, in: frame, remembered: remembered, byHand: byHand),
+                  let change = PanelSettingsChange([.order(.hand), .names(.handOrder, names)]) else { return }
+            moving = true
+            let save = { [self] in
+                send(.save(change), subject: label, action: "Move", quietWhenAccepted: true, ended: { [self] in moving = false })
+            }
+            // An untie the Mac refuses keeps no order back: the two may have come apart there already.
+            if row.partner == nil { save() } else {
+                send(.untie(pane: moved), subject: label, action: "Untie", ended: save)
+            }
+        })
+    }
+
+    private func refuseMove(of label: String, because reason: String) {
+        settle(toast(subject: label, action: "Move", progress: nil),
+               PanelOutcome(kind: .declined, text: "Move not sent: \(reason)"))
+    }
+
     /// Reads what fills `session`'s context window: the card shows the read under way, then the breakdown; a read the
     /// Mac did not answer leaves the card as it was and says why in a toast.
     func readContext(_ session: PanelSessionID, subject: String) {
@@ -470,7 +518,8 @@ final class PanelActions {
         contexts[id] = .reading
         send(.context(session), subject: subject, action: "Context", quietWhenAccepted: true,
              answered: { [weak self] read in
-                 self?.contexts[id] = PanelContextBreakdown(read.json).map(PanelContextReading.read) ?? .unreadable
+                 self?.contexts[id] = PanelContextBreakdown(read.json)
+                     .map { .read($0, at: Date().timeIntervalSince1970) } ?? .unreadable
              },
              ended: { [weak self] in
                  if self?.contexts[id] == .reading { self?.contexts[id] = before }

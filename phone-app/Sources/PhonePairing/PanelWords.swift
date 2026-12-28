@@ -19,6 +19,16 @@ public enum PanelWords {
     /// A count of things: "1 window", "2 windows".
     public static func counted(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
 
+    /// A sum as page.html gives it: "$4.21".
+    public static func dollars(_ sum: Double) -> String { String(format: "$%.2f", sum) }
+
+    /// A path on the Mac with the home folder it starts in as "~".
+    public static func atHome(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count > 3, parts[0].isEmpty, parts[1] == "Users" else { return path }
+        return "~/" + parts.dropFirst(3).joined(separator: "/")
+    }
+
     /// A size as page.html gives it: "6.2 GB".
     public static func gigabytes(_ value: Double) -> String { String(format: "%.1f GB", value) }
 

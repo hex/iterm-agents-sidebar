@@ -38,7 +38,8 @@ func heartbeatDefaultsToFreshUnlessExplicitlyFalse(_ text: String) throws {
         PanelGroup(name: "AGENTS", rows: [
             PanelRow(sessionID: "test-session", depth: 1, label: "alice", state: .working,
                      task: PanelTask(title: "Review notes", activity: "Reading", percent: nil, done: false, reportedAt: 2),
-                     model: "example-model", context: 27.5, branch: "example/topic", provider: "openai"),
+                     model: "example-model", context: 27.5, branch: "example/topic", provider: "openai",
+                     facts: PanelSessionFacts(colour: .cyan)),
         ]),
         PanelGroup(name: "SESSIONS", rows: []),
     ])))
@@ -87,12 +88,12 @@ private let cardSettingsJSON = #"{"context_threshold":55,"show_branch":false,"sh
                      question: .gate(tool: "Bash", summary: "npm run migrate", id: "gate-1"), blockedSince: 1796000000),
             PanelRow(sessionID: "s2", depth: 0, label: "cache", state: .blocked, task: nil, model: nil, context: nil,
                      branch: nil, provider: nil,
-                     question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 1)),
+                     question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 1, header: "")),
             PanelRow(sessionID: "s3", depth: 0, label: "parser", state: .working, task: nil, model: nil, context: nil,
                      branch: nil, provider: nil,
                      subagents: [PanelSubagent(name: "explorer", type: "Explore", model: "Opus 5", since: 1795999800,
                                                ended: nil),
-                                 PanelSubagent(name: nil, type: nil, model: nil, since: nil, ended: 1795999900)],
+                                 PanelSubagent(name: nil, type: nil, model: nil, since: nil, ended: 1795999900, depth: 1)],
                      workingSince: 1795998500),
             PanelRow(sessionID: "s4", depth: 0, label: "cinder", state: .idle, task: nil, model: nil, context: nil,
                      branch: nil, provider: nil, unseen: true),
@@ -272,9 +273,9 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
     #expect(frame.groups[0].unreadable == [])
     #expect(frame.groups[0].rows.map(\.question) == [
         .choice(question: "Which store?", options: ["a", "b"], more: 1, multi: false, set: [
-            PanelSetQuestion(question: "Which store?", options: ["a", "b"], multi: false),
+            PanelSetQuestion(question: "Which store?", options: ["a", "b"], multi: false, header: "Store"),
             PanelSetQuestion(question: "Which caches?", options: ["c", "d", "e"], multi: true),
-        ]),
+        ], header: "Store"),
         .choice(question: "Which ones?", options: ["x", "y"], more: 0, multi: true, set: []),
     ])
 }
@@ -369,7 +370,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                  branch: nil, provider: nil,
                  question: .gate(tool: "Bash", summary: "npm run migrate -- --env staging --to 20261228_add_cache_size --verbose",
                                  id: "gate-1", reason: "Apply the new column to the staging database before the tests run"),
-                 linkRefusal: "linking is off in Settings", blockedSince: 1789479760),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789479760, isLifted: true),
         PanelRow(sessionID: "s-cache", depth: 0, label: "cache", state: .idle, task: nil, model: "Fable 5.1", context: 40,
                  branch: "feat/cache", provider: nil,
                  subagents: [PanelSubagent(name: nil, type: "review", model: nil, since: 1789479400, ended: 1789479580,
@@ -410,13 +411,13 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                                            ended: nil),
                              PanelSubagent(name: "indexer", type: "Explore", model: "Opus 5", since: 1789479000,
                                            ended: 1789480500)],
-                 linkRefusal: "linking is off in Settings", blockedSince: 1789480900),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789480900, isLifted: true),
         // A task note with no title: the row is still read, and stays a card that waits on you.
         PanelRow(sessionID: "s-ask", depth: 0, label: "atlas", state: .blocked,
                  task: PanelTask(title: nil, activity: nil, percent: nil, done: false, reportedAt: nil),
                  model: "Fable 5.1", context: nil, branch: nil, provider: nil,
-                 question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 0),
-                 linkRefusal: "linking is off in Settings", blockedSince: 1789480800),
+                 question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 0, header: "Store"),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789480800, isLifted: true),
         PanelRow(sessionID: "s-mate", depth: 1, label: "atlas-tests", state: .working, task: nil, model: "Opus 5",
                  context: nil, branch: nil, provider: nil, workingSince: 1789479700,
                  linkRefusal: "linking is off in Settings"),
@@ -424,7 +425,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                  task: PanelTask(title: "Add cache eviction", activity: "Complete", percent: 100, done: true,
                                  reportedAt: 1789479600),
                  model: "gpt-5.6-luna", context: 40, branch: "feat/cache", provider: "openai", unseen: true,
-                 linkRefusal: "linking is off in Settings"),
+                 linkRefusal: "linking is off in Settings", isLifted: true),
     ])
     #expect(frame.groups[1].rows == [PanelRow(sessionID: "s-zsh", depth: 0, label: "/Users/x/notes", state: nil,
                                               task: nil, model: nil, context: nil, branch: "main", provider: nil,
@@ -451,7 +452,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
     #expect(frame.offersStatusline)
     #expect(frame.settingsRev == 0)
     #expect(frame.update == nil)
-    #expect(!frame.tabStatusContested)
+    #expect(frame.tabStatus == nil)
     #expect(frame.pairs == [])
     #expect(frame.codex == PanelCodex(windows: [
         PanelWindow(label: "5-hour", used: 12, resetsAt: 1789500000, paceExpected: nil),

@@ -101,14 +101,14 @@ struct PanelTray: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let report = facts.report { PanelReportBody(report: report, ink: ink) }
-                    PanelWorkRows(row: row, context: context)
+                    PanelWorkRows(row: row, context: context, actions: actions)
                     ForEach(card.taskmasterLines, id: \.row.sessionID) { line in
                         PanelTaskmasterAnswers(line: line, ink: ink, actions: actions)
                     }
                     if let reading = actions.contexts[row.sessionID] {
-                        PanelContextBlock(reading: reading, ink: ink)
+                        PanelContextBlock(reading: reading, now: context.now, ink: ink)
                     }
-                    if let session, !row.ports.isEmpty { ports(session) }
+                    if let session, !card.ports.isEmpty { ports(session) }
                     if row.tmuxPane == nil {
                         Text("No terminal: this session does not run in a pane of this Mac's tmux.")
                             .font(.footnote).foregroundStyle(ink.dim)
@@ -206,6 +206,7 @@ struct PanelTray: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach([teammateOf.map { "Teammate of \($0)" }, card.worktreeOf.map { "Worktree of \($0)" },
+                         card.linkedWith.map { "Linked with \($0)" },
                          row.work.job.map { "Running \($0)" }, card.handOff, row.photoSend?.line].compactMap { $0 },
                         id: \.self) { line in
                     Text(verbatim: line).font(.footnote).foregroundStyle(ink.dim)
@@ -344,12 +345,14 @@ struct PanelTray: View {
         }
     }
 
-    /// Each listener of the card, by port: Open, and Stop held to confirm, as page.html's ports list offers them.
+    /// Each listener of the card and its teammates, by port: Open, and Stop held to confirm, as page.html's ports list
+    /// offers them.
     private func ports(_ session: PanelSessionID) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHead("Ports")
-            ForEach(Array(row.ports.enumerated()), id: \.offset) { _, port in
-                PanelPortRow(port: port, ink: ink) { perform($0, session) }
+            // By listener, so a Stop held while the list changes never lands on another.
+            ForEach(card.ports, id: \.listener) { port in
+                PanelPortRow(port: port, now: context.now, ink: ink) { perform($0, session) }
             }
         }
         .padding(.top, 8)
@@ -539,8 +542,11 @@ struct SessionQuestion: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
-        case let .choice(text, _, more, _, set, _):
+        case let .choice(text, _, more, _, set, _, header):
             VStack(alignment: .leading, spacing: 4) {
+                if let heading = answer.heading(header, set) {
+                    Text(verbatim: heading).font(.subheadline.weight(.semibold)).foregroundStyle(ink.dim)
+                }
                 if let words = answer.words(text, set) {
                     Text(words).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
                         .fixedSize(horizontal: false, vertical: true)
@@ -614,10 +620,11 @@ struct PanelReplyField: View {
     }
 }
 
-/// One listener on one line: its address and program, Open, and Stop held to confirm, as page.html's ports list
-/// offers them.
+/// One listener: its address, its program and how long it has run, where other machines can reach it, Open, and Stop
+/// held to confirm, as page.html's ports list offers them.
 private struct PanelPortRow: View {
     let port: PanelPort
+    let now: Double
     let ink: PanelInk
     let perform: (PanelTileAction) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -630,15 +637,24 @@ private struct PanelPortRow: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 8))
         layout {
-            // The program's name beside the address where the row has room, under it where it has not.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    address
-                    if let program = port.program { Text(verbatim: "· \(program)").font(.subheadline).foregroundStyle(ink.dim) }
+            VStack(alignment: .leading, spacing: 2) {
+                // The program beside the address where the row has room, under it where it has not.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        address
+                        Text(verbatim: "· \(program)").font(.subheadline).foregroundStyle(ink.dim)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        address
+                        Text(verbatim: program).font(.subheadline).foregroundStyle(ink.dim)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    address
-                    if let program = port.program { Text(program).font(.subheadline).foregroundStyle(ink.dim) }
+                if let exposed = port.exposedOn {
+                    Label { Text(verbatim: exposed) } icon: { Image(systemName: "globe") }
+                        .labelStyle(PanelTightLabel())
+                        .font(.footnote)
+                        .foregroundStyle(ink.warn)
+                        .accessibilityLabel("Reachable from the network, on \(exposed)")
                 }
             }
             .lineLimit(1)
@@ -655,8 +671,22 @@ private struct PanelPortRow: View {
         .background(ink.card, in: .rect(cornerRadius: 22))
     }
 
+    private var program: String {
+        [port.program, port.up(now: now)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var address: some View {
         Text(verbatim: "localhost:\(port.listener.port)").font(.callout.monospaced()).foregroundStyle(ink.fg).fixedSize()
+    }
+}
+
+/// An icon and its words, four points apart.
+private struct PanelTightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
     }
 }
 

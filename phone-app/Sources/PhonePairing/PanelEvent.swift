@@ -18,8 +18,8 @@ public struct PanelFrame: Equatable, Sendable {
     public let update: String?
     /// The panel offers to install its statusline bridge: Claude Code's statusLine does not run it.
     public let offersStatusline: Bool
-    /// The panel offers to take the tab status over from iTerm2's own hooks, which write the Claude tabs now.
-    public let tabStatusContested: Bool
+    /// What keeps the panel from writing the status under the tabs; nil while nothing does.
+    public let tabStatus: PanelTabStatus?
     /// The partnered cards, each pair once.
     public let pairs: [PanelPair]
     /// The Mac's taskmaster; absent from the frame a stream opens with before the first rebuild.
@@ -38,13 +38,24 @@ public struct PanelFrame: Equatable, Sendable {
     public let handOffs: [PanelHandOff]
     /// The sections the app could not read, each with why: the sessions stay live without them.
     public let unreadableSections: [PanelUnreadableSection]
+    /// The release the Mac's panel runs; nil for a checkout that is none.
+    public let version: String?
+    /// The Mac read the font its terminals write in.
+    public let readsTerminalFont: Bool
+
+    /// Claude Code has no login the panel could add: it stores no account the sessions run on, and names no other.
+    public var lacksLogin: Bool {
+        guard let accounts, switching?.error == nil else { return false }
+        return loginToAdd == nil && !accounts.contains(where: \.active)
+    }
 
     public init(groups: [PanelGroup], cardSettings: PanelCardSettings? = nil, accounts: [PanelAccount]? = nil,
                 loginToAdd: String? = nil, codex: PanelCodex? = nil, terminalBackground: String? = nil, update: String? = nil,
-                offersStatusline: Bool = false, tabStatusContested: Bool = false, pairs: [PanelPair] = [],
+                offersStatusline: Bool = false, tabStatus: PanelTabStatus? = nil, pairs: [PanelPair] = [],
                 taskmaster: PanelTaskmaster? = nil, settingsRev: Int? = nil, closedWindows: PanelClosedWindows? = nil,
                 lowDisk: PanelLowDisk? = nil, machines: [PanelMachine] = [], switching: PanelSwitching? = nil,
-                handOffs: [PanelHandOff] = [], unreadableSections: [PanelUnreadableSection] = []) {
+                handOffs: [PanelHandOff] = [], unreadableSections: [PanelUnreadableSection] = [], version: String? = nil,
+                readsTerminalFont: Bool = false) {
         self.groups = groups
         self.cardSettings = cardSettings
         self.accounts = accounts
@@ -53,7 +64,7 @@ public struct PanelFrame: Equatable, Sendable {
         self.terminalBackground = terminalBackground
         self.update = update
         self.offersStatusline = offersStatusline
-        self.tabStatusContested = tabStatusContested
+        self.tabStatus = tabStatus
         self.pairs = pairs
         self.taskmaster = taskmaster
         self.settingsRev = settingsRev
@@ -63,6 +74,8 @@ public struct PanelFrame: Equatable, Sendable {
         self.switching = switching
         self.handOffs = handOffs
         self.unreadableSections = unreadableSections
+        self.version = version
+        self.readsTerminalFont = readsTerminalFont
     }
 }
 
@@ -149,15 +162,41 @@ public struct PanelTaskmasterAnswer: Equatable, Sendable, Identifiable {
     }
 }
 
+/// Why the status under the tabs is not the panel's: iTerm2's own hooks write it, which the panel offers to take over
+/// from, or this Mac's iTerm2 is too old to show one.
+public enum PanelTabStatus: String, Equatable, Sendable {
+    case contested, unavailable
+}
+
 /// One of a card's listeners: the listener a Stop or an Open names, and what the card calls its process.
 public struct PanelPort: Equatable, Sendable {
     public let listener: PanelListener
     public let program: String?
+    /// Where it listens, as lsof prints it: "*" is every interface.
+    public let addresses: [String]
+    public let kind: Kind
 
-    public init(listener: PanelListener, program: String?) {
+    /// The language its program runs in, as the Mac tells it from its process.
+    public enum Kind: String, Sendable {
+        case js, python, ruby, other
+    }
+
+    public init(listener: PanelListener, program: String?, addresses: [String], kind: Kind = .other) {
         self.listener = listener
         self.program = program
+        self.addresses = addresses
+        self.kind = kind
     }
+
+    /// Where another machine can reach it: "all interfaces", or the addresses it listens on; nil while it listens on
+    /// this Mac alone (page.html's portExposed).
+    public var exposedOn: String? {
+        guard addresses.contains(where: { !$0.hasPrefix("127.") && $0 != "[::1]" }) else { return nil }
+        return addresses.map { $0 == "*" ? "all interfaces" : $0 }.joined(separator: ", ")
+    }
+
+    /// How long it has run, as the Mac's list says it.
+    public func up(now: Double) -> String { PanelWords.forHumans(now - Double(listener.startedAt)) }
 }
 
 /// A section of the frame beside the sessions (accounts, codex, card_settings, terminal_background, taskmaster,
@@ -254,10 +293,13 @@ public struct PanelAccount: Equatable, Sendable {
 public struct PanelCodex: Equatable, Sendable {
     public let windows: [PanelWindow]
     public let reserve: PanelWindow?
+    /// The model a new Codex session starts on, with its effort: "gpt-5.6 high".
+    public let model: String?
 
-    public init(windows: [PanelWindow], reserve: PanelWindow?) {
+    public init(windows: [PanelWindow], reserve: PanelWindow?, model: String? = nil) {
         self.windows = windows
         self.reserve = reserve
+        self.model = model
     }
 
     /// page.html's note over the reserve's row.
@@ -271,7 +313,7 @@ public struct PanelCodex: Equatable, Sendable {
         guard let reserve else { return windows }
         let short = reserve.label == "Luna Reserve" ? "Luna" : reserve.label
         return windows + [PanelWindow(label: short, used: reserve.used, resetsAt: reserve.resetsAt,
-                                      paceExpected: reserve.paceExpected)]
+                                      paceExpected: reserve.paceExpected, aheadOfPace: reserve.aheadOfPace)]
     }
 }
 
@@ -281,12 +323,15 @@ public struct PanelWindow: Equatable, Sendable {
     public let used: Double
     public let resetsAt: Double?
     public let paceExpected: Double?
+    /// Whether the use runs far enough past its pace for the Mac to warn of it.
+    public let aheadOfPace: Bool
 
-    public init(label: String, used: Double, resetsAt: Double?, paceExpected: Double?) {
+    public init(label: String, used: Double, resetsAt: Double?, paceExpected: Double?, aheadOfPace: Bool = false) {
         self.label = label
         self.used = used
         self.resetsAt = resetsAt
         self.paceExpected = paceExpected
+        self.aheadOfPace = aheadOfPace
     }
 }
 
@@ -297,12 +342,13 @@ public struct PanelWindow: Equatable, Sendable {
 public enum PanelQuestion: Equatable, Sendable {
     /// `reason` is why the agent wants to run it, in its own words, when it said.
     case gate(tool: String, summary: String?, id: String?, reason: String? = nil)
+    /// `header` is the few words the agent names the question by.
     case choice(question: String?, options: [String], more: Int?, multi: Bool = false, set: [PanelSetQuestion] = [],
-                id: String? = nil)
+                id: String? = nil, header: String? = nil)
 
     public var id: String? {
         switch self {
-        case let .gate(_, _, id, _), let .choice(_, _, _, _, _, id): id
+        case let .gate(_, _, id, _), let .choice(_, _, _, _, _, id, _): id
         }
     }
 }
@@ -312,11 +358,13 @@ public struct PanelSetQuestion: Equatable, Sendable {
     public let question: String?
     public let options: [String]
     public let multi: Bool
+    public let header: String?
 
-    public init(question: String?, options: [String], multi: Bool) {
+    public init(question: String?, options: [String], multi: Bool, header: String? = nil) {
         self.question = question
         self.options = options
         self.multi = multi
+        self.header = header
     }
 }
 
@@ -330,9 +378,15 @@ public struct PanelSubagent: Equatable, Sendable {
     public let provider: String?
     /// How far a Codex job got: "failed" and "cancelled" are ends that did not finish.
     public let phase: String?
+    /// How deep it sits under the session's own subagents: 1 for one that a subagent started.
+    public let depth: Int
+    /// What an omp subagent's own log says of it: how full its context is, what it spent, and what it does now.
+    public let context: Double?
+    public let cost: Double?
+    public let doing: String?
 
     public init(name: String?, type: String?, model: String?, since: Double?, ended: Double?, provider: String? = nil,
-                phase: String? = nil) {
+                phase: String? = nil, depth: Int = 0, context: Double? = nil, cost: Double? = nil, doing: String? = nil) {
         self.name = name
         self.type = type
         self.model = model
@@ -340,6 +394,10 @@ public struct PanelSubagent: Equatable, Sendable {
         self.ended = ended
         self.provider = provider
         self.phase = phase
+        self.depth = depth
+        self.context = context
+        self.cost = cost
+        self.doing = doing
     }
 }
 
@@ -492,6 +550,13 @@ public struct PanelRow: Equatable, Sendable {
     public let taskmasterAnswers: [PanelTaskmasterAnswer]
     /// The taskmaster stays out of this card's folder: its questions wait for the owner.
     public let leftToOwner: Bool
+    public let facts: PanelSessionFacts
+    /// Claude Code's Remote Control is on in this session.
+    public let remoteControl: Bool
+    /// How long it has rested, in the Mac's steps: 0 for a while, 1 for long, 2 for very long.
+    public let rested: Int
+    /// The Mac lifts its card for its state, a question or a turn that ended unseen, out of the order it has otherwise.
+    public let isLifted: Bool
 
     public init(sessionID: String, depth: Int, label: String, state: PanelState?, task: PanelTask?, model: String?,
                 context: Double?, branch: String?, provider: String?, question: PanelQuestion? = nil,
@@ -501,7 +566,8 @@ public struct PanelRow: Equatable, Sendable {
                 shots: [PanelShot] = [], shotReplies: Bool = false, title: String? = nil, path: String? = nil,
                 taskmasterAnswers: [PanelTaskmasterAnswer] = [], leftToOwner: Bool = false, blockedSince: Double? = nil,
                 stopError: String? = nil, resumable: Bool = false, commands: [PanelCommand] = [],
-                contextReadable: Bool = false, work: PanelWork = PanelWork()) {
+                contextReadable: Bool = false, work: PanelWork = PanelWork(), facts: PanelSessionFacts = PanelSessionFacts(),
+                remoteControl: Bool = false, rested: Int = 0, isLifted: Bool = false) {
         self.sessionID = sessionID
         self.depth = depth
         self.label = label
@@ -535,6 +601,10 @@ public struct PanelRow: Equatable, Sendable {
         self.shotReplies = shotReplies
         self.taskmasterAnswers = taskmasterAnswers
         self.leftToOwner = leftToOwner
+        self.facts = facts
+        self.remoteControl = remoteControl
+        self.rested = rested
+        self.isLifted = isLifted
     }
 
     public var offersCamera: Bool { takesPhoto && shotReplies }
@@ -569,13 +639,26 @@ public struct PanelTask: Equatable, Sendable {
     public let done: Bool?
     /// When the session last reported, epoch seconds.
     public let reportedAt: Double?
+    /// The words are read off the agent as it works, not reported by it, so they never go stale.
+    public let isLive: Bool
 
-    public init(title: String?, activity: String?, percent: Int?, done: Bool?, reportedAt: Double? = nil) {
+    public init(title: String?, activity: String?, percent: Int?, done: Bool?, reportedAt: Double? = nil, isLive: Bool = false) {
         self.title = title
         self.activity = activity
         self.percent = percent
         self.done = done
         self.reportedAt = reportedAt
+        self.isLive = isLive
+    }
+
+    /// Whether nothing was reported for five minutes, so the words may no longer stand for the work going on (page.html's
+    /// TASK_STALE_AFTER).
+    public func isStale(now: Double) -> Bool { !isLive && done != true && (reportedAt.map { now - $0 >= 300 } ?? true) }
+
+    /// What it said it was doing, named as its last words once the report is stale; nil without any.
+    public func activityWords(now: Double) -> String? {
+        guard let activity, activity.contains(where: { !$0.isWhitespace }) else { return nil }
+        return isStale(now: now) ? "Last: \(activity)" : activity
     }
 }
 
@@ -689,7 +772,8 @@ public enum PanelEvent: Equatable, Sendable {
             let fields = try field.object()
             return PanelCodex(windows: try fields.required("windows").array()
                                 .map { (value) throws(PanelEventRefusal) in try value.window(label: nil) },
-                              reserve: try fields.optional("reserve", nullIsAbsent: true)?.window(label: nil))
+                              reserve: try fields.optional("reserve", nullIsAbsent: true)?.window(label: nil),
+                              model: try fields.optional("model", nullIsAbsent: true)?.codexModel())
         }
         let background = section("terminal_background", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
             try field.hexColour()
@@ -700,7 +784,7 @@ public enum PanelEvent: Equatable, Sendable {
             try field.string() == "missing"
         }
         let tabStatus = section("tab_status", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
-            try field.string() == "contested"
+            PanelTabStatus(rawValue: try field.string())
         }
         let pairs = section("partners") { (field) throws(PanelEventRefusal) in
             try field.array().map { (value) throws(PanelEventRefusal) in try value.pair() }
@@ -717,14 +801,17 @@ public enum PanelEvent: Equatable, Sendable {
         let handOffs = section("links", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in
             try field.array().map { (value) throws(PanelEventRefusal) in try value.handOff() }
         }
+        let version = section("version", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.string() }
+        let font = section("terminal_font", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.string() }
         return .snapshot(PanelFrame(groups: groups, cardSettings: cardSettings, accounts: store?.accounts,
                                     loginToAdd: store?.loginToAdd, codex: codex,
                                     terminalBackground: background, update: update,
-                                    offersStatusline: statusline ?? false, tabStatusContested: tabStatus ?? false,
+                                    offersStatusline: statusline ?? false, tabStatus: tabStatus ?? nil,
                                     pairs: pairs ?? [], taskmaster: taskmaster, settingsRev: settingsRev,
                                     closedWindows: closed, lowDisk: lowDisk, machines: machines ?? [],
                                     switching: store?.switching, handOffs: handOffs ?? [],
-                                    unreadableSections: unreadableSections))
+                                    unreadableSections: unreadableSections, version: version,
+                                    readsTerminalFont: font != nil))
     }
 
     /// The gateway's addresses event, `{"l": ..., "h": ..., "t": ...}` with the QR's fields and rules, each field once
@@ -969,7 +1056,11 @@ struct FrameJSON {
                         commands: try row.optional("commands", nullIsAbsent: true)?.array()
                             .map { (value) throws(PanelEventRefusal) in try value.command() } ?? [],
                         contextReadable: try row.optional("context_readable")?.boolean() ?? false,
-                        work: try row.work())
+                        work: try row.work(),
+                        facts: try row.sessionFacts(),
+                        remoteControl: try row.optional("remote", nullIsAbsent: true)?.string() == "on",
+                        rested: try row.optional("rested")?.integer() ?? 0,
+                        isLifted: row.optional("band") != nil)
     }
 
     private func photoSend() -> PanelPhotoSend? {
@@ -1019,7 +1110,10 @@ struct FrameJSON {
                                            startedAt: try fields.required("started_at").integer()) else {
             throw wrongType("a listener with a pid above 1 and a port from 1 to 65535")
         }
-        return PanelPort(listener: listener, program: try fields.optional("program", nullIsAbsent: true)?.string())
+        return PanelPort(listener: listener, program: try fields.optional("program", nullIsAbsent: true)?.string(),
+                         addresses: try fields.required("addresses").array()
+                             .map { (value) throws(PanelEventRefusal) in try value.string() },
+                         kind: PanelPort.Kind(rawValue: try fields.required("kind").string()) ?? .other)
     }
 
     func taskmaster() throws(PanelEventRefusal) -> PanelTaskmaster {
@@ -1118,7 +1212,8 @@ struct FrameJSON {
                            more: try fields.optional("more")?.integer(),
                            multi: try fields.optional("multi")?.boolean() ?? false,
                            set: try steps.map { (step) throws(PanelEventRefusal) in try step.setQuestion() },
-                           id: try fields.optional("id", nullIsAbsent: true)?.string())
+                           id: try fields.optional("id", nullIsAbsent: true)?.string(),
+                           header: try fields.optional("header", nullIsAbsent: true)?.string())
         }
         return .gate(tool: try fields.required("tool").string(),
                      summary: try fields.optional("summary", nullIsAbsent: true)?.string(),
@@ -1133,7 +1228,8 @@ struct FrameJSON {
                                 options: try fields.required("options").array().map { (value) throws(PanelEventRefusal) in
                                     try value.string()
                                 },
-                                multi: try fields.optional("multi")?.boolean() ?? false)
+                                multi: try fields.optional("multi")?.boolean() ?? false,
+                                header: try fields.optional("header", nullIsAbsent: true)?.string())
     }
 
     /// The daemon writes null for a subagent field it could not read.
@@ -1145,7 +1241,11 @@ struct FrameJSON {
                              since: try fields.optional("since", nullIsAbsent: true)?.time(),
                              ended: try fields.optional("ended", nullIsAbsent: true)?.time(),
                              provider: try fields.optional("provider", nullIsAbsent: true)?.string(),
-                             phase: try fields.optional("phase", nullIsAbsent: true)?.string())
+                             phase: try fields.optional("phase", nullIsAbsent: true)?.string(),
+                             depth: try fields.optional("depth", nullIsAbsent: true)?.integer() ?? 0,
+                             context: try fields.optional("context", nullIsAbsent: true)?.figure(),
+                             cost: try fields.optional("cost", nullIsAbsent: true)?.figure(),
+                             doing: try fields.optional("doing", nullIsAbsent: true)?.string())
     }
 
     func account() throws(PanelEventRefusal) -> PanelAccount {
@@ -1174,7 +1274,8 @@ struct FrameJSON {
         return PanelWindow(label: name,
                            used: try fields.required("used").usage(),
                            resetsAt: try fields.optional("resets_at", nullIsAbsent: true)?.time(),
-                           paceExpected: try pace?.required("expected").usage())
+                           paceExpected: try pace?.required("expected").usage(),
+                           aheadOfPace: try pace?.required("ahead").boolean() ?? false)
     }
 
     func integer() throws(PanelEventRefusal) -> Int {

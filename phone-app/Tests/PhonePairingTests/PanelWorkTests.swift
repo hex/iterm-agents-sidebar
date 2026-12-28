@@ -83,7 +83,8 @@ private func decoded(_ row: String, beside: String = "", more rows: String = "")
 
 @Test func aCardWithoutAReportSaysWhatItsAgentCallsTheSessionAndDoes() throws {
     let bare = try #require(try decoded(#""state": "working", "provider": "omp", "topic": "Fix the login", "doing": "Reading auth.ts""#).row("s1"))
-    #expect(bare.shownTask == PanelTask(title: "Fix the login", activity: "Reading auth.ts", percent: nil, done: nil))
+    #expect(bare.shownTask == PanelTask(title: "Fix the login", activity: "Reading auth.ts", percent: nil, done: nil, isLive: true))
+    #expect(bare.shownTask?.activityWords(now: now) == "Reading auth.ts")
     // Codex's own status line shows its name for the conversation, so its card does too, over the report's title.
     let codex = try #require(try decoded("""
     "state": "working", "provider": "openai", "topic": "Tidy the parser",

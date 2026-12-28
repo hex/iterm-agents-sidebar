@@ -25,7 +25,7 @@ public enum PanelAsked: Equatable, Sendable {
             let yes = ["claude": "1", "openai": "y"]
             guard let id, let key = yes[provider] else { return nil }
             return .gate(id: id, yesKey: key)
-        case let .choice(text, options, _, multi, set, _):
+        case let .choice(text, options, _, multi, set, _, _):
             // page.html's PICKED_ON_CARD and TICKED_ON_CARD; omp draws its own dialog.
             guard ["claude", "openai"].contains(provider), let first = text else {
                 return options.isEmpty ? nil : .shown(options: options)

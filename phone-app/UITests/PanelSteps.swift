@@ -3,13 +3,20 @@
 import XCTest
 
 extension XCTestCase {
+    /// The card of the session named `name`. Its label starts with the name; another card's can hold it, linked with it.
+    @MainActor
+    func card(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND (label == %@ OR label BEGINSWITH %@)", "panel.sessionCard", name,
+                                  name + ", ")).firstMatch
+    }
+
     /// Finds the card named `name` in the list, taps it and waits for its tray.
     @MainActor
     func openTray(of name: String, in app: XCUIApplication) async throws {
-        let card = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "panel.sessionCard", name)).firstMatch
-        try await bringIntoList(card, in: app)
-        card.tap()
+        let named = card(name, in: app)
+        try await bringIntoList(named, in: app)
+        named.tap()
         let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch
         try await until("the tray of \(name)", upTo: .seconds(10)) { tray.exists }
     }

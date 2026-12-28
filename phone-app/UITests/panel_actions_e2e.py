@@ -62,6 +62,8 @@ WENT_BACK = ("The owner disagrees with the taskmaster's answer to “Which clien
              "before discarding it.")
 #: The listener the api card shows, as its Open and Stop name it.
 LISTENER = {"pid": 4242, "port": 5173, "started_at": 1789479000}
+#: A question the api-review card asks and then no longer does.
+ASKED = {"question": "Ship the review?", "options": ["Now", "Later"]}
 #: The login Claude Code uses once no stored account is active, which Add stores.
 LOGIN = "jane.roe@example.com"
 #: A multi-select question and a set of two, as tests/test_pick_any.py and tests/test_question_set.py ask them.
@@ -293,7 +295,7 @@ async def panel_down(env):
 
 
 #: The steps the UI test asks the host for, in its order: the panel goes down for the held update, then for Rebuild.
-STEPS = ("link", "windows-closed", "windows-closed-again", "accounts-off", "taskmaster-on", "taskmaster-off-on-the-mac", "taskmaster-on-again", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
+STEPS = ("link", "windows-closed", "windows-closed-again", "question-asked", "question-gone", "accounts-off", "taskmaster-on", "taskmaster-off-on-the-mac", "taskmaster-on-again", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
 
 
 def windows_offered(env, offer):
@@ -302,6 +304,17 @@ def windows_offered(env, offer):
         del env.bridge.latest["closed_windows"]
     else:
         env.bridge.latest["closed_windows"] = {"windows": 1, "panes": 3, "offer": offer}
+    env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
+
+
+def review_asks(env, question):
+    """The api-review card at rest, or with a `question` asked now, pushed as a rebuild pushes a frame."""
+    row = next(row for row in env.bridge.latest["groups"][0]["rows"] if row["session_id"] == "s-review")
+    if question is None:
+        del row["blocked_since"], row["question"]
+        row["state"] = "idle"
+    else:
+        row.update(state="blocked", blocked_since=int(time.time()), question=question)
     env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
 
 
@@ -349,8 +362,8 @@ async def taskmaster_framed(env):
 
 
 async def take_steps(env, steps, listeners):
-    """Takes each step the UI test asks for: the pairing link once the app can take it, two offers of closed windows, every
-    stored account made inactive, the taskmaster's setting on the frame, as the phone saves it and once as the Mac does, then the daemon's link to the gateway down, then up again, twice."""
+    """Takes each step the UI test asks for: the pairing link once the app can take it, two offers of closed windows, a
+    question asked by a card and gone again, every stored account made inactive, the taskmaster's setting on the frame, as the phone saves it and once as the Mac does, then the daemon's link to the gateway down, then up again, twice."""
     for name in STEPS:
         while not (steps / name).exists():
             await asyncio.sleep(0.1)
@@ -365,6 +378,10 @@ async def take_steps(env, steps, listeners):
             windows_offered(env, OFFERS[0])
         elif name == "windows-closed-again":
             windows_offered(env, OFFERS[1])
+        elif name == "question-asked":
+            review_asks(env, ASKED)
+        elif name == "question-gone":
+            review_asks(env, None)
         elif name == "accounts-off":
             no_account_active(env)
         elif name in ("taskmaster-on", "taskmaster-on-again"):
@@ -611,7 +628,9 @@ def staged(fixture, folder, tty):
 
     agents["rows"] += [
         card("s-api", "api", "t5", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
-             partner={"side": "upper", "with": "s-review"}, ports=[{**LISTENER, "program": "node"}], tty=tty,
+             partner={"side": "upper", "with": "s-review"}, tty=tty,
+             ports=[{**LISTENER, "program": "node", "addresses": ["127.0.0.1"], "kind": "js"}], effort="high",
+             details={"cost": 4.206, "lines_added": 1204, "lines_removed": 340, "thinking": True},
              context_readable=True, commands=[{"name": name, "description": None} for name in ("test", "lint", "docs", "seed")]),
         card("s-review", "api-review", "t6", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
              partner={"side": "lower", "with": "s-api"}),
@@ -698,10 +717,15 @@ def standing_in(calls, windows_gone):
         calls.append(("activity", days))
         return {"generated_at": int(time.time()),
                 "days": [{"date": "2026-12-04", "codex": [],
-                          "claude": [{"project": "/Users/example/api", "conversations": 2, "prompts": 5,
+                          "claude": [{"project": "/Users/example/api", "scratch": False, "conversations": 2, "prompts": 5,
                                       "lines": {"added": 40, "removed": 3}, "prs": 1,
-                                      "tokens": {"input": 400, "output": 800, "cache_write": 0, "cache_read": 9000}}]}],
-                "projects": [{"project": "/Users/example/api", "sessions": 2, "prs": 1}]}
+                                      "tokens": {"input": 400, "output": 800, "cache_write": 0, "cache_read": 9000}}]},
+                         {"date": "2026-12-03", "claude": [],
+                          "codex": [{"project": "/Users/example/api", "scratch": False, "turns": 3, "rollouts": 1,
+                                     "tokens": {"total": 900, "cached_input": 0}}]}],
+                "projects": [{"project": "/Users/example/api", "sessions": 3, "prs": 1}],
+                "commits": [{"project": "/Users/example/api", "days": {"2026-12-03": 2, "2026-12-04": 7}}],
+                "unread": []}
 
     return dict(accounts_fn=accounts_fn, update_fn=update_fn, statusline_fn=statusline_fn, hand_over_fn=hand_over_fn,
                 context_fn=context_fn, link_fn=link_fn, untie_fn=untie_fn, review_fn=review_fn, github_fn=github_fn,
@@ -796,6 +820,11 @@ def check(env, done, received, calls):
     expected = [
         ("/closed-windows/restore", {"offer": OFFERS[0]}, 200),
         ("/closed-windows/dismiss", {"offer": OFFERS[1]}, 200),
+        # api-review dragged onto api, the card it is linked with: untied from it, then in its place. The three cards the
+        # frame lifts were never remembered.
+        ("/untie", {"pane": "s-review"}, 200),
+        ("/settings", {"order": "hand", "hand_order": ["api-review", "api", "old-run", "deploy", "notes", "palette", "sizer",
+                                                       "web-shop", "atlas", "cache"]}, 200),
         ("/action", {"session_id": "s-luna", "verb": "focus"}, 200),
         ("/action", {"session_id": "s-luna", "verb": "prompt", "text": "/compact\n"}, 200),
         ("/action", {"session_id": "s-luna", "verb": "prompt", "text": "run the tests\n"}, 200),
@@ -897,7 +926,7 @@ def check(env, done, received, calls):
         ("s-review", "typed", WENT_BACK), ("s-review", "typed", "\r"),
     ], f"the daemon did {done}"
     assert calls == [
-        ("restore", OFFERS[0]), ("dismiss", OFFERS[1]),
+        ("restore", OFFERS[0]), ("dismiss", OFFERS[1]), ("untie", "s-review"),
         ("link", "s-luna", "s-gate"),
         ("review", "s-api"), ("untie", "s-api"), ("context", "s-api"),
         ("open-port", 4242, 5173, 1789479000), ("stop-port", 4242, 5173, 1789479000),

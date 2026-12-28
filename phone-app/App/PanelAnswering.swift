@@ -42,7 +42,7 @@ struct PanelAnswering {
     init(_ row: PanelRow, sent: PanelAnswerMark?) {
         let first: String? = switch row.question {
         case let .gate(_, _, id, _): id
-        case let .choice(text, _, _, _, _, _): text
+        case let .choice(text, _, _, _, _, _, _): text
         case nil: nil
         }
         mark = sent?.question == first ? sent : nil
@@ -54,6 +54,14 @@ struct PanelAnswering {
         if case .submit = asked { return "Ready to submit your answers?" }
         let step = mark?.steps ?? 0
         return set.indices.contains(step) ? set[step].question : text
+    }
+
+    /// The few words the agent names that question by.
+    func heading(_ header: String?, _ set: [PanelSetQuestion]) -> String? {
+        if case .submit = asked { return nil }
+        let step = mark?.steps ?? 0
+        let named = set.indices.contains(step) ? set[step].header : header
+        return named.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

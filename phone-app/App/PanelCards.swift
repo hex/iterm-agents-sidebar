@@ -187,6 +187,8 @@ struct PanelInk {
     var card: Color { color(palette.card) }
     var finishedBg: Color { color(palette.finishedBg) }
     var finishedRing: Color { color(palette.finishedRing) }
+    var restedBg: Color { color(palette.restedBg) }
+    var neglectedBg: Color { color(palette.neglectedBg) }
     var blockedBg: Color { color(palette.blockedBg) }
     var blockedBorder: Color { color(palette.blockedBorder) }
     var blockedText: Color { color(palette.blockedText) }
@@ -216,6 +218,28 @@ struct PanelInk {
     var worktree: Color { color(dark ? 0xc79bea : 0xa15bd6) }
     static let claude = Color(.sRGB, red: 0xd9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
     static let openai = Color(.sRGB, red: 0x10 / 255, green: 0xa3 / 255, blue: 0x7f / 255)
+
+    func session(_ colour: PanelSessionColour) -> Color { color(colour.hex) }
+
+    /// A part of the context bar, page.html's --ctx colours.
+    func context(_ group: PanelContextBreakdown.Group) -> Color {
+        switch group {
+        case .conversation: color(dark ? 0x3987e5 : 0x2a78d6)
+        case .system: color(dark ? 0xd95926 : 0xeb6834)
+        case .memory: color(dark ? 0x199e70 : 0x1baf7a)
+        case .agents: color(dark ? 0xc98500 : 0xeda100)
+        }
+    }
+
+    /// A port's pill by the language of its program, page.html's --kind colours; the others stay grey.
+    func port(_ kind: PanelPort.Kind) -> Color? {
+        switch kind {
+        case .js: color(dark ? 0xcb9adf : 0x793393)
+        case .python: color(dark ? 0x85b1ee : 0x1f58ad)
+        case .ruby: color(dark ? 0xf08c96 : 0x9c2a37)
+        case .other: nil
+        }
+    }
 
     func meter(_ used: Double) -> Color { used >= 90 ? sevCrit : used >= 70 ? sevWarn : sevOk }
 }
@@ -393,6 +417,34 @@ struct PanelFacts: View {
     }
 }
 
+/// The first port a card's sessions listen on and how many more there are, page.html's port pills.
+struct PanelPortPills: View {
+    let ports: [PanelPort]
+    let ink: PanelInk
+
+    var body: some View {
+        if let first = ports.first {
+            HStack(spacing: px(2)) {
+                pill(":\(first.listener.port)", ink.port(first.kind))
+                if ports.count > 1 { pill("+\(ports.count - 1)", nil) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Listening on port \(first.listener.port)" + (ports.count > 1 ? " and \(ports.count - 1) more" : ""))
+        }
+    }
+
+    private func pill(_ text: String, _ tint: Color?) -> some View {
+        Text(verbatim: text)
+            .panelFont(10, .semibold)
+            .monospacedDigit()
+            .foregroundStyle(tint ?? ink.dim)
+            .padding(.horizontal, px(4))
+            .panelLine(16)
+            .background(tint?.opacity(0.14) ?? ink.fg.opacity(0.08), in: .rect(cornerRadius: px(4)))
+            .fixedSize()
+    }
+}
+
 /// The estimate as a row of ticks: 3px on, 3px off, the done ones green.
 struct TickBar: View {
     let percent: Int
@@ -418,6 +470,8 @@ struct TickBar: View {
 struct PanelReport: View {
     let task: PanelTask
     let face: CardFace?
+    /// What the card's sessions listen on, at the end of the title's line.
+    let ports: [PanelPort]
     let context: PanelContext
     @Environment(\.panelScale) private var scale
 
@@ -425,13 +479,19 @@ struct PanelReport: View {
         let ink = context.ink
         let settings = context.settings
         VStack(alignment: .leading, spacing: px(6)) {
-            // A note may name no title; page.html then draws the rest of it under an empty one.
-            Text(task.title ?? "")
-                .panelFont(11, .medium)
-                .foregroundStyle(face == .done ? ink.finishedTitle : ink.taskTitle)
-                .opacity(ink.dark ? 1 : 0.8)
-                .panelLineLimit(1)
-                .panelLine(14.3)
+            HStack(spacing: px(5)) {
+                // A note may name no title; page.html then draws the rest of it under an empty one.
+                Text(task.title ?? "")
+                    .panelFont(11, .medium)
+                    .foregroundStyle(face == .done ? ink.finishedTitle : ink.taskTitle)
+                    .opacity(ink.dark ? 1 : 0.8)
+                    .panelLineLimit(1)
+                if !ports.isEmpty {
+                    Spacer(minLength: 0)
+                    PanelPortPills(ports: ports, ink: ink)
+                }
+            }
+            .panelLine(14.3, alignment: .leading)
             if task.done == true {
                 HStack(spacing: px(3)) {
                     Mark(glyph: PanelMark.checked, size: 9, ink: ink.sevOk)
@@ -455,17 +515,14 @@ struct PanelReport: View {
                 .foregroundStyle(ink.dim)
                 .panelLine(14.3, alignment: .leading)
             }
-            if settings.showTaskBar, let percent = task.percent, task.done != true, face?.resting != true, fresh {
+            if settings.showTaskBar, let percent = task.percent, task.done != true, face?.resting != true, !task.isStale(now: context.now) {
                 TickBar(percent: percent, ink: ink).padding(.top, px(2))
             }
         }
     }
 
-    /// A report older than five minutes no longer stands for the work going on (page.html's TASK_STALE_AFTER).
-    private var fresh: Bool { task.reportedAt.map { context.now - $0 < 300 } ?? false }
-
     private var status: (activity: String?, age: String?)? {
-        let activity = context.settings.showTaskActivity ? task.activity.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let activity = context.settings.showTaskActivity ? task.activityWords(now: context.now) : nil
         let age = context.settings.showTaskAge ? task.reportedAt.map { PanelWords.reportAge(since: $0, now: context.now) } : nil
         return activity == nil && age == nil ? nil : (activity, age)
     }
@@ -491,10 +548,12 @@ struct PanelAsk: View {
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-            case let .choice(text, _, more, _, set, _):
+            case let .choice(text, _, more, _, set, _, header):
                 let words = answer.words(text, set)
                 let remaining = set.isEmpty ? more : set.count - 1 - (answer.mark?.steps ?? 0)
-                Text([words, remaining.flatMap { $0 > 0 ? "+\($0) more" : nil }].compactMap { $0 }.joined(separator: " "))
+                let asked = [words, remaining.flatMap { $0 > 0 ? "+\($0) more" : nil }].compactMap { $0 }.joined(separator: " ")
+                let heading = Text(verbatim: answer.heading(header, set).map { "\($0) " } ?? "").fontWeight(.semibold)
+                Text("\(heading)\(Text(verbatim: asked))")
                     .panelFont(11)
                     .panelLineLimit(3)
             }
@@ -581,6 +640,8 @@ struct PanelChildLine: View {
     private var model: String? { child.model }
     private var ran: String? { child.ran }
     private var finished: Bool { child.finished }
+    /// Four levels in, a line has no more room to give.
+    private var indent: CGFloat { px(14) * CGFloat(min(child.depth, 4)) }
 
     private var failed: Bool {
         if case .subagent(.failed) = child.kind { true } else { false }
@@ -606,7 +667,18 @@ struct PanelChildLine: View {
         case let .subagent(.failed(phase)): "subagent, \(phase)"
         case .teammate: "teammate" + (state.map { ", " + $0.word.lowercased() } ?? "")
         }
-        return ([name, kind] + [model, ran].compactMap { $0 }).joined(separator: ", ")
+        let context = child.context.map { "context at \(panelFigure($0))%" }
+        return ([name, kind] + [child.doing, model, context, child.cost, ran].compactMap { $0 }).joined(separator: ", ")
+    }
+
+    private var facts: [(glyph: PanelMark.Glyph?, glyphInk: Color, text: String, ink: Color)] {
+        var facts: [(PanelMark.Glyph?, Color, String, Color)] = []
+        if let state { facts.append((nil, state.ink, state.word, state.ink)) }
+        if let model { facts.append((provider?.glyph, provider?.colour(ink) ?? ink.dim, model, ink.dim)) }
+        if let context = child.context { facts.append((PanelMark.gauge, ink.alert, panelFigure(context) + "%", ink.alert)) }
+        if let cost = child.cost { facts.append((nil, ink.dim, cost, ink.dim)) }
+        if let ran { facts.append((nil, ink.dim, ran, ink.dim)) }
+        return facts
     }
 
     var body: some View {
@@ -627,26 +699,27 @@ struct PanelChildLine: View {
             .frame(width: px(8), height: px(8))
             .padding(.top, px(3))
             VStack(alignment: .leading, spacing: px(0.6)) {
-                Text(name)
-                    .panelFont(12, .medium)
-                    .tracking(px(-0.24))
-                    .foregroundStyle(ink.childName)
-                    .panelLineLimit(1)
-                    .panelLine(14.4, alignment: .leading)
-                if state != nil || model != nil || ran != nil {
+                HStack(spacing: px(5)) {
+                    if let colour = child.colour {
+                        RoundedRectangle(cornerRadius: px(2)).fill(ink.session(colour)).frame(width: px(7), height: px(7))
+                    }
+                    Text(name)
+                        .panelFont(12, .medium)
+                        .tracking(px(-0.24))
+                        .foregroundStyle(ink.childName)
+                        .panelLineLimit(1)
+                }
+                .panelLine(14.4, alignment: .leading)
+                if let doing = child.doing {
+                    Text(verbatim: doing).panelFont(11).foregroundStyle(ink.dim).panelLineLimit(1)
+                        .panelLine(14.3, alignment: .leading)
+                }
+                if !facts.isEmpty {
                     panelChipLayout(spacing: px(5), scale: scale).callAsFunction {
-                        let flows = scale > 1
-                        if let state { FactChip(glyphInk: state.ink, text: state.word, ink: state.ink, first: true) }
-                        if let model {
-                            if flows, state != nil { PanelFlowDot(size: 10, mono: true, ink: ink.dim, faint: true) }
-                            FactChip(glyph: provider?.glyph, glyphInk: provider?.colour(ink) ?? ink.dim, text: model, ink: ink.dim,
-                                     first: state == nil || flows)
-                        }
-                        if let ran {
-                            if flows, state != nil || model != nil {
-                                PanelFlowDot(size: 10, mono: true, ink: ink.dim, faint: true)
-                            }
-                            FactChip(glyphInk: ink.dim, text: ran, ink: ink.dim, first: state == nil && model == nil || flows)
+                        ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                            if scale > 1, index > 0 { PanelFlowDot(size: 10, mono: true, ink: ink.dim, faint: true) }
+                            FactChip(glyph: fact.glyph, glyphInk: fact.glyphInk, text: fact.text, ink: fact.ink,
+                                     first: index == 0 || scale > 1)
                         }
                     }
                     .panelLine(10, alignment: .leading)
@@ -654,14 +727,14 @@ struct PanelChildLine: View {
             }
             .opacity(finished ? 0.5 : 1)
         }
-        .padding(.leading, px(28.5))
+        .padding(.leading, px(28.5) + indent)
         .padding(.vertical, px(3))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topLeading) {
             Elbow()
                 .stroke(ink.rule, lineWidth: px(1))
                 .frame(width: px(8), height: px(9))
-                .offset(x: px(14.5))
+                .offset(x: px(14.5) + indent)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
@@ -840,7 +913,13 @@ struct PanelCard: View {
     }
 
     private var ground: Color {
-        waits ? context.ink.blockedBg : washed ? context.ink.finishedBg : context.ink.card
+        if waits { return context.ink.blockedBg }
+        if washed { return context.ink.finishedBg }
+        switch row.rested {
+        case 0: return context.ink.card
+        case 1: return context.ink.restedBg
+        default: return context.ink.neglectedBg
+        }
     }
 
     private var nameInk: Color {
@@ -865,12 +944,17 @@ struct PanelCard: View {
     private var report: PanelTask? { context.settings.showTask ? row.shownTask : nil }
 
     private var name: some View {
-        Text(row.label)
-            .modifier(nameFont)
-            .tracking(px(-0.28))
-            .foregroundStyle(nameInk)
-            .panelLineLimit(1)
-            .panelLine(18, alignment: .leading)
+        HStack(spacing: px(5)) {
+            Text(row.label)
+                .modifier(nameFont)
+                .tracking(px(-0.28))
+                .foregroundStyle(nameInk)
+                .panelLineLimit(1)
+            if row.remoteControl {
+                Mark(glyph: PanelMark.remote, size: 11, ink: context.ink.dim, spoken: "Remote Control on")
+            }
+        }
+        .panelLine(18, alignment: .leading)
     }
 
     @ViewBuilder private var badges: some View {
@@ -902,6 +986,7 @@ struct PanelCard: View {
                 PanelFailedTurn(words: failed, ink: context.ink).padding(.top, px(6))
             }
             if let session = rows.worktreeOf { PanelWorktreeLine(session: session, ink: context.ink).padding(.top, px(5)) }
+            if let session = rows.linkedWith { PanelLinkedLine(session: session, ink: context.ink).padding(.top, px(5)) }
             if let command = row.work.job { PanelJobLine(command: command, ink: context.ink).padding(.top, px(5)) }
             if asking {
                 if let question = row.question {
@@ -912,10 +997,17 @@ struct PanelCard: View {
                         .fixedSize(horizontal: false, vertical: true).padding(.top, px(6))
                 }
             } else if let report {
-                PanelReport(task: report, face: face, context: context).padding(.top, px(4))
+                PanelReport(task: report, face: face, ports: rows.ports, context: context).padding(.top, px(4))
                 if facts.hasChips { facts.padding(.top, px(15)) }
-            } else if facts.hasChips {
-                facts.padding(.top, px(7))
+            } else if facts.hasChips || !rows.ports.isEmpty {
+                HStack(spacing: px(5)) {
+                    if facts.hasChips { facts }
+                    if !rows.ports.isEmpty {
+                        Spacer(minLength: 0)
+                        PanelPortPills(ports: rows.ports, ink: context.ink)
+                    }
+                }
+                .padding(.top, px(7))
             }
             let counts = asking ? [] : row.workCounts(context.settings)
             if !counts.isEmpty { PanelWorkLine(counts: counts, ink: context.ink).padding(.top, px(9)) }
@@ -1050,6 +1142,7 @@ struct MeterRow: View {
         .opacity(active ? 1 : 0.75)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(window.label) \(PanelWords.whole(window.used.rounded()))% used"
+                            + (window.aheadOfPace ? ", ahead of pace" : "")
                             + (window.resetsAt.map { ", " + PanelWords.resetsIn(at: $0, now: now) } ?? ""))
     }
 
@@ -1071,8 +1164,8 @@ struct MeterRow: View {
 
     private var percent: some View {
         Text("\(PanelWords.whole(window.used.rounded()))%")
-            .fontWeight(window.used >= 90 ? .semibold : .regular)
-            .foregroundStyle(window.used >= 90 ? ink.sevCrit : ink.dim)
+            .fontWeight(window.used >= 90 || window.aheadOfPace ? .semibold : .regular)
+            .foregroundStyle(window.used >= 90 ? ink.sevCrit : window.aheadOfPace ? ink.warn : ink.dim)
     }
 
     private var reset: some View {
@@ -1086,6 +1179,8 @@ struct AccountLine: View {
     let codex: Bool
     let active: Bool
     let ink: PanelInk
+    /// The model a new Codex session starts on, with its effort.
+    var model: String?
 
     var body: some View {
         HStack(spacing: px(6)) {
@@ -1095,9 +1190,10 @@ struct AccountLine: View {
                 .foregroundStyle(ink.fg)
                 .opacity(active || codex ? 0.85 : 0.75)
             if active { Mark(glyph: PanelMark.checked, size: 12, ink: ink.sevOk) }
+            if let model { Text(verbatim: model).panelFont(10, mono: true).foregroundStyle(ink.dim).panelLineLimit(1) }
         }
         .panelLine(17)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(codex ? "Codex" : active ? "\(name), Claude, active account" : "\(name), Claude")
+        .accessibilityLabel(codex ? ["Codex", model.map { "new sessions on \($0)" }].compactMap { $0 }.joined(separator: ", ") : active ? "\(name), Claude, active account" : "\(name), Claude")
     }
 }

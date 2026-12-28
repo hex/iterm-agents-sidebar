@@ -27,7 +27,7 @@ struct AgentsSidebarApp: App {
             panelSettings = capture.settings
             panelWeek = capture.week
             panelHold = capture.hold
-            let actions = PanelActions(panel: flow.panel)
+            let actions = PanelActions(panel: flow.panel, contexts: capture.contexts, activity: capture.activity)
             if let toast = capture.toast {
                 let outcome = CaptureRequest.toast(toast)
                 actions.show(PanelToast(id: 1, subject: "cache", action: "/compact",
@@ -374,7 +374,8 @@ private struct LockBackdrop: View {
             let context = PanelContext(ink: ink, settings: snapshot.cardSettings ?? .panelDefaults, now: now)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: px(6)) {
-                    PanelListRows(frame: snapshot, buckets: PanelBuckets(snapshot, now: now), context: context)
+                    PanelListRows(frame: snapshot, buckets: PanelBuckets(snapshot, now: now), context: context,
+                                  drag: PanelCardDrag())
                 }
                 .padding(.horizontal, px(8))
                 .padding(.top, 110)

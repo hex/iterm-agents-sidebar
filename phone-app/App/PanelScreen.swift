@@ -228,6 +228,9 @@ struct PanelScreen: View {
         let now: Double
     }
     @State private var hold = PanelListHold<ListDraw>()
+    @State private var drag = PanelCardDrag()
+    /// Waits for a lifted card to be dropped, unless a finger comes down on the list again first.
+    @State private var drop: Task<Void, Never>?
     /// Only a Simulator capture supplies preloaded actions (for its toasts).
     private let capturing: Bool
     @State private var findText = ""
@@ -300,6 +303,19 @@ struct PanelScreen: View {
         open(buckets.tray(session) == nil ? buckets.card(holding: session)?.id ?? session : session)
     }
 
+    /// Lifting a card ends the touch that held the list, so the list stands still until the card is dropped, or for 20
+    /// seconds at most.
+    private func endHold() {
+        guard drag.held != nil else { return hold.end(at: .now) }
+        drop = Task {
+            let limit = ContinuousClock.now + .seconds(20)
+            while drag.held != nil, .now < limit {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            hold.end(at: .now)
+        }
+    }
+
     private func split(now: Double) -> some View {
         let context = PanelContext(ink: PanelInk(palette: palette),
                                    settings: panel.frame?.cardSettings ?? .panelDefaults, now: now)
@@ -320,7 +336,7 @@ struct PanelScreen: View {
                         let listContext = PanelContext(ink: context.ink, settings: frame.cardSettings ?? .panelDefaults,
                                                        now: list.now)
                         PanelListRows(frame: frame, buckets: buckets, context: listContext,
-                                      selection: selection, tray: tray, actions: capturing ? nil : actions,
+                                      drag: drag, selection: selection, tray: tray, actions: capturing ? nil : actions,
                                       pick: pick, open: open)
                             .padding(.horizontal, px(8))
                     }
@@ -330,11 +346,13 @@ struct PanelScreen: View {
                 .coordinateSpace(name: "panelListContent")
                 .background {
                     PanelListTouches { down in
+                        drop?.cancel()
                         if down { hold.begin(displaying: list, at: .now) }
-                        else { hold.end(at: .now) }
+                        else { endHold() }
                     }
                 }
             }
+            .modifier(PanelNewQuestions(frame: frame, buckets: buckets))
             .onChange(of: panel.frame == nil) { _, cleared in
                 if cleared { hold = PanelListHold() }
             }
@@ -651,11 +669,31 @@ private struct PanelLimitCard: View {
     }
 }
 
+/// A section's head, or a card under it. The list loops over these once, sections and all: with a loop of cards inside a
+/// loop of sections, SwiftUI moves a card on screen to its next section and goes on drawing what the card said in the last.
+enum PanelListLine: Identifiable {
+    case head(word: String, count: Int)
+    /// `places` holds the cards that may change places with it.
+    case card(PanelCardRows, places: Set<String>)
+
+    enum ID: Hashable {
+        case head(String), card(String)
+    }
+
+    var id: ID {
+        switch self {
+        case let .head(word, _): .head(word)
+        case let .card(card, _): .card(card.id)
+        }
+    }
+}
+
 /// The live list and the inaccessible lock backdrop draw the same cards.
 struct PanelListRows: View {
     let frame: PanelFrame
     let buckets: PanelBuckets
     let context: PanelContext
+    let drag: PanelCardDrag
     var selection: PanelPick?
     var tray: PanelTrayPick?
     var actions: PanelActions?
@@ -674,7 +712,7 @@ struct PanelListRows: View {
             .accessibilityIdentifier("panel.limits")
         }
         ForEach(frame.warnings) { warning in
-            PanelWarningLine(warning: warning, frame: frame, context: context) { pick(.limits) }
+            PanelWarningLine(warning: warning, frame: frame, context: context, openLimits: { pick(.limits) }, open: open)
         }
         if let closed = frame.closedWindows {
             settling(PanelClosedWindowsCard(closed: closed, ink: context.ink, actions: actions), as: closed.offer.text)
@@ -704,19 +742,33 @@ struct PanelListRows: View {
             Text("No sessions").foregroundStyle(context.ink.dim).padding(.horizontal, px(4))
         }
         let seat = buckets.taskmasterSeat(frame.taskmaster)
-        ForEach(buckets.sections, id: \.word) { section in
-            BucketHead(word: section.word, count: section.cards.count, ink: context.ink)
-                .padding(.top, px(4))
-                .padding(.bottom, px(-1))
-            ForEach(section.cards) { card in
+        ForEach(lines) { line in
+            switch line {
+            case let .head(word, count):
+                BucketHead(word: word, count: count, ink: context.ink)
+                    .padding(.top, px(4))
+                    .padding(.bottom, px(-1))
+            case let .card(card, places):
                 settling(PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id,
                                    actions: actions, open: open.map { show in { show(card.id) } }, openMate: open)
+                    .modifier(PanelCardMoves(card: card.id, section: places, drag: drag, ink: context.ink) { moved, target in
+                        actions?.reorder(moved, to: target)
+                    })
                     .taskmasterSeat(card.id == seat), as: card.id)
             }
         }
         // Lazy rows can leave the viewport without leaving the list.
         .onChange(of: Set(buckets.sections.flatMap { $0.cards.map(\.id) } + [frame.closedWindows?.offer.text].compactMap { $0 })) { _, cards in
             positions.keepOnly(cards)
+        }
+    }
+
+    private var lines: [PanelListLine] {
+        let movable = actions == nil ? [] : PanelHandOrder.movable(in: frame)
+        return buckets.sections.flatMap { section -> [PanelListLine] in
+            // Those that wait on you stand by how long they have waited.
+            let places = section.word == "Needs you" ? [] : movable.intersection(section.cards.map(\.id))
+            return [.head(word: section.word, count: section.cards.count)] + section.cards.map { .card($0, places: places) }
         }
     }
 

@@ -93,7 +93,7 @@ struct PanelSettingsSheet: View {
             PanelSettingsTopicPage(topic: .taskmaster, store: store, preview: nil, context: context)
         case let .topic(topic):
             PanelSettingsTopicPage(topic: topic, store: store, preview: topic == .onACard ? preview : nil,
-                                   context: context)
+                                   frame: frame, context: context)
         case .history: PanelHistoryView(actions: actions)
         case .activity: PanelActivityView(actions: actions, store: store)
         case .panel: panelPage
@@ -145,7 +145,7 @@ struct PanelSettingsSheet: View {
     @ViewBuilder private var offersCard: some View {
         let update = frame?.update
         let statusline = frame?.offersStatusline == true && store.isOn(.offerStatusline)
-        let tabStatus = frame?.tabStatusContested == true
+        let tabStatus = frame?.tabStatus == .contested
         if update != nil || statusline || tabStatus {
             PanelSettingCard(title: "Offers", ink: ink) {
                 if let update {
@@ -275,6 +275,8 @@ struct PanelSettingsSheet: View {
                 }
             }
             .panelFont(12)
+            PanelSettingFoot(words: "The Mac runs \(frame?.version.map { "release \($0)" } ?? "an unreleased checkout").", ink: ink)
+                .accessibilityIdentifier("panel.version")
             PanelSettingFoot(words: "Rebuild registers the panel again, so iTerm2 draws it anew in every window.", ink: ink)
         }
     }

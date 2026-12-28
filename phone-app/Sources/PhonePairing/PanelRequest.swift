@@ -182,7 +182,7 @@ public struct PanelActivityReport: Equatable, Sendable {
 
 /// One of a card's listeners, as the frame shows it. The Mac refuses a pid of 1 or less and a port outside 1 to 65535
 /// (400 "unknown listener").
-public struct PanelListener: Equatable, Sendable {
+public struct PanelListener: Hashable, Sendable {
     public let pid: Int
     public let port: Int
     public let startedAt: Int

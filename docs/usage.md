@@ -846,8 +846,21 @@ has a row for each of these, and a tap opens a page with the list: the open
 tasks, the commands with a button to copy each, and each scheduled prompt with
 its time. **Task list** and **Background shells** on the On a card page turn the
 first two off.
-A session on another machine shows that machine's name, and a card in a worktree
-says `worktree of` and the session it came from.
+A session on another machine shows that machine's name, a card in a worktree
+says `worktree of` and the session it came from, and each of two linked cards says
+`linked with` and the other's name.
+
+The end of the task's line has the port the card's sessions listen on, such as
+`:5173`, and `+2` for two more. A mark after the name says Remote Control is on.
+A card that has rested for 10 minutes fades a little, and more after 30, while the
+order is By attention. A report older than 5 minutes starts with `Last:`.
+When a session asks something new, the list scrolls to its card.
+
+**Order by hand.** Hold a card, then drag it onto another in the same section. It
+takes that card's place, and **Order** changes to By hand on the Mac too. As on the
+Mac, dragging one of two linked cards unties them, and a worktree's card stays with
+its main checkout's. The cards that wait for you stay in the order they asked, longest
+wait first.
 
 More than three finished subagents fold into one line with their count. Tap a
 teammate's line to open a tray of its own, with its question, **Show on the
@@ -855,8 +868,8 @@ Mac** and **Close**.
 
 A line at the top of the list says when something on the Mac needs you: low free
 disk space, a machine that is not connected, or an account that needs a login.
-Tap it for the page behind it: the sessions that wrote the most, the machines,
-or Limits. A card in a [link](#linking-two-sessions) shows the link's line, as
+Tap it for the page behind it: the sessions that wrote the most, each of which
+opens its tray, the machines, or Limits. A card in a [link](#linking-two-sessions) shows the link's line, as
 on the Mac.
 
 While the Mac offers to reopen
@@ -903,7 +916,12 @@ title's place under a line such as “Waiting · Claude asks”.
   you can tap **Stash** without leaving the composer.
   Reply is disabled for blocked and exited agents.
 - Under **Ports**, **Open** opens a listener in the Mac's browser. Hold
-  **Stop** to stop its process.
+  **Stop** to stop its process. Each says its program and how long it has run. A
+  globe with `all interfaces` or an address marks one that other machines can reach.
+- **Details** opens a page with what the card leaves out: effort, cost, lines
+  changed, time since the start, prompt cache, branch, tab title and session colour,
+  what fills the context window, and the project's commits per day over twelve weeks
+  while Commit heatmap is on under Experimental.
 
 Tap **More** (…) for the rest of the session's actions.
 
@@ -969,9 +987,12 @@ offers it. Hold **Update** to install the release the panel found.
 Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
 tab status to the panel. Not now declines an offer, as the foot's does. The last three rows open pages too. History lists
 the conversations written to lately that have no card, and a tap opens one again
-in a new tab on the Mac; Activity shows the Mac's last seven days and each
-project's sessions with the tokens they took, and **Uncached** and **+ cache**
-choose whether cache reads count, on the Mac's panel too. On The panel, Rebuild the panel registers it again, so
+in a new tab on the Mac; Activity shows a bar for each of the Mac's last seven days, how
+the tokens split between Claude and Codex, and what each project did: its sessions,
+commits, lines and pull requests. Tap a day to see that day alone, and tap it again
+for the week. **Uncached** and **+ cache**
+choose whether cache reads count, on the Mac's panel too. The panel says which
+release the Mac runs. There, Rebuild the panel registers it again, so
 iTerm2 draws it anew in every window, and two more rows open the repository and
 its releases on the Mac.
 
@@ -987,12 +1008,12 @@ the switch the Mac expects next and why, the last one it made, and any model
 whose limit is full on every account. With no stored account, the page shows
 Claude's limits as the Mac's sessions last read them.
 
-**Context** in a tray lists what fills the session's context window. Tap a
+**Context** in a tray draws what fills the session's context window as one bar and
+lists it, with how long ago the Mac read it. Tap a
 category with an arrow for its largest items. A list of its own holds what
 Claude Code loads only on use, which does not count toward the window.
 
-Uninstall, Mobile access and dragging cards into order stay on the Mac, with no
-control in the app.
+Uninstall and Mobile access stay on the Mac, with no control in the app.
 
 **A photo from the phone.** A paired device can send a photo to a Claude Code
 session on this Mac. **Send photo** in a card's tray, and the camera beside the

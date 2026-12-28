@@ -31,12 +31,32 @@ public struct PanelContextBreakdown: Equatable, Sendable {
         public let tokens: Int
         /// Nil for a category /context lists nothing under.
         public let items: Items?
+        /// The part of the bar it is drawn in.
+        public var group: Group {
+            switch name {
+            case "Messages": .conversation
+            case "Memory files": .memory
+            case "Custom agents", "Skills": .agents
+            default: .system
+            }
+        }
 
         public init(name: String, tokens: Int, items: Items? = nil) {
             self.name = name
             self.tokens = tokens
             self.items = items
         }
+    }
+
+    /// The parts of page.html's context bar, in its order.
+    public enum Group: String, CaseIterable, Sendable {
+        case conversation = "Conversation", system = "System & tools", memory = "Memory", agents = "Agents & skills"
+    }
+
+    /// The bar's parts, each with what its categories hold.
+    public var groups: [(group: Group, tokens: Int)] {
+        Group.allCases.map { group in (group, loaded.filter { $0.group == group }.reduce(0) { $0 + $1.tokens }) }
+            .filter { $0.tokens > 0 }
     }
 
     public let used: Int
@@ -95,7 +115,7 @@ public struct PanelContextBreakdown: Equatable, Sendable {
             let tokens = whole(row["tokens"]), below = whole(row["below"])
             guard tokens != nil || below != nil else { return nil }
             switch category {
-            case "Memory files": items.append(Item(name: atHome(detail), tokens: tokens, below: below))
+            case "Memory files": items.append(Item(name: PanelWords.atHome(detail), tokens: tokens, below: below))
             case "MCP tools (deferred)":
                 if let i = items.firstIndex(where: { $0.name == detail }) {
                     items[i] = Item(name: detail, tools: (items[i].tools ?? 0) + 1, tokens: (items[i].tokens ?? 0) + (tokens ?? 0))
@@ -110,11 +130,6 @@ public struct PanelContextBreakdown: Equatable, Sendable {
         }.map(\.element))
     }
 
-    private static func atHome(_ path: String) -> String {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count > 3, parts[0].isEmpty, parts[1] == "Users" else { return path }
-        return "~/" + parts.dropFirst(3).joined(separator: "/")
-    }
 }
 
 extension [PanelContextBreakdown.Item] {

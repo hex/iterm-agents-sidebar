@@ -45,7 +45,7 @@ public struct PanelTrayFacts: Equatable, Sendable {
         if let model = row.model { cells.append(.model(model)) }
         if let used = row.context { cells.append(.context(used)) }
         self.cells = cells
-        guard let task = row.shownTask, let activity = task.activity, activity.contains(where: { !$0.isWhitespace }) else {
+        guard let task = row.shownTask, let activity = task.activityWords(now: now) else {
             report = nil
             return
         }
