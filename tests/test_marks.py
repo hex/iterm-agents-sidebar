@@ -124,9 +124,10 @@ def test_turning_the_badge_off_puts_back_what_it_replaced():
 
 def test_the_first_step_sweeps_a_done_left_by_a_dead_daemon():
     stale, clean = Session("stale-01", Profile(badge_text="Done")), Session("clean-01", Profile(badge_text="mine"))
-    app, logged, m = App(stale, clean), [], marks.Marker(api=Api())
+    behind = Session("behind-1", Profile(badge_text="Done"))
+    app, logged, m = App(stale, clean, hidden=[behind]), [], marks.Marker(api=Api())
     run(m, app, [], set(), ALL_ON, logged.append)
-    assert stale.writes == [{"badge_text": ""}] and clean.writes == []
-    assert logged == ["swept stale-01 badge_text"]
+    assert stale.writes == behind.writes == [{"badge_text": ""}] and clean.writes == []
+    assert logged == ["swept stale-01 badge_text", "swept behind-1 badge_text"]
     run(m, app, [], set(), ALL_ON, logged.append)
-    assert stale.writes == [{"badge_text": ""}]
+    assert stale.writes == behind.writes == [{"badge_text": ""}]

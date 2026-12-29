@@ -327,6 +327,9 @@ def test_uninstall_reverses_the_install_and_keeps_what_is_not_ours(tmp_path, acc
     (config / "locks").mkdir(parents=True)
     (config / "locks" / "store.lock").write_text("")
     (config / "state.json").write_text("{}")
+    (config / "phone-push.json").write_text("{}")
+    (config / "push").mkdir()
+    (config / "push" / "keys.json").write_text("{}")
     store = config / "accounts.json"
     stored = json.dumps({"accounts": [{"id": account}]})
     store.write_text(stored)
@@ -346,6 +349,8 @@ def test_uninstall_reverses_the_install_and_keeps_what_is_not_ours(tmp_path, acc
 
     assert not os.path.lexists(home / ".local" / "bin" / "agents-sidebar")
     assert not endpoint.exists()
+    assert not (config / "phone-push.json").exists()
+    assert not (config / "push").exists()
     assert sorted(p.name for p in extensions.iterdir()) == ["mine.ts"]
 
     assert not (home / "Library/Application Support/iTerm2/Scripts/AutoLaunch/agents_sidebar.py").exists()
@@ -525,6 +530,18 @@ def test_install_makes_the_links_folder_private_and_uninstall_removes_it(tmp_pat
     (folder / "s1" / "ready").write_text("s1")
     assert run("uninstall.sh", home).returncode == 0
     assert not folder.exists()
+
+
+def test_uninstall_removes_what_the_taskmaster_wrote_down(tmp_path):
+    """The record holds what the owner's agents asked. The folder it lies in stays, for a checkout can be in it."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    share = home / ".local" / "share" / "agents-sidebar"
+    share.mkdir(parents=True)
+    (share / "taskmaster.jsonl").write_text("{}\n")
+    (share / "src").mkdir()
+    assert run("uninstall.sh", home).returncode == 0
+    assert [path.name for path in share.iterdir()] == ["src"]
 
 
 def saved_statusline(home, command, **settings):

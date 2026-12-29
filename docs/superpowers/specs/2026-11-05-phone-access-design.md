@@ -352,9 +352,9 @@ Each names the pick and the alternative it beat.
    - 404 `no such pane`: "The Mac no longer lists this pane: its session
      left tmux or closed, or the Mac has not sent this phone the panel since
      its ports opened." A row whose pane went away before the open reads so.
-   - 409 `this phone already has four terminals`: "This phone already holds
-     four terminals on the Mac. One that is not open ends within 30 s of its
-     open, and one whose phone stopped answering within 35 s."
+   - 409 `this phone already has four terminals`: "This phone already has
+     four terminals open on the Mac. One whose phone stopped answering ends
+     within 35 s."
    - 503 `tmux not found`: "The Mac found no tmux in /opt/homebrew/bin,
      /usr/local/bin, /opt/local/bin or /usr/bin."
    - Any refusal the panel's requests share (403 `not paired`, 503 `phone
@@ -380,6 +380,9 @@ Each names the pick and the alternative it beat.
    - Close 1000 `exited`: "The terminal ended: its pane closed, or its tmux
      server is gone." tmux's own line, as `no server running on <socket>`,
      stays on the screen above it.
+   - Close 1000 `another pane picked` (ruled 2026-12-24, over leaving the
+     terminal on a pane its title does not name): "The terminal closed because
+     another pane was picked. Your keys would have gone to that pane."
    - Close 1001 `no answer`: "The Mac heard nothing from this phone for a
      whole 15 s and closed the terminal."
    - Close 1008 `message refused`: "The Mac refused a message from this
@@ -412,11 +415,15 @@ Each names the pick and the alternative it beat.
      wider or taller than the view is cut at its right or bottom edge.
    - Composer text over 64 KiB, the most one message carries: sent in pieces
      of at most 64 KiB, in order, so no message is closed for its length.
-   - **Next window** sends `C-b n`, tmux's default prefix and `next-window`:
-     the app cannot read the server's prefix, so a server with another
-     prefix gets those two bytes typed into the pane.
-   - While the terminal is not open (opening, or ended), the key bar and the
-     composer's Send are off, and the composer keeps its text.
+   - **Next** (ruled 2026-12-24, in place of a key that typed `C-b n`) leaves
+     the terminal and opens the next session's, pane by pane, in the order of
+     the frame when the first one opened: the phone's own list sorts by
+     attention, so its order would change under the owner. A pane that came
+     since goes last, one that went is passed over, and with no other pane the
+     key is off. The title, the state and the camera are read from the row of
+     the pane on screen, and unsent composer text stays with its pane.
+   - While the terminal is not open (opening, or ended), the key bar but Next
+     and the composer's Send are off, and the composer keeps its text.
 7. **The phone fits the pane to itself** (picked 2026-11-05 over keeping the
    Mac's size and over a choice per open). The attach is a plain
    `attach-session`, so while the phone is attached and typing, the Mac's
@@ -426,6 +433,47 @@ Each names the pick and the alternative it beat.
    shrinks the window to 60x30 until the phone leaves; with
    `attach-session -f ignore-size` the window stays 485x60, and the phone
    would read a 46-column slice, since tmux does not reflow.
+   **It shows one pane alone** (ruled 2026-12-24 over an app that draws a pane
+   without a tmux client). The phone's client shows the pane's window, so two
+   panes side by side got half its columns each. The attach zooms the pane, and
+   a `client-detached` hook on the phone's own session ends the zoom once no
+   phone's terminal is on the pane. Measured on tmux 3.8a: a window that shrinks
+   to a phone and grows back shares its width out anew (90 and 29 columns came
+   back as 81 and 38), so the gateway reads the layout before the attach and the
+   hook puts it back, also when the client is killed. The gateway asks for the
+   same after its client has gone, since tmux runs no hook of the phone's session
+   when that session was ended or the client had gone to another. tmux ends a zoom
+   when a pane opens or closes; the look for the pane, each second, zooms again,
+   unless the owner went to another pane.
+   **It ends when another pane is picked** (ruled 2026-12-24), on the Mac, by
+   another phone or by the phone's own keys, since the window's active pane is
+   shared and the next key would go there. The gateway reads the pane the
+   phone's own client is on (`list-clients`, by the client's pid) each second
+   and then closes the terminal, so up to about a second of typing reaches the
+   other pane. Ruled 2026-12-27 over tmux hooks that stop the keys at the pick
+   itself: those let nothing through at a pick, but a tab put in front of the
+   phone's runs no such hook, a phone's session keeping its current tab by its
+   place, so there they had the same second. Reviews also found that hooks left
+   on the server could stop the person's own keys, and that another client's
+   detach could take them off a phone still there. A look before each input
+   message was dropped before them: it cost 10 to
+   50 ms a key and still let 4 KB of a long text through. The same second holds
+   when the pane's tab ends and tmux goes to the next one, for `swap-window`,
+   and after the phone's own tmux keys. When the last pane of the session ends,
+   tmux would take the client to another session under a `detach-on-destroy` of
+   `off`, `previous` or `next`; the phone's session has it `on` while a phone is
+   there, so its client leaves instead. A zoom the person gives the
+   picked pane before the terminal closes ends with it. The split goes back at
+   its sizes and the picked pane stays picked: a layout of tmux 3.8a names
+   the active pane, and `select-layout` would pick it again, so the gateway
+   takes that mark out, and marks the phone's pane as the last one, where
+   tmux's `last-pane` (`C-b ;`) goes. iTerm2 does not pick its own pane again when a phone
+   opens the other one, and it can show the pane the zoom hides without
+   telling tmux (both measured 2026-12-27 on `tmux -CC`): the phone's keys then
+   still go to its own pane, and its terminal stays. In iTerm2 the tab shows the
+   pane alone meanwhile. A window that shows the pane alone already is left as
+   it is, so the owner's own zoom stays. iTerm2 lists the pane a zoom hides
+   apart from its tab's sessions, and the daemon keeps its row and its place.
 8. **A terminal belongs to the phone that opened it.** `POST /term` with a
    pane id creates a terminal with a 128-bit id bound to that phone's
    pairing, and answers `{"id": "<terminal id>"}`. Its data flows only over
@@ -435,7 +483,9 @@ Each names the pick and the alternative it beat.
    `{"resize": [cols, rows]}` with cols 20 to 500 and rows 5 to 200,
    anything else closing the socket; when the attach ends, the daemon
    closes the socket with code 1000 and reason `exited`. A terminal nobody
-   attaches to within 30 s is ended. Each phone may hold four.
+   attaches to within 30 s is ended. Each phone may hold four. A fifth ends
+   the oldest one nobody attached to, such as one the **next** key stepped
+   past, and is refused only while all four are attached (ruled 2026-12-24).
 9. **One Settings row with explicit states**, under Experimental, off by
    default (§3 lists them). Turning it on with no paired phone opens the
    first pairing window by itself, and so does a Reset, which forgets
@@ -585,13 +635,13 @@ owner.
 | pairing | `POST /pair` | none asked | Needs the open window and the live code; JSON body: code, polling secret, certificate PEM, label |
 | pairing | `GET /pair/<pending id>` | none asked | `X-Pair-Poll` with the polling secret; waits up to 25 s |
 | pairing | anything else | | Refused; no route fallback |
-| panel | `GET /settings`, `GET /past`, `GET /activity` | a live pairing's | `GET /settings` answers without `phone_networks` (ruled 2026-12-02) |
-| panel | `POST /settings`, `/action`, `/accounts`, `/update`, `/statusline`, `/tab-status`, `/context`, `/reopen`, `/link`, `/untie`, `/review`, `/stop-port`, `/open-port`, `/github`, `/rebuild`, `/page-error` | a live pairing's | Every action the Mac's panel has (ruled 2026-11-08) but `/uninstall`; a `/settings` save that names `phone_access` or `phone_networks` gets a 403 and saves nothing, and the answer to a save leaves out `phone_networks` (ruled 2026-12-02); `Content-Type: application/json` |
+| panel | `GET /settings`, `GET /taskmaster`, `GET /past`, `GET /activity` | a live pairing's | `GET /settings` answers without `phone_networks` (ruled 2026-12-02) |
+| panel | `POST /settings`, `/taskmaster`, `/action`, `/accounts`, `/update`, `/statusline`, `/tab-status`, `/context`, `/reopen`, `/link`, `/untie`, `/review`, `/stop-port`, `/open-port`, `/github`, `/rebuild`, `/page-error`, `/closed-windows/restore`, `/closed-windows/dismiss` | a live pairing's | Every action the Mac's panel has (ruled 2026-11-08) but `/uninstall`; a `/settings` save that names `phone_access` or `phone_networks` gets a 403 and saves nothing, and the answer to a save leaves out `phone_networks` (ruled 2026-12-02); `Content-Type: application/json` |
 | panel | `POST /uninstall` | | Refused: removing the panel stays on the Mac (ruled 2026-11-08) |
 | panel | `POST /api-fallback` | | Not found: the panel dropped the API fallback on 2026-12-01, and with it this route and the `api_fallback` setting, which a phone could neither change nor reach from 2026-11-30 |
 | panel | `WS /live` | a live pairing's | |
-| panel | `POST /term` | a live pairing's | Pane id `%\d+`, listed in the last frame. Ruled 2026-12-04 where decision 8 is silent: the body is `{"pane": "%<n>"}` and nothing else, `Content-Type: application/json`; the last frame is the last snapshot the gateway relayed to this phone on any of its `/live` streams since the panel ports last opened, a stream since ended included, and a phone with none yet lists no pane; the pane is a row's `tmux_pane`, which the daemon sets only for a pane of this Mac's default tmux server, as iTerm2's tmux integration names it (`tmuxWindowPane`): a tab's integration counts as that server only when its server's pid (`#{pid}`) is the default server's, so a second server here (`tmux -L`) or a machine elsewhere that shares this Mac's short name names no pane. Ruled 2026-12-04: the row also carries that server's socket (`tmux_socket`, its `#{socket_path}`), and the gateway attaches with `tmux -S` to it, so the gateway's own environment never decides which server it reaches; the phone names the pane alone, and the socket reaches it in the frame unchanged, since the gateway relays the daemon's frames byte for byte and a row already carries its folder's path. A last snapshot that is not a list of groups of rows, or that names a pane without an absolute socket (no NUL, 103 bytes at most) or under two sockets, lists no pane, and the gateway's log says so. Refused: any other body 400 `malformed body`, a pane id not `%\d+` 400 `malformed pane`, a pane not in that frame 404 `no such pane`, a fifth terminal 409 `this phone already has four terminals`, no tmux at `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin` or `/usr/bin` (the daemon's order, looked for each time the panel ports open) 503 `tmux not found` |
-| panel | `WS /term/<id>/ws` | the terminal's pairing | Ruled 2026-12-04 where decision 8 is silent: another pairing's terminal id, an unknown one and one already ended each get 404 `no such terminal`, a second socket on one terminal 409 `this terminal is already open`, and a tmux client that cannot start 503 `the terminal could not start`. The attach never starts a tmux server (`tmux -N`), since a server that starts runs the user's tmux config, its `run-shell` lines and plugins, from the gateway: a pane whose server has gone gets the socket's 101, tmux's own line, `no server running on <socket>` where a socket file was left behind or `error connecting to <socket> (No such file or directory)` where none was, and a close with 1000 `exited`. Each message comes whole in one frame of at most 64 KiB; a fragmented or longer frame, or a text message other than the resize, closes the socket with code 1008 and a reason naming it (`message refused`, `not a resize`, `size out of range`); a pong the phone sends unasked is a heartbeat, which the gateway ignores (RFC 6455 §5.5.3). The gateway pings the phone every 15 s, and a phone that sent nothing, a pong or any other message, in a whole period since the last ping has gone, off the network or asleep: the socket closes with 1001 `no answer`, so such a phone holds its tmux client, the window's size and its place for 35 s at most: 30 s to be found gone, then at most 5 s waiting for a close it does not take. Like `/live`, the socket stays open through another phone's Forget: each input message reaches the PTY only while phone access is active and the terminal's pairing is live, read right before the write, and a refused one closes the socket with 1008 `phone access changed`. Its own Forget, a suspension, a Reset, Off and the stop close the socket and end its tmux client, and end a terminal of that phone whose socket never opened; the pane and its server stay. Off, a Reset and the stop close the ports under the socket, so, as with `/live`, its connection ends with no close message, and a phone that comes back after an On lists no pane until a snapshot reaches it again. The pane's end: the tmux client shows the pane's window, so it stays on when the pane closes beside another pane of the window, and the gateway looks for the pane every second (`display-message -t <pane>`, 5 s at most) and closes the socket with 1000 `exited` once the server no longer has it. The socket's end, from either side, ends the tmux client and removes the phone's own tmux session by its name, so a phone attaches a terminal once, and a client that died before tmux set its session's option leaves no session |
+| panel | `POST /term` | a live pairing's | Pane id `%\d+`, listed in the last frame. Ruled 2026-12-04 where decision 8 is silent: the body is `{"pane": "%<n>"}` and nothing else, `Content-Type: application/json`; the last frame is the last snapshot the gateway relayed to this phone on any of its `/live` streams since the panel ports last opened, a stream since ended included, and a phone with none yet lists no pane; the pane is a row's `tmux_pane`, which the daemon sets only for a pane of this Mac's default tmux server, as iTerm2's tmux integration names it (`tmuxWindowPane`): a tab's integration counts as that server only when its server's pid (`#{pid}`) is the default server's, so a second server here (`tmux -L`) or a machine elsewhere that shares this Mac's short name names no pane. Ruled 2026-12-04: the row also carries that server's socket (`tmux_socket`, its `#{socket_path}`), and the gateway attaches with `tmux -S` to it, so the gateway's own environment never decides which server it reaches; the phone names the pane alone, and the socket reaches it in the frame unchanged, since the gateway relays the daemon's frames byte for byte and a row already carries its folder's path. A last snapshot that is not a list of groups of rows, or that names a pane without an absolute socket (no NUL, 103 bytes at most) or under two sockets, lists no pane, and the gateway's log says so. Refused: any other body 400 `malformed body`, a pane id not `%\d+` 400 `malformed pane`, a pane not in that frame 404 `no such pane`, a fifth terminal while four are attached 409 `this phone already has four terminals`, no tmux at `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin` or `/usr/bin` (the daemon's order, looked for each time the panel ports open) 503 `tmux not found` |
+| panel | `WS /term/<id>/ws` | the terminal's pairing | Ruled 2026-12-04 where decision 8 is silent: another pairing's terminal id, an unknown one and one already ended each get 404 `no such terminal`, a second socket on one terminal 409 `this terminal is already open`, and a tmux client that cannot start 503 `the terminal could not start`. The attach never starts a tmux server (`tmux -N`), since a server that starts runs the user's tmux config, its `run-shell` lines and plugins, from the gateway: a pane whose server has gone gets the socket's 101, tmux's own line, `no server running on <socket>` where a socket file was left behind or `error connecting to <socket> (No such file or directory)` where none was, and a close with 1000 `exited`. Each message comes whole in one frame of at most 64 KiB; a fragmented or longer frame, or a text message other than the resize, closes the socket with code 1008 and a reason naming it (`message refused`, `not a resize`, `size out of range`); a pong the phone sends unasked is a heartbeat, which the gateway ignores (RFC 6455 §5.5.3). The gateway pings the phone every 15 s, and a phone that sent nothing, a pong or any other message, in a whole period since the last ping has gone, off the network or asleep: the socket closes with 1001 `no answer`, so such a phone holds its tmux client, the window's size and its place for 35 s at most: 30 s to be found gone, then at most 5 s waiting for a close it does not take. Like `/live`, the socket stays open through another phone's Forget: each input message reaches the PTY only while phone access is active and the terminal's pairing is live, read right before the write, and a refused one closes the socket with 1008 `phone access changed`. Its own Forget, a suspension, a Reset, Off and the stop close the socket and end its tmux client, and end a terminal of that phone whose socket never opened; the pane and its server stay. Off, a Reset and the stop close the ports under the socket, so, as with `/live`, its connection ends with no close message, and a phone that comes back after an On lists no pane until a snapshot reaches it again. The pane's end: the tmux client shows the pane's window, so it stays on when the pane closes beside another pane of the window, and the gateway looks for the pane every second (`display-message -t <pane>`, 5 s at most) and closes the socket with 1000 `exited` once the server no longer has it, or with 1000 `another pane picked` once the phone's own client is on another pane (`list-clients`, by its pid). Until then the phone's keys go to that pane (decision 7). The socket's end, from either side, ends the tmux client. The phone's own tmux session goes too, or stays while iTerm2 links its windows (§5 item 2), so a phone attaches a terminal once, and a client that died before tmux set its session's option leaves no session |
 | panel | `GET /`, `/pair` and `/pair/*`, `/phone` and `/phone/*`, `OPTIONS`, anything else | | Refused; no page fallback, no CORS headers, ever |
 
 The list is exact: a route the panel gains later reaches the phone only
@@ -1039,10 +1089,10 @@ change and its native counterpart land together):
   included. Pairing management stays on the Mac.
 - **The terminal**: **Open terminal** on a row with `tmux_pane` sends
   `POST /term` and opens `/term/<id>/ws` in the terminal view decision 6
-  picks. **The key bar**: Esc, ^C, Tab, Shift-Tab, arrows, Enter and next
-  window, because iOS has no Esc or Ctrl key; it sits above the keyboard,
+  picks. **The key bar**: Esc, ^C, Tab, Shift-Tab, arrows, Enter and next,
+  because iOS has no Esc or Ctrl key; it sits above the keyboard,
   each key 44 pt (ruled 2026-12-04), in two rows: Esc, ^C, Tab, Shift-Tab
-  and next window, then the four arrows and Enter (ruled 2026-12-05). A row
+  and next (next window until 2026-12-24), then the four arrows and Enter (ruled 2026-12-05). A row
   shows all its keys when they fit the screen's width; a row that does not
   fit, as at the largest text sizes, scrolls sideways. The view's toolbar
   holds Done and the session's name and no readout of the pane or its size
@@ -1168,6 +1218,9 @@ change and its native counterpart land together):
   window, so it stays on while another pane of the window remains; the
   gateway looks for the pane every second and closes the socket with 1000
   `exited`, and the terminal says so.
+- Another pane of the window is picked while attached: the phone's keys go to
+  that pane until the socket closes with 1000 `another pane picked`, within
+  about a second, and the terminal says so.
 - Two phones: each has its own pairing, Forget and terminals.
 
 ## 5. Checks before the build
@@ -1176,8 +1229,27 @@ change and its native counterpart land together):
    proof file (§1, 2026-11-05); the TLS behaviour of §1 (2026-11-08).
 2. Done (§1, 2026-11-08): `attach-session -t %<n>` lands on the pane's
    window but not the pane, and both moves show on the Mac's client of
-   that session. Open: how the attach reaches the pane without moving the
-   Mac's view.
+   that session. Settled: the attach makes a session of the phone's own,
+   grouped with the pane's, since the current window belongs to a session.
+   Since 2026-12-20 that session can outlive its terminal. Measured on tmux
+   3.8a: when a session ends, tmux writes `%window-close` for each of its
+   windows to every control client whose session still links that window,
+   and iTerm2 closes the tab though the window lives on. So the gateway
+   removes the phone's session only while no control client links its
+   windows, looks again every 5 s while one is kept, and gives a kept one
+   to the next terminal. It keeps one only in the ordinary setup. With
+   `destroy-unattached` at `keep-last` or `keep-group`, tmux would end the
+   pane's session on detach beside a kept one; with `detach-on-destroy` at
+   anything but `on`, it would move iTerm2 onto the kept one when that
+   session ends; and where a session outside the tmux group links one of the
+   windows, a kept one would go on running the programs of a session that was
+   ended. There the phone's session ends with its terminal and iTerm2's tabs
+   go, as they do when the look at the open takes over a second or fails,
+   since the gateway cannot tell then. The gateway tells its sessions by a
+   session option it sets, `@agents-sidebar-phone`, so a session renamed from
+   a pane stays its own, and only the other sessions' settings count. Ruled over attaching to the pane's own session, which moves the Mac's
+   view, over making iTerm2 open the windows again, which brings them back as
+   separate windows, and over drawing the pane without a tmux client.
 3. Done (§1, 2026-11-08): the daemon's process can run the Tailscale CLI
    and `/usr/bin/openssl`, and bind the tailnet IPv4 address, as long as
    `SHLVL` stays in the CLI's environment.
@@ -2057,8 +2129,8 @@ and phone, once.
 
 ## Not in this design
 
-- Notices on the phone: push needs a push service; Buddy's alerts are the
-  free path, a setting to try.
+- Notices on the phone: [answering from a notification](2026-12-23-phone-push-design.md)
+  has a design of its own.
 - Funnel, or any reach from outside the tailnet and the local networks
   the owner turned on.
 - The App Store, other owners, and Android.

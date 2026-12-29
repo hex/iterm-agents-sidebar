@@ -31,6 +31,7 @@ import pytest  # noqa: E402
 
 import phone_photo  # noqa: E402
 import sidebar  # noqa: E402
+import taskmaster  # noqa: E402
 from e2e_teardown import attempted, ran  # noqa: E402
 from gateway_peer import TOKEN, StandInLaunchd, until  # noqa: E402
 from gateway_process import free_port, launched_gateway, link_folder, spare_home  # noqa: E402
@@ -49,8 +50,20 @@ PHOTO_TAKEN = b"2031:07:15 09:41:00"
 #: The conversation the exited card resumes, and the one its History row opens again.
 RESUMED = "0c4d1e2f-0000-4000-8000-000000000001"
 REOPENED = "0c4d1e2f-0000-4000-8000-000000000002"
+#: The two offers of closed windows, one restored and one dismissed, as layout.identity names an offer.
+OFFERS = ("1" * 64, "2" * 64)
+#: The conversation on the api-review card, in which the taskmaster answered the question of one tool call.
+ANSWERED = "0c4d1e2f-0000-4000-8000-000000000003"
+ANSWER = "toolu_answered"
+#: What its Go back types there, from the snapshot the record keeps with the answer.
+WENT_BACK = ("The owner disagrees with the taskmaster's answer to “Which client goes first?” (The web client (Recommended)). "
+             "Before that answer, /work/api was on branch feat/clients at 1111111. The snapshot is refs/agents-sidebar/one "
+             "(2222222). Local main stood at 3333333. Go back to that state and ask again. Explain any work done since "
+             "before discarding it.")
 #: The listener the api card shows, as its Open and Stop name it.
 LISTENER = {"pid": 4242, "port": 5173, "started_at": 1789479000}
+#: A question the api-review card asks and then no longer does.
+ASKED = {"question": "Ship the review?", "options": ["Now", "Later"]}
 #: The login Claude Code uses once no stored account is active, which Add stores.
 LOGIN = "jane.roe@example.com"
 #: A multi-select question and a set of two, as tests/test_pick_any.py and tests/test_question_set.py ask them.
@@ -58,8 +71,10 @@ TICKED = {"header": "Colours", "question": "Which colours?", "options": ["Red", 
           "more": 0}
 SET = [{"header": "Colour", "question": "Pick a colour", "options": ["Red", "Green", "Blue"], "multi": False},
        {"header": "Size", "question": "Pick a size", "options": ["Small", "Large"], "multi": False}]
-CONTEXT = {"used": 3100, "window": 200000, "categories": [{"name": "Messages", "tokens": 2100},
-                                                          {"name": "System tools", "tokens": 1000}], "items": []}
+CONTEXT = {"used": 3100, "window": 200000,
+           "categories": [{"name": "Messages", "tokens": 2100}, {"name": "Skills", "tokens": 1000}],
+           "items": {"Skills": [{"name": "review", "detail": "User", "tokens": 100},
+                                {"name": "write-docs", "detail": "User", "tokens": 900}]}}
 #: How long the first Rebuild holds the daemon's loop: past the 12 s the app waits for an answer on a loop route.
 REBUILD_HELD_SECONDS = 15
 #: The 1-minute load every sample must read under, for a minute, before the daemon and the gateway start: a fresh iOS 27
@@ -114,6 +129,9 @@ class Pane(TakesKeys):
     `pid`, a stand-in agent's on a terminal of its own, which no statusline payload names. An answer's keys reach it
     through iterm2.rpc."""
 
+    #: No tab, so a focus finds no hotkey window to reveal.
+    tab = None
+
     def __init__(self, session_id, done, state, pid):
         self.session_id, self.done, self.state, self.pid = session_id, done, state, pid
 
@@ -164,6 +182,71 @@ def lan_address():
     return address
 
 
+def stand_in_mac(patch, home, folder):
+    """The Mac a run's daemon and gateway read: its settings file and its Tailscale, which names this Mac's LAN address,
+    both under the spare HOME, with a page and two free ports -> the run's env, with nothing started yet."""
+    env = SimpleNamespace(home=home, tmp=folder, logs=[], taken=[], address=lan_address(), last_qr=None, udid=None,
+                          gateway=None, listener=None, port=None)
+    env.settings = home / ".claude" / "agents-sidebar-settings.json"
+    patch.setattr(sidebar, "SETTINGS_FILE", env.settings)
+    env.bin = home / "bin"
+    env.bin.mkdir()
+    env.status = env.bin / "status.json"
+    env.status.write_text(json.dumps(mac_status(str(env.address))))
+    # A tailscale for the gateway to find, which it never runs: it reads the status from the file in its own
+    # process, since a busy Mac can hold any process past the gateway's 5 s read, and a failed read takes the
+    # address away, ends the phone's connections and closes the pairing window.
+    tailscale = env.bin / "tailscale"
+    tailscale.write_text(f"#!/bin/sh\nexec /bin/cat '{env.status}'\n")
+    tailscale.chmod(0o700)
+    env.panel, env.pairing = free_port(), free_port()
+    env.page = folder / "page.html"
+    env.page.write_text("<h1>agents</h1>")
+    return env
+
+
+async def mac_up(env, listeners):
+    """Starts the daemon's page server and its end of the link, then the gateway, which listens once turned on."""
+    env.port = await env.server.start()
+    env.server.heartbeat_task.cancel()
+    listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
+    # launchd names the gateway's process once it is spawned, for every link_up after.
+    env.launchd = StandInLaunchd(None)
+    await link_up(env)
+    env.gateway = launched_gateway(env.home, env.bin, env.panel, env.pairing, tailscale_status_file=env.status)
+    env.launchd.pid = env.gateway.process.pid
+    listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
+                  f"{env.address}:{env.pairing} (pairing) once turned on")
+
+
+def record_requests(app, received):
+    """Writes each request a phone makes of `app` into `received` as it is answered: its method, its target, its body
+    and the answer's status."""
+    route = app.route
+
+    def recorded(method, target, body, asker):
+        answered = route(method, target, body, asker)
+
+        def record(status):
+            if asker is not sidebar.FROM_MAC:
+                parts = urlsplit(target)
+                asked = parts.path + (f"?{parts.query}" if parts.query else "")
+                received.append((method, asked, json.loads(body) if body else None, status))
+
+        if not asyncio.iscoroutine(answered):
+            record(answered[0])
+            return answered
+
+        async def once_typed():
+            # An answer's reply comes once its keys are typed (Sidebar._answered).
+            reply = await answered
+            record(reply[0])
+            return reply
+        return once_typed()
+
+    app.route = recorded
+
+
 async def pairing_link(env):
     """The open window's QR, read as the camera reads it -> the link the UI test pastes."""
     async def scan():
@@ -212,7 +295,27 @@ async def panel_down(env):
 
 
 #: The steps the UI test asks the host for, in its order: the panel goes down for the held update, then for Rebuild.
-STEPS = ("link", "accounts-off", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
+STEPS = ("link", "windows-closed", "windows-closed-again", "question-asked", "question-gone", "accounts-off", "taskmaster-on", "taskmaster-off-on-the-mac", "taskmaster-on-again", "panel-off", "panel-on", "panel-off-again", "panel-on-again")
+
+
+def windows_offered(env, offer):
+    """An offer of windows iTerm2 closed put on the frame, or with None taken off it, and pushed as a rebuild does."""
+    if offer is None:
+        del env.bridge.latest["closed_windows"]
+    else:
+        env.bridge.latest["closed_windows"] = {"windows": 1, "panes": 3, "offer": offer}
+    env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
+
+
+def review_asks(env, question):
+    """The api-review card at rest, or with a `question` asked now, pushed as a rebuild pushes a frame."""
+    row = next(row for row in env.bridge.latest["groups"][0]["rows"] if row["session_id"] == "s-review")
+    if question is None:
+        del row["blocked_since"], row["question"]
+        row["state"] = "idle"
+    else:
+        row.update(state="blocked", blocked_since=int(time.time()), question=question)
+    env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
 
 
 def no_account_active(env):
@@ -225,9 +328,42 @@ def no_account_active(env):
     env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
 
 
+def with_taskmaster(env, folder):
+    """The daemon's own taskmaster over a record of the run's: one question it answered on the api-review card, whose
+    session sits in a folder of its own, and one it left to the owner there."""
+    project, transcript = folder / "api-review", folder / "api-review.jsonl"
+    project.mkdir()
+    transcript.touch()
+    duty = env.app.duty = env.bridge.duty
+    duty.record = taskmaster.Record(folder / "taskmaster.jsonl")
+    duty.changed = lambda: asyncio.ensure_future(taskmaster_framed(env))
+    kept = dict(session=ANSWERED, transcript=str(transcript), folder=str(project))
+    duty.record.append(taskmaster.Entry(
+        id="toolu_left", at=time.time() - 900, outcome="left", code="owner", reason="It deletes data.", snapshot=None,
+        questions=[{"question": "Drop the old table?"}], **kept))
+    duty.record.append(taskmaster.Entry(
+        id=ANSWER, at=time.time() - 600, outcome="answered",
+        questions=[{"question": "Which client goes first?", "option": "The web client (Recommended)", "sure": 91,
+                    "effect": "undoable", "reason": "It has the tests."}],
+        snapshot=taskmaster.Snapshot(ref="refs/agents-sidebar/one", commit="2222222", root="/work/api",
+                                     branch="feat/clients", head="1111111", main="main", main_at="3333333"), **kept))
+    env.reviewer = {"session_id": "s-review", "provider": "claude", "conversation": ANSWERED, "path": str(project),
+                    "transcript": str(transcript)}
+
+
+async def taskmaster_framed(env):
+    """Puts the taskmaster on the frame as a rebuild does, from the settings and its record, and pushes the frame."""
+    rows = env.bridge.latest["groups"][0]["rows"]
+    for row in rows:
+        row.pop("taskmaster", None)
+        row.pop("taskmaster_left", None)
+    await env.app.duty.step(env.bridge.latest, rows, [env.reviewer], sidebar.load_settings(env.settings))
+    env.server.broadcast(sidebar.sse_frame(env.bridge.latest))
+
+
 async def take_steps(env, steps, listeners):
-    """Takes each step the UI test asks for: the pairing link once the app can take it, every stored account made
-    inactive, then the daemon's link to the gateway down, then up again, twice."""
+    """Takes each step the UI test asks for: the pairing link once the app can take it, two offers of closed windows, a
+    question asked by a card and gone again, every stored account made inactive, the taskmaster's setting on the frame, as the phone saves it and once as the Mac does, then the daemon's link to the gateway down, then up again, twice."""
     for name in STEPS:
         while not (steps / name).exists():
             await asyncio.sleep(0.1)
@@ -238,8 +374,22 @@ async def take_steps(env, steps, listeners):
             (steps / "link.done").write_text(link)
             env.taken.append(name)
             continue
-        if name == "accounts-off":
+        if name == "windows-closed":
+            windows_offered(env, OFFERS[0])
+        elif name == "windows-closed-again":
+            windows_offered(env, OFFERS[1])
+        elif name == "question-asked":
+            review_asks(env, ASKED)
+        elif name == "question-gone":
+            review_asks(env, None)
+        elif name == "accounts-off":
             no_account_active(env)
+        elif name in ("taskmaster-on", "taskmaster-on-again"):
+            await taskmaster_framed(env)
+        elif name == "taskmaster-off-on-the-mac":
+            sidebar.save_settings({"taskmaster": False, "taskmaster_sureness": 90}, env.settings)
+            env.bridge.latest["settings_rev"] += 1
+            await taskmaster_framed(env)
         elif name in ("panel-off", "panel-off-again"):
             await panel_down(env)
             await until(lambda: env.presence.current() is None, 20)
@@ -457,7 +607,7 @@ async def watch_row(env, path):
 
 def staged(fixture, folder, tty):
     """The fixture frame with the cards and offers the tray's other requests need: a partnered pair whose api card has a
-    listener and sits on the terminal `tty`, where the photo's stroke finds its agent, an exited agent to resume, a second gate to refuse, a multi-select question, a set of two, the cache card
+    listener and sits on the terminal `tty`, where the photo's stroke finds its agent and whose project has four commands, an exited agent to resume, a second gate to refuse, a multi-select question, a set of two, the cache card
     and the gate card free to link, an update and a contested tab status -> (frame, the rows the daemon resumes from).
     The fixture stays as tests/test_rebuild.py pins it."""
     frame = copy.deepcopy(fixture)
@@ -465,6 +615,11 @@ def staged(fixture, folder, tty):
     assert agents["name"] == "AGENTS", agents["name"]
     cache = next(row for row in agents["rows"] if row["session_id"] == "s-luna")
     del cache["link_refusal"]
+    # A Codex multi-select shows options on the lead's card but takes its answer in the pane.
+    mate = next(row for row in agents["rows"] if row["session_id"] == "s-mate")
+    mate.pop("working_since")
+    mate.update(state="blocked", blocked_since=1789480900, provider="openai",
+                question={"question": "Which checks?", "options": ["Lint", "Build"], "multi": True})
     off = "linking is off in Settings"
 
     def card(session_id, label, tab, **fields):
@@ -473,12 +628,17 @@ def staged(fixture, folder, tty):
 
     agents["rows"] += [
         card("s-api", "api", "t5", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
-             partner={"side": "upper", "with": "s-review"}, ports=[{**LISTENER, "program": "node"}], tty=tty),
+             partner={"side": "upper", "with": "s-review"}, tty=tty,
+             ports=[{**LISTENER, "program": "node", "addresses": ["127.0.0.1"], "kind": "js"}], effort="high",
+             details={"cost": 4.206, "lines_added": 1204, "lines_removed": 340, "thinking": True},
+             context_readable=True, commands=[{"name": name, "description": None} for name in ("test", "lint", "docs", "seed")]),
         card("s-review", "api-review", "t6", state="idle", idle_since=1789479600, model="Opus 5", link_refusal=off,
              partner={"side": "lower", "with": "s-api"}),
-        card("s-old", "old-run", "t7", state="exited", link_refusal=off),
+        card("s-old", "old-run", "t7", state="exited", resumable=True, link_refusal=off),
         card("s-gate", "deploy", "t8", state="blocked", blocked_since=1789480900,
              question={"id": "gate-2", "summary": "git push", "tool": "Bash"}),
+        card("s-draft", "notes", "t11", state="blocked", blocked_since=1789480900, tty=tty, tmux_pane="%17",
+             question={"question": "Which format?", "options": ["Markdown", "Plain text"]}, link_refusal=off),
         card("s-ticks", "palette", "t9", state="blocked", blocked_since=1789480900, question=TICKED, link_refusal=off),
         card("s-set", "sizer", "t10", state="blocked", blocked_since=1789480900, question={**SET[0], "more": 1, "set": SET},
              link_refusal=off),
@@ -493,10 +653,19 @@ def staged(fixture, folder, tty):
     return frame, resumable
 
 
-def standing_in(calls):
+def standing_in(calls, windows_gone):
     """What the daemon's routes past /action call to take effect, each recording what it was asked into `calls` and
-    answering as the daemon's own does: none of them reaches this Mac's Keychain, git, Claude Code or processes
-    -> Sidebar's keyword arguments."""
+    answering as the daemon's own does: none of them reaches this Mac's Keychain, git, Claude Code or processes.
+    `windows_gone` takes the offer of closed windows off the frame -> Sidebar's keyword arguments."""
+    def restore_fn(asker, offer):
+        calls.append(("restore", offer))
+        windows_gone()
+        return {"windows": 1, "panes": 3, "resumed": 2, "shells": [], "stopped": None, "window_ids": ["w9"]}
+
+    def dismiss_fn(offer):
+        calls.append(("dismiss", offer))
+        windows_gone()
+
     def accounts_fn(op, request, check):
         calls.append(("accounts", request))
         return {"switch": {"id": "acct-2", "name": "spare"}, "rename": {"id": "acct-2", "name": "laptop"},
@@ -548,14 +717,20 @@ def standing_in(calls):
         calls.append(("activity", days))
         return {"generated_at": int(time.time()),
                 "days": [{"date": "2026-12-04", "codex": [],
-                          "claude": [{"project": "/Users/example/api", "conversations": 2, "prompts": 5,
-                                      "lines": {"added": 40, "removed": 3}, "prs": 1}]}],
-                "projects": [{"project": "/Users/example/api", "sessions": 2, "prs": 1}]}
+                          "claude": [{"project": "/Users/example/api", "scratch": False, "conversations": 2, "prompts": 5,
+                                      "lines": {"added": 40, "removed": 3}, "prs": 1,
+                                      "tokens": {"input": 400, "output": 800, "cache_write": 0, "cache_read": 9000}}]},
+                         {"date": "2026-12-03", "claude": [],
+                          "codex": [{"project": "/Users/example/api", "scratch": False, "turns": 3, "rollouts": 1,
+                                     "tokens": {"total": 900, "cached_input": 0}}]}],
+                "projects": [{"project": "/Users/example/api", "sessions": 3, "prs": 1}],
+                "commits": [{"project": "/Users/example/api", "days": {"2026-12-03": 2, "2026-12-04": 7}}],
+                "unread": []}
 
     return dict(accounts_fn=accounts_fn, update_fn=update_fn, statusline_fn=statusline_fn, hand_over_fn=hand_over_fn,
                 context_fn=context_fn, link_fn=link_fn, untie_fn=untie_fn, review_fn=review_fn, github_fn=github_fn,
                 past_fn=past_fn, reopen_fn=reopen_fn, stop_port_fn=stop_port_fn, open_port_fn=open_port_fn,
-                activity_fn=activity_fn)
+                activity_fn=activity_fn, restore_fn=restore_fn, dismiss_fn=dismiss_fn)
 
 
 def held_rebuild(env):
@@ -565,6 +740,17 @@ def held_rebuild(env):
         if env.rebuilds == 1:
             time.sleep(REBUILD_HELD_SECONDS)
     return rebuild
+
+
+def report_draft(patch, bridge):
+    prompt_box = bridge.prompt_box
+
+    def reported_box(row, conversation, verb, checks):
+        if row and row["session_id"] == "s-draft" and "s-draft" not in bridge.stashed:
+            return "draft"
+        return prompt_box(row, conversation, verb, checks)
+
+    patch.setattr(bridge, "prompt_box", reported_box)
 
 
 async def main(derived, logs):
@@ -577,62 +763,30 @@ async def main(derived, logs):
         isolated(patch, folder)
         photo_folders(patch, home)
         frame, resumable = staged(json.loads(FRAME.read_text()), folder, agent_tty)
-        env = SimpleNamespace(home=home, tmp=folder, logs=[], rebuilds=0, taken=[], address=lan_address(),
-                              last_qr=None, udid=None, gateway=None, listener=None, port=None)
-        env.settings = home / ".claude" / "agents-sidebar-settings.json"
-        patch.setattr(sidebar, "SETTINGS_FILE", env.settings)
-        env.bin = home / "bin"
-        env.bin.mkdir()
-        status = env.bin / "status.json"
-        status.write_text(json.dumps(mac_status(str(env.address))))
-        # A tailscale for the gateway to find, which it never runs: it reads the status from the file in its own
-        # process, since a busy Mac can hold any process past the gateway's 5 s read, and a failed read takes the
-        # address away, ends the phone's connections and closes the pairing window.
-        tailscale = env.bin / "tailscale"
-        tailscale.write_text(f"#!/bin/sh\nexec /bin/cat '{status}'\n")
-        tailscale.chmod(0o700)
-        env.panel, env.pairing = free_port(), free_port()
-        page = folder / "page.html"
-        page.write_text("<h1>agents</h1>")
-        app = sidebar.Sidebar(TOKEN, page, lambda: bridge.frame(),
+        env = stand_in_mac(patch, home, folder)
+        env.rebuilds = 0
+        # A Restore runs in a worker thread; the frame it changes goes out on the loop.
+        loop = asyncio.get_running_loop()
+        app = sidebar.Sidebar(TOKEN, env.page, lambda: bridge.frame(),
                               lambda session_id, verb, text, asker: asker.dispatch(bridge.act(session_id, verb, text,
                                                                                               asker)),
                               settings_path=env.settings, rebuild_fn=held_rebuild(env),
-                              photo_fn=lambda session_id, name, asker: bridge.type_photo(session_id, name, asker),
-                              **standing_in(calls))
-        route = app.route
-
-        def recorded(method, target, body, asker):
-            answered = route(method, target, body, asker)
-
-            def record(status):
-                if asker is not sidebar.FROM_MAC:
-                    parts = urlsplit(target)
-                    asked = parts.path + (f"?{parts.query}" if parts.query else "")
-                    received.append((method, asked, json.loads(body) if body else None, status))
-
-            if not asyncio.iscoroutine(answered):
-                record(answered[0])
-                return answered
-
-            async def once_typed():
-                # An answer's reply comes once its keys are typed (Sidebar._answered).
-                reply = await answered
-                record(reply[0])
-                return reply
-            return once_typed()
-
-        app.route = recorded
+                              photo_fn=lambda session_id, name, asker, **options: bridge.type_photo(session_id, name, asker, **options),
+                              **standing_in(calls, lambda: loop.call_soon_threadsafe(windows_offered, env, None)))
+        record_requests(app, received)
         env.app, env.server = app, sidebar.Server(app)
         bridge = env.bridge = sidebar.Bridge(None, env.server)
         bridge.app = Panes(frame, done, agent_pid)
         bridge.latest = frame
         bridge.rows = resumable
+        report_draft(patch, bridge)
 
         async def no_rebuild():
             done.append(("panel", "rebuilt"))
 
         bridge.rebuild = no_rebuild
+        with_taskmaster(env, folder)
+        await taskmaster_framed(env)
         env.sampling = asyncio.ensure_future(sample_load(logs / "load.log"))
         try:
             env.udid = new_simulator(listeners)
@@ -640,16 +794,7 @@ async def main(derived, logs):
             listeners.say(f"simulator {env.udid} booted")
             await load_settled(listeners)
             await photo_in_library(env.udid, folder, listeners)
-            env.port = await env.server.start()
-            env.server.heartbeat_task.cancel()
-            listeners.say(f"daemon page server listening at 127.0.0.1:{env.port}")
-            # launchd names the gateway's process once it is spawned, for every link_up after.
-            env.launchd = StandInLaunchd(None)
-            await link_up(env)
-            env.gateway = launched_gateway(home, env.bin, env.panel, env.pairing, tailscale_status_file=status)
-            env.launchd.pid = env.gateway.process.pid
-            listeners.say(f"gateway started, to listen at {env.address}:{env.panel} (panel) and "
-                          f"{env.address}:{env.pairing} (pairing) once turned on")
+            await mac_up(env, listeners)
             watching = asyncio.ensure_future(watch_row(env, logs / "phone-row.log"))
             steps = folder / "steps"
             steps.mkdir()
@@ -673,6 +818,13 @@ def check(env, done, received, calls):
     posts = [(path, body, status) for method, path, body, status in received if method == "POST"]
     left, right = "\x1b[D", "\x1b[C"
     expected = [
+        ("/closed-windows/restore", {"offer": OFFERS[0]}, 200),
+        ("/closed-windows/dismiss", {"offer": OFFERS[1]}, 200),
+        # api-review dragged onto api, the card it is linked with: untied from it, then in its place. The three cards the
+        # frame lifts were never remembered.
+        ("/untie", {"pane": "s-review"}, 200),
+        ("/settings", {"order": "hand", "hand_order": ["api-review", "api", "old-run", "deploy", "notes", "palette", "sizer",
+                                                       "web-shop", "atlas", "cache"]}, 200),
         ("/action", {"session_id": "s-luna", "verb": "focus"}, 200),
         ("/action", {"session_id": "s-luna", "verb": "prompt", "text": "/compact\n"}, 200),
         ("/action", {"session_id": "s-luna", "verb": "prompt", "text": "run the tests\n"}, 200),
@@ -680,6 +832,9 @@ def check(env, done, received, calls):
         ("/action", {"session_id": "s9", "verb": "prompt", "text": "/compact\n"}, 409),
         ("/action", {"session_id": "s9", "verb": "answer", "text": json.dumps({"gate": "yes", "id": "gate-1"})}, 200),
         ("/action", {"session_id": "s9", "verb": "close"}, 200),
+        # A chip on the api card, then the command the list's filter left.
+        ("/action", {"session_id": "s-api", "verb": "prompt", "text": "/test\n"}, 200),
+        ("/action", {"session_id": "s-api", "verb": "prompt", "text": "/seed\n"}, 200),
         ("/review", {"pane": "s-api"}, 200),
         ("/untie", {"pane": "s-api"}, 200),
         ("/context", {"session_id": "s-api"}, 200),
@@ -689,8 +844,14 @@ def check(env, done, received, calls):
         ("/stop-port", LISTENER, 200),
         ("/action", {"session_id": "s-old", "verb": "resume"}, 200),
         ("/action", {"session_id": "s-gate", "verb": "answer", "text": json.dumps({"gate": "no", "id": "gate-2"})}, 200),
+        ("/action", {"session_id": "s-mate", "verb": "focus"}, 200),
         ("/action", {"session_id": "s-ask", "verb": "answer",
                      "text": json.dumps({"pick": 2, "question": "Redis or SQLite?"})}, 200),
+        ("/action", {"session_id": "s-draft", "verb": "answer",
+                     "text": json.dumps({"pick": 1, "question": "Which format?"})}, 409),
+        ("/action", {"session_id": "s-draft", "verb": "answer",
+                     "text": json.dumps({"pick": 1, "question": "Which format?"})}, 409),
+        ("/action", {"session_id": "s-draft", "verb": "stash"}, 200),
         ("/action", {"session_id": "s-ticks", "verb": "answer",
                      "text": json.dumps({"pick": [1, 3], "question": "Which colours?"})}, 200),
         ("/action", {"session_id": "s-set", "verb": "answer",
@@ -702,20 +863,31 @@ def check(env, done, received, calls):
         ("/accounts", {"op": "switch", "account_id": "acct-2"}, 200),
         ("/accounts", {"op": "rename", "account_id": "acct-2", "alias": "laptop"}, 200),
         ("/accounts", {"op": "read"}, 200),
+        ("/settings", {"auto_switch": True}, 200),
         ("/accounts", {"op": "add"}, 200),
+        ("/settings", {"taskmaster": True}, 200),
+        ("/settings", {"taskmaster_wait": 30}, 200),
+        # The words typed before their page closed were sent by the Save that followed, once.
+        ("/settings", {"taskmaster_prompt": "Leave main to me."}, 200),
+        ("/taskmaster", {"op": "go_back", "session": "s-review", "id": ANSWER}, 200),
+        # On again after the Mac switched it off under the open page.
+        ("/settings", {"taskmaster": True}, 200),
+        ("/taskmaster", {"op": "leave", "session": "s-review", "on": True}, 200),
+        ("/taskmaster", {"op": "leave", "session": "s-review", "on": False}, 200),
         # The update held while the panel was down never reached it, and a tap on its toast sent nothing: the hold once
         # the panel was back sent it, once.
         ("/update", None, 200),
         ("/statusline", None, 200),
         ("/tab-status", None, 200),
         ("/settings", {"sound": False}, 200),
-        # The stepper's step, On a card opened, and the tick bar's drag; the vertical drags after it saved nothing.
+        # The stepper's step, and the rail's drag and flick; the vertical drags after them saved nothing.
         ("/settings", {"ui_scale": 1.1}, 200),
-        ("/settings", {"sheet_folds": []}, 200),
         ("/settings", {"context_threshold": 60}, 200),
+        ("/settings", {"context_threshold": 80}, 200),
         ("/settings", {"order": "name"}, 200),
         ("/settings", {"project_commands": "off"}, 200),
         ("/reopen", {"kind": "claude", "path": "/Users/example/notes", "conversation": REOPENED}, 200),
+        ("/settings", {"activity_cache": True}, 200),
         ("/github", {"page": "repository"}, 200),
         ("/rebuild", None, 200),
         ("/rebuild", None, 200),
@@ -726,10 +898,12 @@ def check(env, done, received, calls):
     want = [(path, {**body, "text": json.loads(body["text"])} if body and body.get("verb") == "answer" else body, status)
             for path, body, status in expected]
     assert got == want, f"the daemon received\n{json.dumps(got, indent=1)}\nnot\n{json.dumps(want, indent=1)}"
-    # The settings are read each time the sheet opens; the other reads once each.
+    # The settings are read each time the sheet opens, and the taskmaster's days again while its page is open; the
+    # other reads once each.
     reads = [(path, status) for method, path, body, status in received if method == "GET"]
-    assert ("/settings", 200) in reads, reads
-    assert [read for read in reads if read[0] != "/settings"] == [("/past", 200), ("/activity?days=7", 200)], reads
+    repeated = [("/settings", 200), ("/taskmaster", 200)]
+    assert all(read in reads for read in repeated), reads
+    assert [read for read in reads if read not in repeated] == [("/past", 200), ("/activity?days=7", 200)], reads
     # The keys are tests/test_answer.py's, test_pick_any.py's and test_question_set.py's for the same clicks; the photo
     # chosen from the api card's tray is typed after its context read, as one stroke.
     photo = photo_typed(done, "s-api")
@@ -739,16 +913,22 @@ def check(env, done, received, calls):
         ("s-luna", "typed", "run the tests"), ("s-luna", "typed", "\r"),
         ("s9", "typed", "1"),
         ("s9", "close", True),
+        ("s-api", "typed", "/test"), ("s-api", "typed", "\r"),
+        ("s-api", "typed", "/seed"), ("s-api", "typed", "\r"),
         photo,
         ("s-api", "typed", "/rotate"), ("s-api", "typed", "\r"),
         ("s-api", "typed", "/clear"), ("s-api", "typed", "\r"),
         ("s-old", "typed", f"claude --resume {RESUMED}\n"), ("s-old", "activate", True, True), ("panel", "rebuilt"),
         ("s-gate", "typed", "\x1b"),
+        ("s-mate", "activate", True, True), ("panel", "rebuilt"),
         ("s-ask", "typed", "2"),
-        *[("s-ticks", "typed", key) for key in (left, "1", "3", "\t", "1")],
+        ("s-draft", "typed", "\x13"),
+        *[("s-ticks", "typed", key) for key in (left, "1", "3", "\t", "\r")],
         *[("s-set", "typed", key) for key in (left, left, "2", left, left, right, "1", right, right, "1")],
+        ("s-review", "typed", WENT_BACK), ("s-review", "typed", "\r"),
     ], f"the daemon did {done}"
     assert calls == [
+        ("restore", OFFERS[0]), ("dismiss", OFFERS[1]), ("untie", "s-review"),
         ("link", "s-luna", "s-gate"),
         ("review", "s-api"), ("untie", "s-api"), ("context", "s-api"),
         ("open-port", 4242, 5173, 1789479000), ("stop-port", 4242, 5173, 1789479000),
@@ -762,9 +942,13 @@ def check(env, done, received, calls):
     assert env.rebuilds == 2, f"Rebuild ran {env.rebuilds} times"
     saved = json.loads(env.settings.read_text())
     assert (saved["sound"], saved["order"]) == (False, "name"), env.settings.read_text()
-    assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, [], 60), \
+    assert (saved["ui_scale"], saved["sheet_folds"], saved["context_threshold"]) == (1.1, ["on_card"], 80), \
         env.settings.read_text()
     assert saved["project_commands"] == "off", env.settings.read_text()
+    assert (saved["auto_switch"], saved["activity_cache"]) == (True, True), env.settings.read_text()
+    assert (saved["taskmaster"], saved["taskmaster_wait"], saved["taskmaster_sureness"], saved["taskmaster_left"]) == \
+        (True, 30, 90, []), env.settings.read_text()
+    assert saved["taskmaster_prompt"] == "Leave main to me.", env.settings.read_text()
     assert env.taken == list(STEPS), env.taken
 
 

@@ -57,7 +57,7 @@ struct PanelTrayFactsBlock: View {
 
     private func spoken(_ cell: PanelTrayFact) -> String {
         switch cell {
-        case let .branch(name), let .model(name): name
+        case let .host(name), let .branch(name), let .model(name): name
         case let .context(used): panelFigure(used) + "%"
         }
     }
@@ -66,7 +66,7 @@ struct PanelTrayFactsBlock: View {
         switch cell {
         case let .branch(name):
             Text(name).lineLimit(1).truncationMode(.middle)
-        case let .model(name):
+        case let .host(name), let .model(name):
             Text(name).lineLimit(1).fixedSize()
         case let .context(used):
             HStack(spacing: 6) {
@@ -87,6 +87,7 @@ struct PanelTrayFactsBlock: View {
 extension PanelTrayFact {
     var title: String {
         switch self {
+        case .host: "Runs on"
         case .branch: "Branch"
         case .model: "Model"
         case .context: "Context"

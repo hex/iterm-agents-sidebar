@@ -15,6 +15,8 @@ import phone_identity
 import phone_network
 import phone_pairing
 import phone_ports
+from phone_push_records import PushRecords, read_json
+from phone_push_sender import Sender
 import phone_qr
 import phone_records
 import phone_tailnet
@@ -176,6 +178,10 @@ class PhoneRuntime:
         self.reader = None
         self.access = None
         self.ports = None
+        self.sender = Sender(PushRecords(PHONE_RECORDS_FILE.with_name("phone-push.json"), self.log), self.log)
+        self.sender.enabled = self._can_send
+        #: A kept session and the lock on its use outlive the ports, even across Off and On.
+        self._tmux_servers = {}
         self._mutex = asyncio.Lock()
         self._wanted = False
         self._on = False
@@ -262,16 +268,29 @@ class PhoneRuntime:
         return phone_gateway.GatewayState(self.version, self.rev, pending)
 
     def routes(self) -> dict:
-        """The page's phone routes, as the daemon forwards them to gateway.sock: (method, path) -> (body) -> Reply,
+        """The daemon's requests on gateway.sock: (method, path) -> (body) -> Reply,
         or a coroutine giving one."""
-        return {("GET", "/phone"): lambda body: phone_gateway.json_reply(200, {**self.row(),
-                                                                               "network": self.network()}),
+        return {("GET", "/phone"): lambda body: phone_gateway.json_reply(200, self._page_row()),
+                ("POST", "/notice"): self._answer_notice,
                 ("POST", "/phone/reset"): self._answer_reset,
                 ("POST", "/phone/pair"): self._answer_pair,
                 ("POST", "/phone/allow"): lambda body: self._answer_named(body, "pending", "allow"),
                 ("POST", "/phone/deny"): lambda body: self._answer_named(body, "pending", "deny"),
                 ("POST", "/phone/forget"): lambda body: self._answer_named(body, "pairing", "forget"),
                 ("POST", "/phone/networks/on"): self._answer_network_on}
+
+    def _can_send(self):
+        return (self._wanted and self._on and not self._stopping and self._reset_since is None
+                and self.access is not None and self.access.active)
+
+    async def _answer_notice(self, body):
+        try:
+            notice = read_json(body)
+        except (ValueError, RecursionError):
+            return phone_gateway.json_reply(400, {"error": "invalid notice"})
+        status, result = await self.sender.send(notice)
+        self._check()
+        return phone_gateway.json_reply(status, result)
 
     async def _answer_network_on(self, body):
         """Turn on: the daemon asks before it saves the network the row showed. The local network is read afresh
@@ -621,7 +640,8 @@ class PhoneRuntime:
         access = self.access
         assert access is not None, "the watch opens the ports only once the PhoneAccess is built"
         ports = PhonePorts(self.link, access, self.identity, self.panel_port, self.pairing_port,
-                           on_pairing_bound=self._check, live_addresses=self._live_addresses, on_advertised=self._check)
+                           on_pairing_bound=self._check, live_addresses=self._live_addresses, on_advertised=self._check,
+                           tmux_servers=self._tmux_servers)
         try:
             results = await ports.listen(addresses.listed(), self._advertised(addresses))
         except BaseException:
@@ -728,7 +748,7 @@ class PhoneRuntime:
             self._hold((PhoneStatus.RECORDS_UNREADABLE, {"reason": opened.reason}), f"phone records not opened: {opened.reason}")
             return False
         self._forgotten -= forgotten
-        self.access = phone_pairing.PhoneAccess(opened, self.log)
+        self.access = phone_pairing.PhoneAccess(opened, self.log, sender=self.sender)
         self.access.on_change(self._check)
         return True
 
@@ -843,6 +863,7 @@ class PhoneRuntime:
                 await writing
                 raise
             if isinstance(result, phone_records.Landed):
+                self.sender.store.prune(set())
                 return
             self.log(f"phone records not saved: {result.error}")
             await asyncio.sleep(phone_pairing.RECORDS_RETRY_SECONDS)
@@ -922,6 +943,9 @@ class PhoneRuntime:
         unreachable = tailnet.reason is phone_tailnet.Unavailable.TAILSCALE_UNREACHABLE
         return {"status": tailnet.reason.value, "detail": {"reason": tailnet.detail} if unreachable else None}
 
+    def _page_row(self):
+        return {**self.row(), "network": self.network(), "push": self.sender.row()}
+
     def row(self):
         """The Settings row's phone access object (the row contract): its status, and while ready, the
         window, how the last one ended and every paired phone. Any other status with phone access built (suspended,
@@ -974,7 +998,7 @@ class PhoneRuntime:
             window = self.access.pairing_window()
             if window is not None and window["request"] is None:
                 self._draw(window["code"], reading)
-        shown = {**self.row(), "network": self.network()}
+        shown = self._page_row()
         if shown["window"] is not None:
             # A wall-clock reading of a monotonic deadline moves by a second between reads.
             shown["window"] = {**shown["window"], "closes_at": None}

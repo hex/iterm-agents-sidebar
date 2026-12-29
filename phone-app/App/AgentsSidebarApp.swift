@@ -5,12 +5,14 @@ import UIKit
 
 @main
 struct AgentsSidebarApp: App {
+    @UIApplicationDelegateAdaptor(NoticeDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var flow: PairingFlow
     private let panelNow: Double?
     private let panelPick: PanelPick?
     private let panelTray: String?
     private let panelSettings: PanelSettings?
+    private let panelWeek: PanelTaskmasterWeek?
     private let panelActions: PanelActions?
     private let panelHold: String?
 
@@ -23,11 +25,13 @@ struct AgentsSidebarApp: App {
             panelPick = capture.pick
             panelTray = capture.tray
             panelSettings = capture.settings
+            panelWeek = capture.week
             panelHold = capture.hold
-            let actions = PanelActions(panel: flow.panel)
+            let actions = PanelActions(panel: flow.panel, contexts: capture.contexts, activity: capture.activity)
             if let toast = capture.toast {
                 let outcome = CaptureRequest.toast(toast)
-                actions.show(PanelToast(id: 1, subject: "cache", action: "/compact", outcome: outcome),
+                actions.show(PanelToast(id: 1, subject: "cache", action: "/compact",
+                                        stashTarget: toast == "draft" ? PanelSessionID("s-luna") : nil, outcome: outcome),
                              retry: outcome?.kind == .notSent)
             }
             panelActions = actions
@@ -39,6 +43,7 @@ struct AgentsSidebarApp: App {
         panelPick = nil
         panelTray = nil
         panelSettings = nil
+        panelWeek = nil
         panelActions = nil
         panelHold = nil
     }
@@ -46,6 +51,16 @@ struct AgentsSidebarApp: App {
     var body: some Scene {
         WindowGroup {
             screen
+                #if DEBUG && targetEnvironment(simulator)
+                .overlay(alignment: .topLeading) {
+                    if ProcessInfo.processInfo.arguments.contains("-panelStops") {
+                        PanelAccessibilityProbe().frame(width: 1, height: 1)
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { ReachProbe.write(as: "app") }
+                }
+                #endif
                 .background {
                     TouchActivityMonitor(onTouch: flow.touched)
                         .frame(width: 0, height: 0)
@@ -66,8 +81,9 @@ struct AgentsSidebarApp: App {
     @ViewBuilder private var screen: some View {
         switch flow.screen {
         case .panel:
-            PanelScreen(panel: flow.panel, onScanAgain: flow.scanAgain, fixedNow: panelNow, initialPick: panelPick,
-                        initialTray: panelTray, capturedSettings: panelSettings, actions: panelActions)
+            PanelScreen(panel: flow.panel, notices: flow.notices, tap: delegate.tap, onScanAgain: flow.scanAgain,
+                        fixedNow: panelNow, initialPick: panelPick, initialTray: panelTray,
+                        capturedSettings: panelSettings, capturedWeek: panelWeek, actions: panelActions)
                 .environment(\.panelHeldTile, panelHold)
         case .unlocking:
             LockFrame(snapshot: flow.panel.frame ?? flow.lockFrame) {
@@ -281,6 +297,7 @@ private struct LockScreen: View {
     let button: String
     let symbol: String
     let action: @MainActor () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var detailSize: CGFloat = 14
 
     var body: some View {
         LockFrame(snapshot: snapshot) {
@@ -295,7 +312,7 @@ private struct LockScreen: View {
                             .font(.body.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier(identifier)
-                        Text(detail).font(.system(size: 14)).foregroundStyle(.secondary)
+                        Text(detail).font(.system(size: detailSize)).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -349,7 +366,7 @@ private struct LockFrame<Slip: View>: View {
 private struct LockBackdrop: View {
     let snapshot: PanelFrame?
     @Environment(\.colorScheme) private var scheme
-    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @PanelTextScale private var textScale
 
     var body: some View {
         if let snapshot {
@@ -358,7 +375,8 @@ private struct LockBackdrop: View {
             let context = PanelContext(ink: ink, settings: snapshot.cardSettings ?? .panelDefaults, now: now)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: px(6)) {
-                    PanelListRows(frame: snapshot, buckets: PanelBuckets(snapshot, now: now), context: context)
+                    PanelListRows(frame: snapshot, buckets: PanelBuckets(snapshot, now: now), context: context,
+                                  drag: PanelCardDrag())
                 }
                 .padding(.horizontal, px(8))
                 .padding(.top, 110)
@@ -366,7 +384,7 @@ private struct LockBackdrop: View {
             .environment(\.panelScale, textScale)
             .background(ink.bg)
             .compositingGroup()
-            .blur(radius: 26 * max(1, textScale))
+            .blur(radius: 26 * textScale)
             .overlay(ink.bg.opacity(0.3))
             .clipped()
         } else {

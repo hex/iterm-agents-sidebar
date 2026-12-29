@@ -1,0 +1,7 @@
+POST /notices HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 829
+Connection: close
+
+{"certificate":"-----BEGIN CERTIFICATE-----\nMIIBaDCCAQ2gAwIBAgIUYpS4LObkNWkr0Km7dG4UZppumcswCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAwwUYWdlbnRzLXNpZGViYXIgcGhvbmUwIBcNMjYxMjIzMjMwNzI3\nWhgPMjEyNjExMjkyMzA3MjdaMB8xHTAbBgNVBAMMFGFnZW50cy1zaWRlYmFyIHBo\nb25lMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdscO3nSQ/WkutP7NeQhmNXFt\nZtxw6/2fdad5m8rPxyANdvaTXIs7X8s+aOPJ/cEiucKIu3GfBPk/zl4k7W2eKaMl\nMCMwDAYDVR0TAQH/BAIwADATBgNVHSUEDDAKBggrBgEFBQcDAjAKBggqhkjOPQQD\nAgNJADBGAiEA/2tz4d95bt2lA5gSDty8F9H2hzoQi8BqVwGX/SEXJUMCIQC+ruon\n2ix4ed7GJ027OZcXjTvhAxTOMA5yuQMLwDYK3Q==\n-----END CERTIFICATE-----","device_token":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f","environment":"sandbox","on":true,"seal_to":"BGpOHJxqv3ogjl4zddNg1ZBTxkzzQjFEIa2LMQ3JkmP2DPCqtBoGT0R7SNBAlUtgiDisqiuQee1ti8BAE6ojDNI=","topic":"org.example.agentssidebar"}

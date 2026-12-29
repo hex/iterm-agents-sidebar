@@ -16,7 +16,13 @@ struct CaptureRequest {
     let tray: String?
     /// The Mac's answer to GET /settings, which opens the settings sheet at launch.
     let settings: PanelSettings?
-    /// A toast as a request's outcome draws it: sending, accepted, declined, notSent, noAnswer or unexpected.
+    /// The Mac's answer to GET /taskmaster, which opens the taskmaster's page at launch.
+    let week: PanelTaskmasterWeek?
+    /// The breakdowns the Mac answered POST /context with, by session id.
+    let contexts: [String: PanelContextReading]
+    /// The Mac's answer to GET /activity.
+    let activity: PanelActivityWeek?
+    /// A toast as a request's outcome draws it: sending, accepted, declined, draft, notSent, noAnswer or unexpected.
     let toast: String?
     /// The destructive tile drawn held, by its title.
     let hold: String?
@@ -57,27 +63,50 @@ struct CaptureRequest {
         if let status, !["stale", "unreachable", "relocked"].contains(status) {
             fatalError("CAPTURE_STATUS is none of stale, unreachable, relocked: \(status)")
         }
-        var settings: PanelSettings?
-        if let json = environment["CAPTURE_SETTINGS"] {
-            let body = Data(json.utf8)
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
-                + "Connection: close\r\n\r\n"
-            do {
-                guard case let .answered(sheet) = PanelRequest.settings.read(try HTTPReply.parse(Data(head.utf8) + body)) else {
-                    fatalError("CAPTURE_SETTINGS is not a settings answer the app reads")
-                }
-                settings = sheet
-            } catch {
-                fatalError("CAPTURE_SETTINGS is not a reply: \(error)")
-            }
+        let settings = answer("CAPTURE_SETTINGS", to: PanelRequest.settings, in: environment)
+        let week = answer("CAPTURE_WEEK", to: PanelRequest.taskmasterWeek, in: environment)
+        let contexts = environment["CAPTURE_CONTEXT"].map(contextReadings) ?? [:]
+        let activity = environment["CAPTURE_ACTIVITY"].map { json in
+            guard let read = PanelActivityWeek(Data(json.utf8)) else { fatalError("CAPTURE_ACTIVITY is no report the app reads") }
+            return read
         }
         let toast = environment["CAPTURE_TOAST"]
         if let toast, Self.toast(toast) == nil && toast != "sending" {
             fatalError("CAPTURE_TOAST names no toast: \(toast)")
         }
         return CaptureRequest(screen: screen, frame: frame, now: environment["CAPTURE_NOW"].flatMap(Double.init),
-                              pick: pick, status: status, tray: environment["CAPTURE_TRAY"], settings: settings,
-                              toast: toast, hold: environment["CAPTURE_HOLD"])
+                              pick: pick, status: status, tray: environment["CAPTURE_TRAY"], settings: settings, week: week,
+                              contexts: contexts, activity: activity, toast: toast, hold: environment["CAPTURE_HOLD"])
+    }
+
+    /// The Mac's answer to `request` that the launch carries as JSON under `name`; nil when it carries none.
+    private static func answer<Answer>(_ name: String, to request: PanelRequest<Answer>,
+                                       in environment: [String: String]) -> Answer? {
+        guard let json = environment[name] else { return nil }
+        let body = Data(json.utf8)
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
+            + "Connection: close\r\n\r\n"
+        do {
+            guard case let .answered(answer) = request.read(try HTTPReply.parse(Data(head.utf8) + body)) else {
+                fatalError("\(name) is not an answer the app reads")
+            }
+            return answer
+        } catch {
+            fatalError("\(name) is not a reply: \(error)")
+        }
+    }
+
+    /// `{"<session id>": {"at": <epoch seconds>, "context": <the breakdown>}}`.
+    private static func contextReadings(_ json: String) -> [String: PanelContextReading] {
+        guard let read = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: [String: Any]] else {
+            fatalError("CAPTURE_CONTEXT is not an object of objects")
+        }
+        return read.mapValues { reading in
+            guard let at = reading["at"] as? Double, let context = reading["context"],
+                  let data = try? JSONSerialization.data(withJSONObject: context),
+                  let breakdown = PanelContextBreakdown(data) else { fatalError("CAPTURE_CONTEXT has no breakdown the app reads") }
+            return .read(breakdown, at: at)
+        }
     }
 
     /// The outcome a capture's toast shows, worded as a real request's result would be.
@@ -85,6 +114,9 @@ struct CaptureRequest {
         let action = "/compact"
         return switch name {
         case "accepted": PanelOutcome.of(PanelResult.answered(PanelDone()), action: action)
+        case "draft":
+            PanelOutcome.of(PanelResult<PanelDone>.refused(.draft(
+                "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)")), action: action)
         case "declined":
             PanelOutcome.of(PanelResult<PanelDone>.refused(.declined("cache is waiting on you")), action: action)
         case "notSent":

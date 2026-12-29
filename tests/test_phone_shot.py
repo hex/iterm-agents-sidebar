@@ -197,10 +197,10 @@ async def test_the_apps_shot_fixtures_are_the_macs_reply_bodies(photo_ports, mon
     assert {file.name: file.read_bytes() for file in fixtures.glob("*.json")} == bodies
 
 
-async def test_get_shot_requires_protocol_three_and_valid_query():
+async def test_get_shot_requires_protocol_five_and_valid_query():
     import phone_link
 
-    assert phone_link.PROTOCOL == 3
+    assert phone_link.PROTOCOL == 5
     assert phone_ports.SHOT_REPLY_SECONDS == 10
     name = "a" * 20 + ".jpg"
     good = f"session=w0%2Bt&photo={name}"

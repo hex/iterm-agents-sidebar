@@ -47,7 +47,7 @@ agent's group while cards are grouped by provider (the default):
 
 | Choice | What you get |
 |---|---|
-| Follow the terminals | iTerm2's own order of windows, tabs and panes. A card sits where its tab does and nothing a session does moves it, with one exception: while Lift its card first is on (see [A finish you have not seen](#a-finish-you-have-not-seen)) a card that waits on you or finished unseen is lifted to the top of its group until you answer or look. The default |
+| Follow the terminals | iTerm2's own order of windows, tabs and panes. A card sits where its tab does and nothing a session does moves it, with one exception: while Lift its card first is on (see [A finish you have not seen](#a-finish-you-have-not-seen)) a card that waits on you or finished unseen is lifted to the top of its group until you answer or look. A pane that a maximized one hides keeps its card in its place. The default |
 | By name | Alphabetical |
 | By attention | The working cards first, the longest turn at the top, under a `Working` head; then every other card (at rest, exited, or not yet heard from), the longest rest at the top and the ones without a time last, under `Idle`. While Lift its card first is on, a card that waits on you sits above every head, and the ones that finished unseen come next under a `Done` head; with it off they stay in `Working` and `Idle`. The `Idle` head counts only the cards under it that the Idle chip counts, so a finish you have not seen, an exited card and one not yet heard from sit under it uncounted. A card at rest for ten minutes is washed toward the background, and more after thirty: the sessions that slipped your mind. The heads appear only while a group holds more than one kind |
 | By hand | The order you dragged the cards into. A new session goes to the bottom of its group, and a closed one keeps its place for when it comes back |
@@ -81,9 +81,9 @@ travels with the rows under it.
 
 A search field sits above the cards and stays there while the list scrolls.
 Type into it to keep only the cards that hold every word you typed, in any
-order and any case, in a session's name, terminal title, folder path, branch,
-model or task line. A teammate's name keeps its whole card. The search covers
-plain terminals under `SESSIONS` the same way.
+order and any case, in a session's name, branch, model or task title. A
+teammate's name keeps its whole card. The search covers plain terminals under
+`SESSIONS` the same way, by their name and tab title.
 
 Under the field, one chip per state picks which cards show, from All through
 Needs you, Working and Idle to Exited.
@@ -381,8 +381,10 @@ The daemon refuses a command as it refuses `/compact`: while the session waits o
 its agent has exited, while another program is in front of the agent, and while its
 prompt is in vim NORMAL mode or holds text or phone photos you have not sent. It
 also refuses one while tmux would copy the keys to other panes, and once after an
-earlier prompt stopped short of its Enter. The card says why for a few seconds, as it does
-when the daemon answers that it did not take a command for any other reason. A
+earlier prompt stopped short of its Enter. The card says why: for text, photos or
+a prompt cut short until its state changes, with **Stash** beside it
+([A waiting card](#a-waiting-card)), and for any other reason for a few seconds, as it does
+when the daemon answers that it did not take a command. A
 command that gets no answer at all, as when the daemon has stopped, is only
 logged, and the card shows nothing.
 
@@ -443,10 +445,11 @@ off, nothing listens beyond `127.0.0.1` and Tailscale is never asked. A process 
 devices and keeps the pairings, and this row shows its state. launchd keeps the
 gateway running from login on. The install sets it up on Apple silicon Macs
 only; on another Mac this row reads that the gateway is not running.
-The iPhone and iPad app is not available yet: neither the App Store nor
-TestFlight has it.
+The iPhone and iPad app is not available yet: no public TestFlight link or App
+Store page offers it.
 On iPhone and iPad, the app follows the device's light or dark appearance
-regardless of the Mac panel's background colour.
+regardless of the Mac panel's background colour. Its text follows the device's
+text size; the cards and the settings never go under their default size.
 
 Turning it on with no device paired opens a pairing window by itself: a QR code
 with a countdown of five minutes. A gateway that starts with the setting already
@@ -466,14 +469,17 @@ Working, Idle and Exited. A checkmark marks the current choice. Choose a
 state to narrow the list. Tap the × beside its name to return to All.
 **Search sessions** has its own × to clear the words. Escape clears the
 words first, then the state when the field is empty. The bar stays above
-the keyboard, with **Settings** on the right. On iPad it sits in the sidebar.
+the keyboard, with [the taskmaster](#on-a-phone)'s hood and **Settings** on the
+right. On iPad it sits in the sidebar.
 Each device keeps its own search. Relaunching starts with an empty field and All.
 
 A paired device may ask the panel for what the app's screens offer, such as a
 card's actions and answers, a settings save, an account change, an update, and
 the History and activity readings. Uninstall and showing a path in Finder stay
 on this Mac, and so does Mobile access itself: the panel refuses a settings save from a device that names
-`phone_access` or `phone_networks`.
+`phone_access` or `phone_networks`. A device may also turn the
+[taskmaster](#on-a-phone) on and off, change how it decides, leave a folder's
+questions to you and send **Go back**.
 
 A paired device can open a terminal on a card whose session runs in a pane of
 this Mac's own tmux server, in a tab of iTerm2's tmux integration
@@ -481,13 +487,89 @@ this Mac's own tmux server, in a tab of iTerm2's tmux integration
 machine, or a session outside tmux, offers none. The gateway starts a tmux client of that
 pane's window for the device, sized to the device, so while the device holds
 the terminal open the window on the Mac takes the device's size, and it returns
-to full width when the device leaves. Each device holds at most four terminals,
-and the gateway ends a terminal the device does not open within 30 seconds. The terminal closes when
+to full width when the device leaves. A pane that shares its tab with others,
+as Claude Code beside Codex, has the whole window meanwhile (tmux calls it
+zoom): the tab on the Mac shows that pane alone, and the split comes back at its
+sizes when the device leaves, or at sizes tmux picks when a pane of the tab opened
+or closed meanwhile, or you ended the zoom yourself. The hidden pane's program runs on and its card
+stays. A pane you maximized yourself stays maximized, and tmux picks the split's sizes when
+you go to another pane of it meanwhile; for a device on another pane of that
+tab, the tab goes back to its split. When a pane opens or closes in the tab without you
+going to it, as an agent's teammate does, the device's pane has the tab to itself again
+within about a second. A device shows
+the split when you end the zoom on the Mac or in tmux, until it opens the terminal again.
+When you go to another pane of the tab on the Mac, another device opens one, or the device's own
+keys leave the pane (tmux's `C-b n`, say), the device's terminal closes and says so;
+**Open again** goes back to its own pane. It closes in the same way when a tab opens or moves in front of
+the pane's own, since tmux then shows the device another tab. The gateway looks once a second, so
+what you type on the device in about the last second before its terminal closes can reach the other
+pane, also when the pane ended with its tab and tmux went to the next one. iTerm2 can show you the
+hidden pane without telling tmux: then the device keeps its terminal and its keys go on to its own
+pane. When the device leaves, the pane that was active before is active again, unless you picked
+another one. The split's sizes can change when you move the device's pane to another tab meanwhile,
+or go to another pane and back within that second. Each device holds at most four terminals,
+and the gateway ends a terminal the device does not open within 30 seconds, or sooner when a fifth needs
+its place. The terminal closes when
 its pane ends (the gateway looks for the pane every second), when the device
 leaves, and on that device's **Forget**, a suspension, **Reset**, turning mobile
 access off or the gateway stopping; another device's **Forget** leaves it open. Closing it
-ends only the device's tmux client and the tmux session the gateway made for it,
-never the pane or the tmux server. A device that stops answering, off the network
+ends only the device's tmux client, never the pane or the tmux server. The
+tmux session the gateway made for the device, `phone-` and 12 characters in
+`tmux ls` and marked with the session option `@agents-sidebar-phone`, goes with it, unless iTerm2 shows that session's windows through
+`tmux -CC`: tmux would then tell iTerm2 that the windows closed, and their tabs
+would go. The gateway keeps the session for the next terminal instead, and
+removes it within about 5 seconds once iTerm2 shows none of its windows, because
+it detached or you ended the pane's own session. Until then, programs of a
+session you ended with `kill-session` still run.
+
+While the gateway keeps such a session:
+
+- Leave it alone. Ending it yourself closes those tabs in iTerm2, and so does
+  `kill-session -a`.
+- Name your session when you attach (`tmux attach -t main`). A plain
+  `tmux attach` prefers a session without a client, so it can open the kept one. It can
+  also open the session of that group the gateway attached to for a moment, rather than
+  the one you used last.
+- tmux runs your `client-attached` and `client-session-changed` hooks for the device's
+  terminal, and those and `client-detached`, at times more than once, for a moment's attach the
+  gateway makes to your own session, which runs `client-active` too. The device's own session
+  has a `client-detached` hook of the gateway's, which gives the split back, so yours does not
+  run as the device leaves. It runs `alert-bell`, `alert-activity` and `alert-silence` once for each session
+  with the window.
+- That moment's attach can give the window iTerm2 shows the size of another client of that
+  tmux group: an ordinary `tmux attach`, or a second iTerm2 window, on your session or on
+  another session of the group. Pick the tab again in iTerm2 to get its size back.
+- tmux keeps a session's last use in whole seconds. When you used two of your sessions in
+  that group in the same second, the pane can go on naming the other one.
+
+The gateway keeps no session, so the tabs in iTerm2 go as the device's terminal closes, in
+three cases. When one of the first two starts while the gateway keeps a session, the tabs go
+within about 5 seconds. Detach iTerm2 within those seconds after turning on `keep-last` or
+`keep-group`, and tmux ends your session; the gateway then removes the kept one, and the
+programs in their windows end.
+
+- `detach-on-destroy` is not `on`, or `destroy-unattached` is `keep-last` or `keep-group`,
+  for your session, set on it or, when it has none of its own, on the whole server. tmux would move you onto a kept session, or end your
+  own beside it. The device's session has that effect while its terminal is open. With
+  `keep-last` or `keep-group`, your session ends when you detach from it then, and its
+  programs end when the terminal closes. With `detach-on-destroy off`, ending your session
+  then moves iTerm2 onto the device's. That one ends, with its programs, after the terminal
+  closes and iTerm2 leaves.
+- A session of yours outside the pane's tmux group shows one of its windows too
+  (`link-window`). A kept session would go on running the programs of a session you ended.
+- tmux takes over a second to answer as the device's terminal opens, so the gateway cannot
+  tell whether keeping is safe.
+
+If iTerm2 attaches at the instant the gateway removes a session, its tabs can still close.
+
+A gateway that stops leaves a kept session behind, and the session of a terminal it ends then
+when tmux takes over a second to answer. A crashed one leaves the session of every open terminal
+but one it opened while tmux took over a second to answer, or beside a setting that rules out
+keeping one. The gateway looks at them again only when the next
+terminal on that tmux server closes. Until then, a session you end keeps its programs
+running in the one left behind, and tmux can name a crashed one's session in your panes.
+
+A device that stops answering, off the network
 or asleep, loses its terminal within 35 seconds, and the window returns to full
 width. The
 gateway runs the tmux at `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`
@@ -505,15 +587,22 @@ in its tray; a card without one says "No terminal: this session does not run
 in a pane of this Mac's tmux." The terminal view shows the pane at the phone's
 size and sends the new size whenever the view changes, as when the keyboard
 comes up or the phone turns. Above the keyboard sit a key bar in two rows (Esc, ^C, Tab,
-Shift-Tab and **next window**, then the four arrows and Enter) and a composer, a text
+Shift-Tab and **next**, then the four arrows and Enter) and a composer, a text
 field where autocorrect and dictation work. **Send** types its whole text into
 the pane at once, then Enter. Text of more than one line goes to tmux as one
 bracketed paste. A program that asked for bracketed paste gets the lines as
 one input, with the Enter after it. For a program that did not, tmux takes the
-paste's brackets away, so the program reads each line break as Enter. **Next window** sends
-`C-b n`, tmux's default prefix and `next-window`; the app cannot read the
-server's prefix, so on a server with another one it types those two bytes into
-the pane. While the terminal opens, or once it has ended, the key bar and
+paste's brackets away, so the program reads each line break as Enter.
+
+**Next** closes this terminal and opens the next session's: Claude Code, then the
+Codex beside it, then the next tab's, and from the last one to the first. The order
+is the Mac's list as it stood when you opened the first terminal; sessions
+that came since are at the end. The name at the top, the state beside it and the camera
+are always those of the session on screen, and text you did not send waits with its session until
+you tap **Done**. Next also works while a terminal opens or once it has ended, but not when
+no other session has a terminal.
+
+While the terminal opens, or once it has ended, the other keys and
 **Send** are off and the composer keeps its text. Leaving the view, locking
 the phone or switching apps closes the terminal at once, so the window on the
 Mac returns to full width right away. When the terminal ends, the view keeps
@@ -525,12 +614,15 @@ The row says what stands in the way:
 | The row says | What it means |
 |---|---|
 | `The last reading of the networks failed. Reading again every 10 seconds.` | The gateway's last reading of Tailscale and the local network failed outright, and the error shows under the line; every address's ports close, the paired devices stay listed, and it reads again every 10 seconds. A first reading shows no line while it runs. A local network read that fails reads as no local network instead, so only that address's ports close |
-| `No device can reach this Mac.` | No network you turned on is here and Tailscale gives no address; the line of each way in says why it gives none. Nothing suspends: the paired devices stay listed with **Forget**, and you can still Allow or Deny a device that asked to pair. A pairing window no device has used closes, and **Pair a device** comes back once an address listens |
+| `No device can reach this Mac.` | No network you turned on is here and Tailscale gives no address; the line of each way in says why it gives none. Nothing suspends: the paired devices stay listed with **Forget**, and you can still Allow or Deny a device that asked to pair. A pairing window no device has used closes, and **Pair another device** comes back once an address listens |
 | `Port 47821 at <address> is held by another process.` | Another process holds 47821 at that address, and no other address listens; it tries the bind again every 10 seconds, and the paired devices stay listed meanwhile |
 | `Port 47821 at <address> could not be bound.` | Binding 47821 at that address failed for another reason, which the row gives in the system's words, and no other address listens; it tries again every 10 seconds |
 | `This Mac's pairing identity is unreadable.` | The key or certificate is missing, damaged or has the wrong permissions, or reading it failed, as the line under it says, and nothing listens. The gateway reads it again at every turn on and every start, so turning the setting off and on picks up permissions you fixed by hand; a missing or damaged key or certificate needs **Reset this Mac's identity…** |
 | `The pairing records cannot be read.` | The gateway could not open `phones.json` or `phones.lock` in `~/.config/agents-sidebar`, for the reason shown; it reads a records file again every 10 seconds, and a lock file at the next turn on |
 | `Another panel holds mobile access.` | Another process holds `phones.lock` in `~/.config/agents-sidebar`; turn the setting off and on once it has gone |
+| `The last notification could not be sent.` | Apple's push service refused the last [notification](#answering-from-a-notification) or did not answer, or this Mac could not send it, for the reason under the line; the line goes once one gets through |
+| `No notifications to your devices: this Mac has no push key.` | A device has Answer from notifications on, and `~/.config/agents-sidebar/push` holds no key; run `./install-push-key.sh` |
+| `No notifications to your devices: agents-push is not installed.` | A device has Answer from notifications on, and the program that sends them is missing; run `./install.sh` again, which needs `swiftc` |
 | `The phone gateway is not running.` | The panel cannot reach the phone gateway, so it serves no device; the row comes back by itself when the gateway starts |
 | `The phone gateway and the panel are of different versions.` | The two do not speak the same protocol, and the panel refuses every device's request until they do |
 | `Another panel serves mobile devices.` | A second panel is running and holds the link to the phone gateway; this one serves no device. It tries to take the link over every second, and once the other panel exits it serves devices and the line clears by itself. If the takeover fails, `daemon.log` says why |
@@ -716,17 +808,102 @@ veil of the list's background colour.
 You cannot tap the cards or read them with VoiceOver. The app keeps
 that snapshot in memory only. Before it has a list, it shows grey shapes.
 
-**Acting from the phone.** Tap a card to open its tray. On iPhone the sheet
-fits the message up to full height, then scrolls above the action bar. On
-iPad the same view opens in the right column. Use the up and down arrows
-to step through cards in list order with your search and filter applied.
+**Acting from the phone.** You can answer a question on the list card or
+in its tray. On the list, choose an answer under the session or teammate
+that asked. The tray stays closed and the iPad's right column stays on
+the session you were reading. If the Mac refuses the answer, a note on
+the list says why.
+
+While you touch or scroll the list and for one second after you lift
+your last finger, the list waits to show the newest update. You still
+see your own taps right away. For 700 milliseconds after a card appears
+or moves in the list, tapping an answer, a checkbox, a command, **Dismiss** or
+**Restore** on it does nothing.
+Scrolling alone doesn’t restart that wait. Tray answers stay available.
+
+If unsent text in Claude Code blocks an answer, Reply, command or keys,
+the note offers **Stash** on the list or in the sheet. Tap **Stash** to
+put the draft aside with Ctrl+S. The phone sends nothing else. Tap your
+answer or action again when you're ready. Your draft comes back after
+your next message. The sheet leaves the terminal closed. You can still
+tap **Open terminal** where available.
+
+The list shows answer rows for Claude Code and Codex. Tap anywhere else
+on the card to open its tray, including a subagent's line or an option you can
+only read. A teammate's line, or what it asks, opens the teammate's own tray.
+For omp, open the tray to see the options and answer in the pane on the Mac.
+A session on [another machine](#sessions-on-another-machine) that takes no key
+from the Mac says `Answer in the pane:` and why instead.
+
+A waiting card counts the time in its pill, such as `Waiting 4m`. When the
+session gave a reason for the command it wants to run, the card shows it above
+the command. A turn that stopped on an error leaves `Turn failed:` and the error
+in red on the card, and a Codex job that failed has a red cross and `failed`.
+
+A resting Claude Code card shows up to three of its
+[project's commands](#project-commands), and **+N** opens the whole list with a
+field to filter it. A tap types the command into the session and sends it.
+
+A card also counts what its session has going on one quiet line, such as
+`3 open · 2 running · 1 scheduled`: tasks, commands and prompts. A session that
+uses more CPU, memory or disk than the limits set under Rows gets an orange
+`CPU`, `Mem` or `Disk` beside its facts. The tray
+has a row for each of these, and a tap opens a page with the list: the open
+tasks, the commands with a button to copy each, and each scheduled prompt with
+its time. **Task list** and **Background shells** on the On a card page turn the
+first two off. A **Cache** row says when the prompt cache has gone cold and how many
+tokens the next prompt sends again.
+A session on another machine shows that machine's name, a card in a worktree
+says `worktree of` and the session it came from, and each of two linked cards says
+`linked with` and the other's name.
+
+The end of the task's line has the port the card's sessions listen on, such as
+`:5173`, and `+2` for two more. A mark after the name says Remote Control is on.
+A card that has rested for 10 minutes fades a little, and more after 30, while the
+order is By attention. A report older than 5 minutes starts with `Last:`.
+When a session asks something new, the list scrolls to its card.
+
+**Order by hand.** Hold a card, then drag it onto another in the same section. It
+takes that card's place, and **Order** changes to By hand on the Mac too. While
+the panel groups cards by provider, it goes only onto a card of the same agent. As on the
+Mac, dragging one of two linked cards unties them, and a worktree's card stays with
+its main checkout's. The cards that wait for you stay in the order they asked, longest
+wait first, and a card that finished unseen does not drag while Lift its card
+first is on.
+
+More than three finished subagents fold into one line with their count. Tap a
+teammate's line to open a tray of its own, with its question and the actions
+its session takes.
+
+A line at the top of the list says when something on the Mac needs you: low free
+disk space, a machine that is not connected, or an account that needs a login.
+Tap it for the page behind it: the sessions that wrote the most, each of which
+opens its tray, the machines, or Limits. A card in a [link](#linking-two-sessions) shows the link's line, as
+on the Mac.
+
+While the Mac offers to reopen
+[the windows iTerm2 closed](#restoring-the-windows-iterm2-closed), the offer
+sits at the top of the list, under the limits, with **Dismiss** and
+**Restore**. The windows open on the Mac, and Dismiss forgets them.
+
+VoiceOver reads the card and its subagents' lines as one button that opens the
+tray. Each answer, checkbox and teammate's line has its own button, and a
+teammate that waits also has an action on the card that opens its tray. While
+an answer goes to the Mac, even after you tap **Retry**, the list and tray wait for the
+result before you can answer that session again.
+
+On iPhone the sheet grows to fit the message. Once it fills the screen,
+you can scroll the message while the actions stay in place. On iPad the
+tray opens beside the list.
+Use the up and down arrows to step through cards in list order with your
+search and filter applied.
 Each arrow dims at its end of the list. Tap the × to close.
 
 Under the session name, the tray shows the branch, model and context use
 that the Mac reports, even if the card hides the branch or model. The task
 title heads the message, followed by the last report, its age and progress
 when available. When the session asks a question, the question takes the
-title's place under a line such as “Waiting · Claude asks”.
+title's place under a line such as “Waiting 4m · Claude asks”.
 
 - Tap an answer under the question. Each row starts with the key the agent's
   prompt takes for it. A multi-select has boxes to tick. A tap
@@ -738,16 +915,23 @@ title's place under a line such as “Waiting · Claude asks”.
   lone question or a set's Submit answers; a permission prompt's Yes or No, a
   step inside a set and an answer the Mac refuses leave it open.
 - In the bottom bar, **Show on the Mac** brings the pane forward in iTerm2.
-  For an exited agent, **Resume** takes its place and Show moves to **More**.
+  For an exited agent the Mac can resume, **Resume** takes its place and Show
+  moves to **More**.
   **Open terminal**, **Camera** and **Send photo** appear where available.
 - Tap **Reply** on the right to write a message across one or more lines.
   The up arrow turns orange when you enter text. It sends the text followed
   by Enter. The composer closes when the Mac accepts it. A refusal leaves
-  the text in place and shows the reason. If a draft blocks the reply and
-  the session has a tmux pane, the terminal opens over the composer.
+  the text in place and shows the reason. If a draft blocks the reply,
+  you can tap **Stash** without leaving the composer.
   Reply is disabled for blocked and exited agents.
 - Under **Ports**, **Open** opens a listener in the Mac's browser. Hold
-  **Stop** to stop its process.
+  **Stop** to stop its process. Each says its program and how long it has run. A
+  globe with `all interfaces` or an address marks one that other machines can reach.
+- **Details** opens a page with what the card leaves out: the session's own name
+  where the card shows another, model, effort, cost, lines changed, time since the
+  start, how long it has been idle, how many subagents run, prompt cache, whether the conversation is past 200k tokens, branch,
+  tab title and session colour, what fills the context window, and the project's
+  commits per day over twelve weeks while Commit heatmap is on under Experimental.
 
 Tap **More** (…) for the rest of the session's actions.
 
@@ -757,8 +941,12 @@ Tap **More** (…) for the rest of the session's actions.
   leaves it out while the card cannot link, for example when Link cards is off
   in Settings.
 - Context reads what fills a Claude Code session's context window and shows
-  the total and each category in the message.
+  the total and each category in the message. A session on another machine
+  doesn't have it.
 - `/compact` for Claude Code, Codex and omp, and `/rotate` for Claude Code.
+- The commands the session's project defines, each with its description. Past six,
+  **Commands** opens them as a list. The Project commands setting decides whether
+  they show here, on the card, in both places or nowhere, as on the Mac.
 - **/clear…** for Claude Code and omp, and **Close session…**. Each opens
   a dialog naming the action and session. Confirm to send it or cancel
   to leave the session alone.
@@ -785,25 +973,39 @@ Mac takes them, and leave one only when they fail:
 | `Rebuild may have happened: The Mac did not reply before the connection deadline.` | No answer came that says what happened. Look at the Mac before you send it again |
 | `Close may have happened: phone access changed on the Mac.` | Mobile access changed on the Mac while the request was out, for example a Forget or a turn off. The Mac answers alike before and after the request starts, so look at the Mac first |
 
-A note other than an accepted one stays 12 seconds; tap a finished note to dismiss it.
+A note that offers **Stash** stays until you tap **Stash** or dismiss it.
+Other notes for refused or unconfirmed requests stay 12 seconds.
+Tap a finished note to dismiss it.
 At most three show at once, the newest last.
 
-The gear at the foot of the card list opens Settings. It shows every row of
-the panel's settings sheet except Mobile access and Uninstall. The Mac saves
-each change as you make it. The rows sit under a pinned card
-that redraws as you change what a card shows. When the phone
-cannot read the Mac's settings, the sheet says so and offers Read them again, and
-it lists any setting this Mac's release does not have as one the phone cannot read.
-Above the settings, Offers holds the update to a newer release and the
+The gear at the foot of the card list opens Settings. Its first page lists the
+topics of the panel's settings sheet except Mobile access and
+Uninstall: Alerts, When a session waits for you, When one finishes,
+[Taskmaster](#on-a-phone), Look, On a card, Rows and Experimental. Each shows some of its current values, and a
+tap opens a page with its rows. The Mac saves each change as you make it. Tap anywhere on a
+switch's row to turn it. To set a number,
+drag the knob along its rail; Text size has − and +. The On a card page pins a card that redraws as you
+change what a card shows. Sound and Notification on the two When pages need Play
+sounds and Show macOS notifications on the Alerts page, and while one of those is
+off the page says so.
+[Answer from notifications](#answering-from-a-notification), on the first page, is
+the one setting the device keeps for itself. When the phone
+cannot read the Mac's settings, the page says so and offers Read them again, and
+the first page lists any setting of this Mac the phone cannot read.
+At the top, Offers holds the update to a newer release and the
 statusline and tab status offers from the panel's foot, each while the Mac
 offers it. Hold **Update** to install the release the panel found.
 Install sets up the statusline bridge, and Remove iTerm2 hooks hands the
-tab status to the panel. Not now declines an offer, as the foot's does. Under On the Mac, History lists
+tab status to the panel. Not now declines an offer, as the foot's does. The last three rows open pages too. History lists
 the conversations written to lately that have no card, and a tap opens one again
-in a new tab on the Mac; Activity shows the Mac's last seven days and each
-project's sessions. Under The panel, Rebuild the panel registers it again, so
+in a new tab on the Mac; Activity shows a bar for each of the Mac's last seven days, how
+the tokens split between Claude and Codex, and what each project did: its sessions,
+commits, lines and pull requests. Tap a day to see that day alone, and tap it again
+for the week. **Uncached** and **+ cache**
+choose whether cache reads count, on the Mac's panel too. The panel says which
+release the Mac runs. There, Rebuild the panel registers it again, so
 iTerm2 draws it anew in every window, and two more rows open the repository and
-its releases on the Mac.
+its releases on the Mac, unless you cloned the checkout from outside GitHub.
 
 Tap the limits card at the top of the list for Limits. While a stored account is
 active, each other account that needs no login offers **Switch to**.
@@ -812,18 +1014,23 @@ nickname, and an empty one goes back to its own name. While Claude Code uses a
 login no stored account holds, Add stores it. Read every account now reads each
 account's figures again.
 
-Uninstall, Mobile access, **Restore** and **Dismiss** for the windows iTerm2
-closed, running a project command from a card's chips or menu, the **Disk** chip
-with its list, the low-disk warning, **Auto-switch**, dragging cards into order,
-and Activity's **Uncached** and **+ cache** toggle stay on the Mac, with no
-control in the app. The app's Settings still has Disk heavy at and Low disk
-under, which set the two limits for the Mac's panel.
+With two or more stored accounts, **Auto-switch** sits above them. Under it are
+the switch the Mac expects next and why, the last one it made, and any model
+whose limit is full on every account. With no stored account, the page shows
+Claude's limits as the Mac's sessions last read them.
+
+**Context** in a tray draws what fills the session's context window as one bar and
+lists it, with how long ago the Mac read it. Tap a
+category with an arrow for its largest items. A list of its own holds what
+Claude Code loads only on use, which does not count toward the window.
+
+Uninstall and Mobile access stay on the Mac, with no control in the app.
 
 **A photo from the phone.** A paired device can send a photo to a Claude Code
 session on this Mac. **Send photo** in a card's tray, and the camera beside the
-terminal's composer, open **Take Photo** (on a device with a camera) and
-**Choose Photo**, under a **Full size** switch that is off each time the menu
-opens. The phone draws the photo again, turned upright, and encodes it as a
+terminal's composer, open a menu with a **Message (optional)** field and a
+**Full size** switch, empty and off each time the menu opens, then **Take
+Photo** (on a device with a camera) and **Choose Photo**. The phone draws the photo again, turned upright, and encodes it as a
 JPEG with no metadata but its colour profile, so its location stays on the
 phone. With Full size off, it encodes at quality 0.5 and shortens the long
 side step by step from 2576 pixels down to 1024 until the photo fits in
@@ -831,18 +1038,60 @@ side step by step from 2576 pixels down to 1024 until the photo fits in
 turn on Full size. With Full size on, the long side stays at most 2576 pixels
 and the phone lowers the quality step by step from 0.8 to 0.5 to fit in
 3 MiB, and past that says the photo is too large to send. The toast counts
-what has gone (`sending photo 40%`), then reads `photo typed; add your words
-and send`; the terminal shows the same words above its keys. The tray offers
+what has gone (`sending photo 40%`), then says what the Mac did: `Photo sent`,
+`Photo held; it sends when Claude's turn ends`, or `Photo typed, not sent:
+<reason>`. The terminal shows the same words above its keys. The tray offers
 Send photo only where the Mac would type it, but the Mac reads the session
 again before it types, and its refusal is the one the toast shows. The gateway
 keeps the photo in
 `~/Library/Application Support/agents-sidebar/phone-photos`. For a photo of at
 most 256 KiB the daemon types `@"<path>"` and a space into the session's
-prompt, and Claude Code reads the image when you send the prompt. For a larger
+prompt, and Claude Code reads the image when it submits the prompt. For a larger
 photo it pastes the path alone, as one bracketed paste, and Claude Code shows
-the image as `[Image #1]` as soon as it arrives. Neither presses Enter: tap
-**Reply** on the phone, or add your words and send the prompt at the Mac, or in
-the card's terminal when the session runs in the Mac's tmux. While the prompt
+the image as `[Image #1]` as soon as it arrives.
+
+Then the Mac sends the prompt. With the session idle, it waits up to 5 seconds
+for the session's plugin to report that the prompt holds the phone's photos and
+nothing else, types the message after them and presses Ctrl+X Enter, Claude
+Code's queued submit, which the plugin lets through only when the prompt holds
+those photos and the message alone. While Claude works or waits on you, the
+photo stays out of the prompt, so your answers to Claude still go in, and the
+card, on the Mac and on the phone, reads `Phone photo sends when the turn
+ends`. If a new turn starts in the few seconds between the Mac typing the
+photos and its Enter, they stay in the prompt until that turn ends, and the Mac
+holds answers meanwhile as it does for any unsent text. A turn that has gone quiet for over 5 minutes with no tool running
+counts as working. A photo sent meanwhile joins the waiting one, its message
+after the first. Once the session is idle, the Mac waits up to 5 seconds for
+the plugin's report on the prompt. An empty prompt gets the waiting photos, in
+the order they came, then the message, and the Mac sends them as above. When
+the prompt holds text typed at the Mac, or a photo or shot put in without a
+send, the Mac types the waiting photos after it, presses no Enter, and the card
+reads `Phone photo not sent: <reason>` for 10 minutes, such as `the prompt
+already held photos that were not sent`. If a new turn starts while the Mac
+types them, the photos it has not typed yet stay out of the prompt; if it has
+typed none, it waits for that turn to end and looks at the prompt again. The session ending or starting a new
+conversation, and any change to phone access (forgetting any paired device, a
+suspension, Reset, Mobile access off) end the wait with the same line, and the
+Mac types none of the waiting photos. The wait lives in the panel's memory: a
+panel restart forgets it, with no line, and types nothing. A photo the Mac never
+typed stays in the photo folder until the 7-day sweep.
+The message takes up to 500 characters and 2,000 bytes, with no control
+character and no `/` at its start, which Claude Code would read as a command;
+the photo buttons dim until it fits. The Mac does not send, and the toast says
+why, when the prompt holds text typed at the Mac (`the prompt holds text typed
+at the Mac`), when it already holds a photo or shot put in without a send (`the
+prompt already held photos that were not sent`; the photo goes in after it,
+unsent, though a shot sent from another phone a moment before can still go out
+with it, since the Mac learns of a shot only from the plugin's report), when the session's plugin is not running or does not check
+prompts (`the Mac could not check the prompt`), and when a running plugin never
+reports the photo (`the Mac did not find the photo in the prompt within 5 s`).
+An app with this change needs a Mac with it: an older Mac refuses its photos,
+so update the Mac first. An app from before it still gets its photo typed with
+no Enter.
+
+A photo the Mac did not send stays in the prompt: tap **Reply** on the phone,
+or finish the prompt at the Mac, or in the card's terminal when the session
+runs in the Mac's tmux. While the prompt
 holds phone photos and nothing else, the Mac types the reply after them and
 presses Ctrl+X Enter, Claude Code's queued submit. The session's plugin lets
 Claude Code send the prompt only when it holds those photos and the reply
@@ -868,7 +1117,8 @@ side, one at a time per device, and refuses a photo, in the words the note shows
 
 - a Codex or omp session, since no one has measured what `@` does there, or a
   session on another machine, which cannot read a file on this Mac
-- a session waiting on you, exited, or with another program in front, one
+- a session waiting on you (**Send photo** waits for the turn's end instead),
+  exited, or with another program in front, one
   whose process is no longer Claude Code, or one whose terminal the Mac could
   not read right before it types
 - a session in tmux with `synchronize-panes` on, which would copy the path to
@@ -893,10 +1143,12 @@ the stroke within 10 seconds, the note says the Mac's panel did not answer in
 time: look at the pane, since the path may be in the prompt. The Mac then
 keeps the photo until the 7-day sweep.
 
-If you submit a photo while Claude works, Claude Code queues the prompt.
-If Claude calls no more tools, the photo goes in a turn of its own when
-the running turn ends. Otherwise Claude gets the text without the photo
-at the next tool call. The gateway deletes the photo 7 days after it
+**Send photo** never submits while Claude works. If you submit a photo
+yourself while Claude works, Claude Code queues the prompt. If Claude calls
+no more tools, the photo goes in a turn of its own when the running turn
+ends. Otherwise Claude gets the text without the photo at the next tool
+call. A turn that starts in the moment before the Mac's Ctrl+X Enter reaches
+the pane turns that Enter into such a queued submit. The gateway deletes the photo 7 days after it
 arrived. An image Claude received stays in the transcript after that.
 
 **[The camera](superpowers/specs/2026-12-10-phone-camera-loop-design.md).** Tap **Camera** in a local Claude Code card's tray to take a
@@ -909,8 +1161,8 @@ photo. **Draw** adds orange strokes. Tap **Text**, tap where the words
 go, type and tap **Done**. In **Text**, drag the words to move them or
 tap them to edit them. **Cancel** drops the edit. In **Draw**, a drag
 over the words draws a stroke unless you already have 12 text items.
-Then it moves the words. The camera warns at its other limits: up to 80
-characters and 3 lines in a text item, up to 200 strokes, and a stroke of
+Then it moves the words. **Draw** dims at 200 strokes. The camera warns at its
+other limits: up to 80 characters and 3 lines in a text item, and a stroke of
 more than 2,000 points thinned to 2,000. **Undo** removes the last stroke or text you
 added. **Retake** drops the shot.
 
@@ -990,6 +1242,74 @@ live view. Swipe the answer down to
 dismiss it. The camera keeps the last 8 shots, including dismissed ones.
 The oldest goes first. Closing the camera clears its shots from the screen.
 Look in the terminal for an answer that comes later.
+
+### Answering from a notification
+
+When a session waits for an answer while you are away from the Mac, your phone gets a
+notification with the question and its answers as buttons. Tap one, and the
+Mac types it. The app stays closed.
+
+Away means you locked the Mac, or nobody has touched its keyboard, mouse or trackpad for
+2 minutes. A question still open when you leave goes out then.
+
+When [the taskmaster](#taskmaster) leaves a question to you, the notification comes once more, in place of
+the first: "Left to you: The model was 74% sure, below 80%." with the question under it. The
+phone gets at most 200 characters of the reason. None comes when you turned the taskmaster off or left the folder to yourself. None comes either
+once the taskmaster has typed a key that brought no answer: the key may still land, so answer that one in the session's terminal.
+
+A turn that finishes while you are away sends a notification too, as long as
+**Show macOS notifications** under Alerts and **Notification** under When one
+finishes are on in the Mac's settings. Only turns that end after the Mac's
+keyboard, mouse or trackpad was last touched count. A tap opens the session's
+card. It has no buttons. With the app open, a notification shows as a banner,
+unless its session's tray or terminal is the one on the screen. Update the Mac before the app: one of them older than
+the other shows every notification as "A session needs you", with no buttons.
+
+To set it up:
+
+1. In your Apple developer account, make a key for the Apple Push Notifications
+   service, limited to the app's bundle id: a production key for a TestFlight
+   build, a sandbox key for one you run from Xcode.
+2. On the Mac, run `./install-push-key.sh production AuthKey_<key id>.p8` from
+   the checkout, or `sandbox` for that key. It reads your team id from
+   `phone-app/Local.xcconfig`, or takes it as `--team <team id>`. Keep the
+   original file, because Apple lets you download a key once and uninstall deletes the copy.
+3. On the phone, open Settings and turn on **Answer from notifications**. iOS
+   asks for permission. If the Mac cannot send, the switch stays off and says why.
+
+| The session asks | Buttons |
+|---|---|
+| A permission | Yes and No |
+| One question with up to four options | Each option |
+| More than four options, more than one pick, or a set of questions | None |
+| An omp session, or a pane that takes no keys from the panel | None |
+
+Without buttons, a tap on the notification opens the session's card. A long
+question ends in an ellipsis.
+
+On a locked phone, a button asks for Face ID or the passcode first. On an
+unlocked one it asks for nothing, so anyone holding it can answer. That
+answer is all the phone can send this way: everything else still needs the
+unlocked app.
+
+The answer goes from the phone to the Mac, over the networks turned on here or
+over Tailscale. Away from both, the notification arrives and the answer does
+not. When an answer does not go through, or may not have, a second
+notification says so. The Mac takes one answer for each notification, and
+refuses a button whose question has changed or gone. Opening the app removes
+the notifications of questions that no longer stand and of finished turns you
+have seen.
+
+Apple's push service carries the notification. Apple can read the device, the app, the
+time, the size, the words "A session needs you" and a code that is the same for
+each notification of one session. The Mac seals the session's name, the question
+and the answers, and only your phone can open them. iOS's Show
+Previews setting decides whether a locked phone shows them. While the phone is
+offline, Apple keeps the newest notification alone, for up to 12 hours.
+
+**Forget** and **Reset** end a device's notifications too. Turning Mobile
+access off stops them until you turn it on again. A phone that scans another Mac's
+code stays registered at the first Mac until that Mac forgets it.
 
 ## Sessions on another machine
 
@@ -1085,7 +1405,7 @@ over a plain `ssh host`, with no agent state and no `tmux -CC`, adds no chip.
 ## Card style
 
 The settings sheet has cards for Alerts, When a session waits for you,
-When one finishes, Look, On a card, Rows, Experimental and Repository.
+When one finishes, Taskmaster, Look, On a card, Rows, Experimental and Repository.
 On a card starts folded and remembers whether you open it. Settings > Rows >
 Show the foot's offers again restores both dismissed offers; the button
 appears only while at least one offer stays dismissed.
@@ -1124,14 +1444,13 @@ Card anatomy chooses which title leads a full-width agent card:
 Task first shows a top line, the state pill, up to two lines of task title,
 the question when waiting, the facts, and the reported percent and activity,
 leaving the activity out when it repeats the pill's word. Over a task title
-the top line names the session, then its folder when that is another word;
-over the session's own name it shows only a folder that differs, and stays
-empty at its height when the folder is the name. A title longer than two
+the top line names the session; over the session's own name it stays empty at
+its height. A title longer than two
 lines fades out where its second line ends and goes round to the rest, as a
 long name does. The fade goes when the title starts to move and comes back
 with the second line, so a line passing its place keeps its end.
 Working and waiting cards also show `Updated 10 s ago`, using the newer of
-the state change and task report. The top line's tooltip holds the path and
+the state change and task report. The top line's tooltip holds the
 session name, and on a worktree card what the fork means first.
 An empty or finished task falls back to the name omp gave the conversation,
 then the session name, and a Codex card leads with the name Codex gave it;
@@ -1148,7 +1467,7 @@ pill how long the turn has run. The provider tag and the corner mark name the
 agent. The branch, model and tab title chips name what they show, as in `On
 branch main`, and the effort letter names the reasoning effort. The worktree
 fork says its repository's card sits above, and the tasks head repeats its
-counts. Under Name first the session name adds its path.
+counts.
 
 ## Which agent a card runs
 
@@ -1294,7 +1613,7 @@ One already fully in view stays put.
 A waiting card says what it waits on, under the title: the first question of an
 AskUserQuestion (three lines at most, with "+1 more" when it asked several), or
 the tool a permission prompt is for and the first line of what it would run,
-up to 200 characters, wrapped to three lines at most across the card, under the reason the agent gave for it when it gave one (Codex's escalation
+ending in `…` when more follow, up to 200 characters, wrapped to three lines at most across the card, under the reason the agent gave for it when it gave one (Codex's escalation
 reason, Claude's command description). The line goes when the prompt is answered. An omp card shows its
 question, or the tool and the command, the same way, through omp's extension,
 but no buttons under them: omp draws its own prompts, so you answer in omp.
@@ -1341,12 +1660,14 @@ with its own Submit answers step. The card can't see boxes you tick in the
 terminal, and its numbers would flip them, so tick in one place. A Codex card
 shows these options without boxes; answer it in the terminal. Under Name first, a
 card that asks drops its task line, model line and folds, so its height barely
-moves; under Task first only the folds go. They come back once you answer.
+moves; under Task first only the folds go. They come back once you answer. The
+`Taskmaster answered 2` line stays.
 
 After a click, the card's buttons stay greyed until the daemon answers it, so a
 second click does nothing, and a set shows its next step only once the keys of
 this one are in the pane. When the daemon types nothing for a click, the card
-says why under it for four seconds: `not answered:` and the reason, such as
+shows `not answered:` and the reason for four seconds unless it offers Stash.
+For example, the card may say
 `another question stands now`, and its buttons come back on the step you
 clicked. When the question was already answered from a card, the phone's or
 another panel's, the card stays spent. When another card moved a set on, the
@@ -1388,10 +1709,10 @@ daemon types a tab in a reply to Claude Code as a space and a carriage return
 as a line break, so the reply goes in whole as one prompt. With no answer
 within 3 seconds of the Enter the daemon calls the prompt unanswered: it may
 have gone in, so look at the pane. For 35 seconds after the daemon began
-typing a reply or the camera's Send that the plugin refused or left
+typing a reply, a phone photo that sends itself or the camera's Send that the plugin refused or left
 unanswered, each Ctrl+X Enter of yours in that session goes back to the
 prompt too, unless the plugin let the panel's prompt in, and only until the
-panel begins its next reply or the camera's Send into that session that waits
+panel begins its next reply, photo or camera's Send into that session that waits
 for the plugin; press Enter instead.
 The plugin says it checks prompts only
 while Ctrl+X Enter reaches the queued submit: not in vim mode, and not while
@@ -1402,19 +1723,39 @@ it checks prompts, phone photos count as unsent text like any other, so the
 Mac refuses a reply after them and the camera's **Send**.
 On the Mac, the pane comes forward when you answer from a card, press
 Cmd+Enter, choose a command or use a banner's button or Reply.
-On the phone, the card opens its terminal if the session runs in the Mac's
-tmux. Otherwise you see only the refusal.
+On the phone, the refusal offers **Stash** and leaves the terminal closed.
+Stash types Ctrl+S in that session. It sends no answer, reply or command.
+Tap the action again after the note says “Stashed.”
 An answer, reply or command from the phone leaves the Mac's focus alone.
 
 For a command, the Mac card shows `not sent: Claude Code holds this until
-its prompt's unsent text is sent, cleared or stashed (Ctrl+S)` for four seconds.
+its prompt's unsent text is sent, cleared or stashed (Ctrl+S)`.
 For an answer, the card says `not
 answered: Claude Code holds this until its prompt's unsent text is sent, cleared
-or stashed (Ctrl+S)`, and its buttons come back: send, clear or stash the text
-in the terminal, then click again. If you send the text while a question or
-permission prompt is open, Claude Code queues it. The card keeps showing the
+or stashed (Ctrl+S)`, and its buttons come back. You can send, clear or stash
+the text in the terminal.
+
+The line with **Stash** stays until the question closes or changes, the card
+changes state or another message replaces the line. For Reply or keys, only
+a state change or another message clears it. After you click Stash, the card
+shows the result for four seconds.
+
+On the Mac card, choose **Stash** beside the refusal to put the text or photos
+aside with Claude Code's Ctrl+S. **Choose your answer again.** Stash sends
+nothing. Answering the question leaves your draft stashed. It comes back
+after you send your next message.
+
+If the prompt is empty, the panel can't tell what it holds or the panel can't
+confirm Claude Code still has the pane, Stash types nothing.
+An earlier stash from the panel also stops a second one until your
+next message. The panel can't see a Ctrl+S you typed yourself. If you already
+stashed something by hand, another stash can replace it.
+
+If you send the text while a question or permission prompt is open, Claude
+Code queues it. The card keeps showing the
 prompt and stays blocked. If you dismiss a question or permission prompt
-with Esc, the card clears it about a second later, with Code Mode on or off.
+with Esc, the card clears it about a second later, with Code Mode on or off. It
+also clears one whose script Claude Code stopped at its time limit.
 
 When unsent text stops a banner's button or Reply, the
 panel posts another banner in its place that says the same and has no
@@ -1454,7 +1795,8 @@ daemon types, the card says `not sent:` and how many keys went in.
 The phone says `may have happened:` for a reply or a slash command still going in
 after 5 seconds. When the session's plugin does not say whether Claude Code took
 a reply or the camera's **Send**, the phone says `not sent:` and that the mod did
-not say within 3 s, though the prompt may have gone in. A banner's Reply shows
+not say within 3 s, though the prompt may have gone in. For a photo that sends
+itself it says `Photo typed, not sent:` and the same reason. A banner's Reply shows
 nothing then. Both times `daemon.log` gets `prompt unanswered`.
 
 A prompt cut off before its Enter can leave its text in the prompt box. The
@@ -1468,12 +1810,475 @@ instead: look at the pane before you send anything else there. After a banner's
 Reply, a new banner says `not answered:` and the same words, unless you are
 looking at that session.
 
-A card that asks holds still under the pointer. An update that would move it,
-a card above it growing or the order changing, waits until the pointer leaves
-the card, you answer the question, on the card or in the terminal, another
-question replaces it, or the panel goes out of sight. The card ignores a click on an
-answer, Yes or No in the 0.7 seconds after it moved, so the option that slid
-under the pointer is never the one that counts.
+The list holds still while you move the pointer over it and for one second
+after you stop. Press a mouse button on the list and it waits until one
+second after you release it. A line you open or close on a card, a state chip
+and the search field don't wait: they change the list at once.
+
+If the pointer rests on a card that asks a question, the list keeps waiting
+until the pointer leaves the card, you answer on the card or in the terminal,
+another question replaces it, or the panel goes out of sight. The card
+ignores clicks on answers, including Yes and No, for 0.7 seconds after it
+moves so you don’t pick an option that slid under the pointer.
+
+With the taskmaster on, a question that waits while you're away, or on Instant any
+question, can get the option the agent recommended: see [Taskmaster](#taskmaster).
+
+## Taskmaster
+
+The taskmaster answers a question for you while you're away, or at once when you
+set its wait to [Instant](#instant). The agent asks and
+ends one option's label in "(Recommended)". Once the question has waited, a
+Claude model reads your last prompts and the question, and says whether you
+would take that option. When it's sure enough, the panel picks the option on the
+card, with the key a click would type. Otherwise the question waits for you.
+
+It never picks another option and never writes an answer of its own. It starts
+off. While it's on, it covers every Claude Code session on this Mac, except in
+the folders you leave to yourself
+([Leave its questions to me](#leave-its-questions-to-me)).
+
+### When it answers
+
+These must all hold:
+
+- The session is a Claude Code session on this Mac. Codex, omp and a session on
+  another machine wait for you.
+- The session itself asks. A question from one of its subagents waits for you.
+- The question takes one answer and has exactly one option whose label ends in
+  "(Recommended)". Questions the agent asks together get their answers only
+  [when each of them can](#questions-asked-together).
+- The question has waited as long as the setting says, counted from the moment
+  the agent asked. On Instant there is no wait.
+- No other prompt waits in the session. Beside a permission prompt, such as a
+  subagent's, the question waits until that one has gone: the key could answer
+  it instead.
+- You're away: you locked the Mac, or nobody has touched its keyboard, mouse or
+  trackpad for 2 minutes. When the panel can't read that, it takes you to be at
+  the Mac. On Instant it doesn't matter where you are.
+- The taskmaster has given fewer than three answers in a row in that
+  conversation. A prompt you type there, or a question
+  you answer yourself, starts the count again.
+- The session's plugin says that its prompt box is empty. Unsent text, phone
+  photos, or no report on the box leaves the question to you
+  ([A waiting card](#a-waiting-card) says which sessions give no report).
+- The option isn't one that [stays with you](#what-stays-with-you).
+- The model picks that same option, doesn't ask to leave it to you, and is at
+  least as sure as the setting says.
+- The panel has saved [a snapshot](#the-snapshot) of the project's files.
+
+Right before each key, the panel looks again at the switch, the folder, with a wait
+whether you're still away, the three in a row, and whether the same question still
+stands with no other prompt beside it. When you come back before the key, it
+types nothing, and the next time you're away it goes on with the verdict it has,
+without asking the model again. After the key it waits up to 30 seconds for the
+conversation to show the answer. Without one, or with another option than the one
+it picked, the answer isn't the taskmaster's. One that comes later is yours,
+whichever option you picked.
+
+The taskmaster judges a question once. One it left stays yours, also when the
+reason has gone away. While you're away, your phone hears of it twice: when the agent
+asks, and again once the taskmaster leaves it, with the reason
+([Answering from a notification](#answering-from-a-notification)).
+
+### Questions asked together
+
+An agent can ask two to four questions in one go. The taskmaster answers every
+one or none: when one doesn't meet the list above, the model isn't sure enough of
+one, or one stays with you, the whole set waits. The model judges each question on
+its own. A set counts as one answer of the three in a row.
+
+Two things more keep a set for you:
+
+- **Somebody used its terminal after the questions came.** You may have picked an answer
+  there already, and nothing says which, so the panel would type over it. macOS
+  keeps when a program last read from a terminal, and every key moves that time,
+  from the Mac, a phone, ssh or the card. Looking counts too: a click into the
+  pane or away from it, or opening it on a phone, also leaves the set to you.
+- **Remote Control is on in the session.** An answer you give in the Claude app may
+  not show in the terminal.
+
+The panel types a set in one go, about half a second for four questions, and finishes it
+when you come back meanwhile. Only another prompt, the question going away, or a pane it can't
+read or reach, stops it halfway. The terminal may then show a pick or two of its own, but nothing went to the
+agent: answer on the card, which starts again at the first question. The panel can't see
+a pick you make in that moment. When the answers aren't the ones it typed, they don't
+count as the taskmaster's, and the agent hears that the panel can't tell who gave them.
+
+### Instant
+
+Set **How long a question waits first** to Instant, and the taskmaster takes up each
+question as soon as the agent asks it, also while you're at the Mac. Everything else
+on the list above still holds. Expect this:
+
+- A question it's sure about gets its answer within seconds, often before you have
+  read it. You still get the question's sound and notification. The card and
+  [What it did](#what-it-did) say what it picked.
+- Answer first and your answer stands: it types nothing into a question you answered.
+- For a question asked alone, it can't tell whether you're typing in the terminal. Its
+  key is the option's number, so one that lands while you write an answer of your own
+  there ends up in your text.
+- After three answers in a row in a conversation, the next question waits for you.
+  Your next prompt there starts the count again.
+- When you switch to Instant, it takes up the questions that already stand, one after
+  another.
+
+### What stays with you
+
+It may decide what can be undone on this Mac, and a merge into the local main
+branch once the tests have passed. Two checks keep the rest with you, and either
+one is enough:
+
+- The model says what the recommended option does: it can be undone, it merges
+  into the local main branch, or it's yours to decide. A push, a release, a
+  deletion, spending, using credentials, sending or posting something and
+  granting a permission are yours, and so is anything you can't take back.
+  A merge counts only when the agent's own text says that the tests passed on
+  that code.
+- The panel looks for a word in the recommended option's label, whatever the
+  model says: push, publish, release, deploy, ship, delete, remove, drop, wipe,
+  destroy, erase, purge, uninstall, upload, `rm`, spend, buy, pay, purchase,
+  subscribe, credential, password, token, secret, keychain, login, send, post,
+  reply, email, Slack, tweet, force, PR, pull request, GitHub, remote or origin,
+  in their other forms too, such as `pushing`, `redeploy` or `deploy_prod.sh`.
+  It looks in that option's description too, for fewer words: push, publish,
+  deploy, send, PR and pull request. There, one right after a "no", "not", "never",
+  "nothing" or "without" doesn't count, so a description that says "Nothing pushed"
+  is fine. In the label it counts. It looks before it asks the model.
+
+A sentence of [your extra prompt](#your-extra-prompt) that begins with "You may" can
+allow one of these actions by its name. A permission prompt never reaches the taskmaster, since it isn't a
+question.
+
+### Your extra prompt
+
+**Extra prompt** in Settings > Taskmaster holds your own words: what you prefer, and
+what to leave to you. It takes up to 2,000 characters, one text for every project,
+and the model reads it before every answer. Click **Edit**, or **Add** on an empty
+one, and type. Only **Save** saves it. Text you haven't saved stays in the box when
+Settings closes, until you cancel or the panel's page loads again.
+
+A sentence that begins with "You may" or "You can" also allows an action that otherwise
+[stays with you](#what-stays-with-you). No other sentence does:
+
+> Prefer the smaller change. You may push feature branches. Leave main to me.
+
+With this text, an option "Push feat/calendar" can get its answer, and "Push main"
+waits for you. Two checks decide, and both must pass:
+
+- The model says that a sentence of yours allows what the option does, and copies
+  that sentence.
+- The panel finds the sentence in your text and looks in it for the word that
+  stopped the option, in any of its forms: `push` covers `pushing`. It then reads the
+  option's description for its whole list too, so "Push the fix" that also deletes
+  something needs both words in what the model copied. The words remote, origin and
+  GitHub count there as well. A permission to push covers them when the option
+  only pushes there, as in "Push to origin". "Delete the branch on origin" needs "origin"
+  in what it copied.
+
+"Always say yes" allows nothing, since it names no action, and "You may publish"
+doesn't allow an option that says release. Only your text counts: an agent or a web
+page that says you allowed something changes nothing.
+
+Give each permission a sentence of its own, and what you keep another one: "You may push
+feature branches. Never push to main." These allow nothing:
+
+- "Pushes are fine", and a list under "You may:". Each item needs its own "You may".
+- A sentence that holds a question mark or a "no", "not", "never", "don't", "but",
+  "except", "unless", "until", "without", "ask", "approve", "to me" or a word like these:
+  "You may push, but never to main" leaves every push to you. "You may push without
+  asking me" does allow it.
+- A sentence before one that begins with "but", "except", "unless", "only" or "not".
+
+End your sentences with a full stop: a line that begins with a small letter goes on with
+the line before it.
+
+Your text never lifts these:
+
+- An option the agent didn't recommend is never picked. When your text speaks
+  against the recommended one, the question waits for you.
+- A merge into the local main branch needs passed tests, also when the option pushes
+  after it. In an option that your text allowed, a rebase, a squash, a cherry-pick,
+  landing a branch and pulling one in need them too.
+- The model must still be as sure as you set, and everything under
+  [When it answers](#when-it-answers) still holds.
+- An action that the model says is yours, in an option with none of the panel's
+  words, waits for you. The panel has no word to look for in your text.
+
+An answer that a sentence allowed shows it as `Your words: “…”` on
+[the card](#its-answers-on-the-card) and under [What it did](#what-it-did), and the agent
+gets it with [its note](#what-the-agent-hears). When you change the text while the model
+judges a question, the panel judges it again with the new one.
+
+### Its settings
+
+They are in Settings > Taskmaster. The last four hide while the first is off.
+
+| Setting | Starts at | Range |
+| --- | --- | --- |
+| Taskmaster | Off | On or off |
+| Model | Opus | Opus, Fable, Sonnet or Haiku |
+| How sure it must be | 80% | 60 to 95%, in steps of 5 |
+| How long a question waits first | 10 minutes | [Instant](#instant), 5, 10, 15 or 30 minutes, 1 or 2 hours |
+| [Extra prompt](#your-extra-prompt) | Empty | Up to 2,000 characters |
+
+You change them on this Mac or on [a paired device](#on-a-phone). The model runs through `claude -p` on the login
+Claude Code uses. It gets no tools, hooks or settings of yours, and no API key
+from your environment.
+The README says what the model gets, under
+[What it reads, and where it goes](../README.md#what-it-reads-and-where-it-goes).
+
+### Its icon
+
+A hooded monk with a visor sits at the foot of the panel, before the release
+number. A click turns the taskmaster on or off, the same switch as in Settings.
+
+| State | How it looks |
+| --- | --- |
+| Off | Grey hood, dark visor |
+| On | Green hood, white visor, and a green **ON** badge beside it |
+| Deciding on a question | The same, and a light runs along the visor. With Reduce motion on, the light stands still in the middle |
+
+A [compact panel](#a-narrow-panel) has no room for the badge and shows the hood alone.
+
+Right-click it for [what it did](#what-it-did). Hover it for the state, how long
+a question waits first, or the session it's deciding for. It stays grey and takes no click until the panel has heard from
+the daemon. When the daemon can't save the change, the icon doesn't change and
+the reason shows beside the release number.
+
+While it's on, the same figure sits on your list and watches it. It sits on the
+card of the question it's deciding on, or else on the first card with a question
+or permission prompt open, or else on the first card. A question in a project you
+kept for yourself doesn't draw it, and neither does a teammate's. It turns its face to the pointer while you
+move it over the panel, and looks down at its card once the pointer leaves or
+rests for 4 seconds. Every 5 seconds it blinks, and while it's deciding the light
+runs along its visor too. A click goes through it to the card. With Reduce motion
+on, it doesn't turn, blink or glide from card to card, and the light stands still.
+A compact panel doesn't show it.
+
+### What it did
+
+Right-click the icon for the last 7 days: a card per project folder, the one with
+the newest decision first, and on each card the questions that waited, newest
+first.
+
+| Mark | What it means | Under the question |
+| --- | --- | --- |
+| Tick | It answered | The option it took and how sure the model was |
+| Person | It left the question to you | Why, in a few words. [All the reasons](#why-it-left-a-question-to-you) |
+| Question mark | iTerm2 or the panel stopped while the key went in | That the panel stopped |
+
+Click a question to read it whole. Below it are the other questions the agent
+asked with it, the recommended option when you got the question, and the model's
+reason. An answer also has [**Go back**](#its-answers-on-the-card) while its
+conversation is open in a pane. After a `/clear`, or once you close the
+session, the answer has no button.
+
+A card has the name of the session open in that folder, or the folder's own name.
+Lines written before the panel recorded folders sit under `No folder recorded`
+when nothing else names their project.
+
+Close the view with its X, Escape, a click outside it or another right-click. It
+shows the same with the taskmaster off. A paired phone lists it on
+[its own page](#on-a-phone).
+
+### Its answers on the card
+
+A card whose questions it answered shows `Taskmaster answered 2`, the number of
+questions, until your next prompt in that session. A teammate's answers show on
+its lead's card, with the teammate's name, but not on a [compact panel](#a-narrow-panel). Click the line for each answer: the
+question, the option, how sure the model was, its reason, and the sentence of
+[your extra prompt](#your-extra-prompt) that allowed it, if one did. A panel narrower
+than 120 px has no room for the line.
+
+**Go back** under an answer types a prompt into the session. It says that you
+disagree with that answer, on which branch and commit the project stood before
+it, where the snapshot is and where the local main branch stood. It asks the
+agent to go back to that state and ask you again, and to explain the work done
+since before it discards any. For an answer that your extra prompt allowed, it
+also asks the agent to say what that sent out of this Mac. The agent does the going back, not the panel. The
+prompt is one like any other, so the panel refuses it while the session waits on
+you, after its agent has exited or while its prompt box holds unsent text. The
+card then says `not sent:` and why, and you can click again.
+
+Go back counts as your own prompt. Once it's in, the line leaves the card with
+every answer on it, and the count of three in a row starts again. The answers
+stay in `taskmaster.jsonl`.
+
+### Leave its questions to me
+
+Right-click a Claude Code card and choose **Leave its questions to me** to keep
+the taskmaster out of it. A tick marks it while it's set, and another click
+takes it back. The menu has the item while the taskmaster is on, and on a card
+where it's set, also while the taskmaster is off.
+
+The panel keeps the choice by folder, not by session. Two sessions in one folder
+share it, and a session you open there later has it too. It holds in the folders
+below as well, and taking it back on a card below takes it back for the whole
+folder. A worktree, or another repository below, is a folder of its own.
+
+### On a phone
+
+The iPhone and iPad app has the same controls, and a change made on either shows
+on both.
+
+- The hood sits in the bar at the foot of the list, between the search field and
+  Settings: grey while the taskmaster is off, green with an **ON** badge while
+  it's on, with a light along the visor while it decides. The badge gives its
+  room to the search field while you type there or have a filter on, and to a bar
+  under 360 points wide.
+- A tap on the hood opens the taskmaster's page. It never turns the taskmaster on
+  or off: the switch at the top of the page does. The same page is under
+  Settings > Taskmaster.
+- **How it decides** has the model, how sure it must be and how long a question
+  waits first. You can change them while the taskmaster is off too.
+- **Extra prompt** opens a page with [your text](#your-extra-prompt) in a large box.
+  Only **Save** sends it to the Mac. Go back or close Settings first, and the row says
+  `Not saved yet:` with the start of what you typed. It stays until you save, cancel
+  or quit the app.
+- Below it are [the last 7 days](#what-it-did), a card per project folder. Tap a
+  question for the other questions asked with it, the reason and **Go back**. The
+  page reads them again every 5 seconds while it's open. When a read fails it
+  says why and keeps what it read before.
+- A card says `Taskmaster answered 2`, and its tray lists each answer with
+  **Go back**.
+- **Leave its questions to me** is under More in a card's tray, for the same cards
+  as on the Mac.
+- The figure sits on your list too, on the card that asks. With no question open it
+  sits on the list's first card, which can be another one than on the Mac, since the
+  app groups cards by what they are doing. It blinks but doesn't turn to follow you.
+
+### What the agent hears
+
+With the answer, the agent gets a note from the plugin's hook on who gave it:
+
+> The panel's taskmaster gave this answer to “Which icon?”, not the owner: the
+> recommended option, 86% sure. The owner lets it decide what can be undone and
+> merges into the local main branch. It is not the owner's word for a push, a
+> release, a deletion, spending, credentials or a message.
+
+When a sentence of [your extra prompt](#your-extra-prompt) allowed the answer, the note
+quotes it and limits the rest:
+
+> The owner's standing instructions allow it: “You may push feature branches.” Beyond
+> that, it is not the owner's word for a push, a release, a deletion, spending,
+> credentials or a message.
+
+For questions asked together the note says "gave these answers", names every question and
+says "the recommended option of each, 81% sure or more". It quotes each sentence that allowed one.
+
+When the hook can't tell whether the taskmaster's key gave the answer, as when
+you picked another option while it typed or the question still stood long after
+the key, it says so instead: "The panel cannot tell who gave this answer to
+“Which icon?”: its taskmaster may have, and not the owner." With no such note, the answer is
+yours.
+
+### The snapshot
+
+Right before it answers, the panel saves the project's files as a git commit in
+the project's own repository, under `refs/agents-sidebar/taskmaster/`. The commit
+holds the checkout or worktree the session works in, from its top folder down,
+with the files git doesn't track yet. The agent's files, index and branches stay
+as they are. Without a snapshot there is no answer, so a session outside a git
+repository, or in a folder that its repository ignores, keeps its questions for
+you.
+
+A changed or untracked file is in it byte for byte. A file git calls unchanged is
+in it as git keeps it: one with CRLF line ends that git normalizes comes back
+with LF, and a Git LFS file as its pointer. A line-end or encoding rule in
+`.git/info/attributes` still changes what git saves. No hook and no filter of
+yours runs, a submodule's own included. Your edits to a file marked `assume-unchanged` are in it, and those
+to a `skip-worktree` file aren't. A snapshot holds no ignored
+files, no other repository inside this one, and nothing outside that top folder.
+Of a submodule it holds the commit that's checked out there, not your edits in it.
+
+The panel keeps the last 50 in each repository and deletes older ones. A plain
+`git push` sends none of them, but `git push --mirror` does. To list them, the
+newest last, and to see what one holds beyond the branch's last commit:
+
+```sh
+git for-each-ref refs/agents-sidebar/taskmaster
+git show --stat <commit>
+```
+
+Uninstall leaves them. The README has [the command that deletes them](../README.md#install).
+
+### Why it left a question to you
+
+The panel writes each decision as a line of JSON in
+`~/.local/share/agents-sidebar/taskmaster.jsonl`, which your user alone can read:
+the time, the conversation, its file and its project folder, each question with its
+recommended option, the model's sureness and reason, the sentence of your extra prompt
+that allowed it as `rule`, and the snapshot. Questions asked together share a line. Each answer has two lines: one with
+the `outcome` `typing` right before the key, then one with `answered` or
+`left`. Where `typing` is the last, iTerm2 or the panel stopped while the key went
+in, and the panel doesn't try that question again. When the conversation shows
+the recommended option as the answer within 30 seconds of that line, an `answered`
+line follows. A line with `left` has the reason in words in `reason` and a
+short name for it in `code`:
+
+| `code` | Why it's yours |
+| --- | --- |
+| `begun` | Questions asked together: somebody used their terminal after they came, or the panel can't tell |
+| `remote` | Questions asked together while Remote Control is on in the session, or the panel can't tell |
+| `set` | Questions asked together, in lines from before the taskmaster answered those |
+| `multi` | The question takes more than one answer |
+| `recommendation` | It has no recommended option, or more than one |
+| `malformed`, `card` | It lacks a part, two questions asked together have the same text, or the card doesn't show it whole |
+| `word` | The recommended option's label or description has one of the words above |
+| `owner` | The model says the option does something that is yours to decide |
+| `rule` | The model quoted a sentence that isn't in your extra prompt, or one that stands in it twice |
+| `instructions` | You changed the extra prompt right before the key. This line isn't final either: the panel judges the question again |
+| `tests` | It merges, or lands commits another way under your extra prompt, and the agent didn't say that the tests passed on that code |
+| `different` | The model picked another option |
+| `leave` | The model asked to leave it to you |
+| `unsure` | The model was less sure than the setting asks |
+| `limit` | Three answers in a row already |
+| `later` | You came back, another prompt came up, or the card didn't show the question for a moment, right before the key. This line isn't final: the panel looks at the question again |
+| `back`, `prompt`, `hidden` | The same three, after the first key of a longer answer: one with previews takes a digit, then Enter, and questions asked together take one or more each. Your return doesn't stop those |
+| `unanswered` | The key went in, or iTerm2 didn't confirm it, and no answer came of it within 30 seconds. It may still land, so answer that one in the session's terminal |
+| `failed` | Something else went wrong before the key; `reason` has the error |
+| `box`, `draft` | The panel can't tell what the prompt box holds, or it holds text or photos you have not sent |
+| `git`, `ignored`, `size`, `changed`, `snapshot`, `snapshot_timeout` | No snapshot: git refused, the repository ignores the session's folder, the changed and untracked files come to over 200 MB, the branch or its commit moved meanwhile, the panel couldn't read or write a file, or it took over 60 seconds |
+| `timeout`, `binary`, `exit`, `error`, `output`, `reply` | The model took over 60 seconds, didn't run, failed, or gave no answer the panel can read |
+| `transcript` | The panel couldn't read the conversation |
+| `off`, `folder` | You turned the taskmaster off, or left the folder to yourself, while it decided |
+| `gone` | You answered or dismissed it, or another question replaced it, while the panel typed |
+
+Any other `code` is the card's own reason for not taking a click, such as
+`tmux_synchronized`. The list is in
+[docs/development.md](development.md#the-install-and-the-port).
+
+Some questions leave no line: a subagent's, and, until the panel is about to type,
+one you answered first, one you came back to, one that waits beside another
+prompt and one its card doesn't show at that moment. `daemon.log` in `~/.claude/agents-sidebar-status`
+gets `taskmaster answered` or `taskmaster left` with the session and the `code`,
+and `taskmaster set aside` with the error when something else went wrong, such
+as a question whose tool call the hook can't name, or a record the panel can't
+write. No answer goes in that the record can't hold.
+
+### Its limits
+
+- The model can be wrong. Its sureness is its own estimate, and taking the
+  option you would take doesn't make the option right.
+- It reads the agent's text and the question, which can hold words from a file or
+  a web page that try to steer it. All it can do with them is take the
+  recommended option or leave it, and the panel looks for its words whatever the
+  model says.
+- The panel looks for its whole list of words in the label alone, and for six of them in
+  the description. An option labelled "Finish it" whose description says that it
+  deletes gets past them, and then only the model can keep it for you.
+- Once your extra prompt allows an action by name, only the model decides what it
+  covers. With "You may push feature branches", nothing but the model keeps a push to
+  main for you, and text it reads from a file or a web page can try to talk it round.
+  Allow little, and say what to leave to you.
+- The panel reads a permission by itself. "You may push. Scratch that." still allows a
+  push to it, and then only the model can tell. Delete a sentence that no longer holds.
+- A snapshot gives back files. It undoes nothing the agent did elsewhere, such
+  as a database or a server.
+- It runs Claude Code from `~/.local/bin/claude` alone. With none there, it
+  leaves every question to you.
+- Nothing trims `taskmaster.jsonl`. Uninstall deletes it.
 
 ## A narrow panel
 
@@ -1490,10 +2295,12 @@ that line it shows only what the state needs:
 
 | State | Under the badge line |
 | --- | --- |
-| Waiting | The question, or the tool and the first line of its command, up to 200 characters, over three lines at most, then the answers stacked, each the card's full width. The suggested answer stays green and drops "(Recommended)" |
+| Waiting | The question, or the tool and the first line of its command, ending in `…` when more follow, up to 200 characters, over three lines at most, then the answers stacked, each the card's full width. The suggested answer stays green and drops "(Recommended)" |
 | Working | A green `Working` outline, what the session is doing over two lines at most, and a thin bar from its own percentage. Past 20 minutes the badge reads `Long 25m` |
 | Silent | A working session whose report has gone stale: a grey `Silent 6m` outline and its last words after `Last:`. No bar |
 | Done, Idle, Exited | Nothing more. An exited card keeps its Resume button |
+
+In every state a card also keeps its `Taskmaster answered 2` line.
 
 Teammates get no lines. One waiting on you puts its gate on its lead's card,
 under its colour and name, with its own answers, and the lead's badge reads
@@ -1532,7 +2339,7 @@ don't tell them apart. The subagent count and the Remote Control glyph go. A
 row has no answers: a click brings its pane forward, and you answer there.
 The foot is the chevron and a hairline for the window the one-line foot shows, with its
 figure only once the window is tight. The bar drops the release number and
-keeps reload and the gear; an update on offer still shows, its Update button
+keeps the taskmaster's icon, reload and the gear; an update on offer still shows, its Update button
 on a line of its own above them.
 
 Details, from the right-click menu, works at every width and still shows the
@@ -1646,7 +2453,7 @@ Settings > Alerts > Show macOS notifications enables banners. Each event card,
 When a session waits for you and When one finishes, has a Notification switch.
 Those switches hide while Show macOS notifications is off.
 
-The banner carries the question or the permission as the agent wrote it, as does the line under the tab; only a token, key or password in a command is masked. The banner uses the session's name as the card shows it. The panel posts nothing for the session you are looking at, meaning the session in front of its window
+The banner carries the question, or the first line of what a permission would run, and the line under the tab the first 60 characters of it. A token, key or password in a command is masked. The banner uses the session's name as the card shows it. The panel posts nothing for the session you are looking at, meaning the session in front of its window
 while iTerm2 is the frontmost app. A session in another tab of the same window
 still gets one, since that is exactly when you can't see it.
 
@@ -1673,7 +2480,9 @@ A banner lasts five seconds. A card whose turn ended while you were not
 looking at that session wears a green Done badge in place of Idle until you do.
 Looking means the same as for banners: the session is in front of its window
 while iTerm2 is the frontmost app. The sound and banner switches don't change
-it, and omp cards get it too.
+it, and omp cards get it too. With Mobile access and both notification switches
+on, a turn that ends in that session while you are
+[away](#answering-from-a-notification) counts as unseen too.
 
 The When one finishes card in settings adds three marks to that badge,
 each its own switch, and the tab says `done` under its title
@@ -1694,8 +2503,8 @@ exactly `Done` left by the daemon before it and clears it.
 
 Going to the session from its card, or a banner or a block bringing it
 forward, takes the mark off at once. Moving to the session inside iTerm2 takes it off at the next
-reading, within two seconds. A new prompt takes it off, and so do a block, an
-exit and closing the session. A Stop hook that runs a command and briefly
+reading, within two seconds. A new prompt takes it off, and so do a `/clear`, a
+block, an exit and closing the session. A Stop hook that runs a command and briefly
 flips the session back to working does not, since that is not a new turn.
 
 The marks live in the daemon's memory, so a daemon restart clears them. A
@@ -1852,7 +2661,7 @@ For a `STALE` banner or a blank panel after Update, see
 
 ## Updating
 
-The bar's left end names the release the panel runs, or reads
+The bar's left end, after [the taskmaster's icon](#its-icon), names the release the panel runs, or reads
 `unreleased checkout` in a checkout with no `VERSION` file. Clicking it opens
 the releases page of the GitHub repository you cloned the checkout from in
 your browser, or of the public mirror for a checkout with no `origin`
@@ -1899,7 +2708,8 @@ The whole message is in the daemon's log under Scripts > Manage > Console.
 Choose **Uninstall the panel…** at the bottom of Settings. It names the
 panel, hooks, settings and state it removes, and on a Mac with the phone
 gateway also the gateway, the photos phones sent and the paired devices; the
-checkout stays. Under `~/Library/Application Support/agents-sidebar`,
+checkout stays, and so do the taskmaster's [snapshots](#the-snapshot) in your
+projects' repositories. Under `~/Library/Application Support/agents-sidebar`,
 `phone-photos` holds the photos and `phone-shots` the camera shots. Both
 stay when `Library`, `Application Support` or `agents-sidebar` is a link, is not a
 folder or is not yours, and the uninstall says so. It also
@@ -1923,8 +2733,8 @@ It deletes saved logins by default. Run `agents-sidebar uninstall --keep-account
 to keep them, or `./uninstall.sh --keep-accounts` from the checkout.
 It prints the checkout path and a quoted command to delete it. When launchd
 still has the phone gateway loaded 10 seconds after the uninstall stops it, the
-uninstall leaves the gateway's files, the photos, the pairings, the phone key
-and `gateway.log` for another uninstall, says what it left, and exits with
+uninstall leaves the gateway's files, the photos, the pairings, the phone key,
+the push key and its sender, and `gateway.log` for another uninstall, says what it left, and exits with
 status 1. See [what uninstall removes and keeps](integrations.md#uninstall).
 
 Uninstall, like install, takes an `apiKeyHelper` the panel once put in
@@ -2050,8 +2860,7 @@ Activity's other projects scroll inside it. History opens on
 the tab it showed last, which the
 daemon keeps with the panel's settings, so it opens on that tab after a reload
 of the panel or a restart of the daemon. Every window's panel shares that
-setting: a tab picked in one window shows in another once that panel saves a
-setting of its own or reloads.
+setting: a tab picked in one window shows in every other within a few seconds.
 
 The head of **History** takes clicks on a 24 px band across the whole row,
 6 px into each gutter and 6 px above and below the head's line. The hover

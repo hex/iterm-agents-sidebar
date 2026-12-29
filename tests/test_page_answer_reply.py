@@ -66,7 +66,7 @@ const click = (row, label) => {
 };
 """
 FUNCTIONS = ("act", "prompt", "settleAnswer", "questionOf", "forgetQuestionsGone", "cardQuestion", "answerParts", "on", "cardSettled",
-             "answerRows", "tickRows", "gateRows")
+             "answerRows", "tickRows", "gateRows", "refusalLine", "statusLine")
 
 
 def run(body):
@@ -229,6 +229,59 @@ def test_a_permission_prompt_answered_from_its_card_stays_spent_on_the_button_cl
         await reply(200, {{ok: true}});
         console.log(JSON.stringify(card(row).buttons));
     """) == [{"label": "1 Yes", "disabled": True, "picked": True}, {"label": "esc No", "disabled": True, "picked": False}]
+
+
+@pytest.mark.parametrize("action", ['click(row, "1 Round")', 'act("s1", "send", "\\n")', 'prompt("s1", "hello")'])
+@pytest.mark.parametrize("status, result", [
+    (200, "Stashed. Your text comes back after your next message."),
+    (409, "nothing to stash"),
+])
+def test_only_a_draft_offers_stash_and_it_never_replays_the_click(action, status, result):
+    assert run(f"""
+        const row = {json.dumps(ONE)};
+        const buttons = () => refusalLine("s1").buttons();
+        {action};
+        await reply(409, {{code: "remote_pane", error: "held", typed: 0}});
+        const other = buttons().length;
+        {action};
+        await reply(409, {{code: "draft", error: "held", typed: 0}});
+        const [stash] = buttons();
+        stash._on.click({{stopPropagation() {{}}}}, stash);
+        const pending = buttons()[0].disabled;
+        await reply({status}, {status} === 200 ? {{ok: true}} : {{error: "nothing to stash"}});
+        console.log(JSON.stringify([other, stash.text(), pending, posted.slice(2), buttons().length, card(row)]));
+    """) == [0, "Stash", True, [["/action?token=t0k", "POST", {"session_id": "s1", "verb": "stash"}]],
+             0, {"asks": "Which icon?", "buttons": LIVE, "line": result}]
+
+
+@pytest.mark.parametrize("action, prefix, question_bound", [
+    ('click(row, "1 Round")', "not answered", True),
+    ('act("s1", "send", "\\n")', "not answered", False),
+    ('prompt("s1", "hello")', "not sent", False),
+])
+def test_stash_outlives_the_timer_but_not_its_question_or_state(action, prefix, question_bound):
+    line = f"{prefix}: held Stash"
+    assert run(f"""
+        const row = {json.dumps(ONE)};
+        const draw = current => {{
+            forgetQuestionsGone(current);
+            return refusalLine("s1")?.text() ?? null;
+        }};
+        const offer = async () => {{
+            {action};
+            await reply(409, {{code: "draft", error: "held", typed: 0}});
+            draw(row);
+        }};
+        let now = Date.now();
+        Date.now = () => now;
+        await offer();
+        now += REFUSAL_SHOWN_MS + 1;
+        const later = draw(row);
+        const changed = draw({json.dumps(NEXT)});
+        await offer();
+        const idle = draw({{...row, state: "idle"}});
+        console.log(JSON.stringify([later, changed, idle]));
+    """) == [line, None if question_bound else line, None]
 
 
 @pytest.mark.parametrize("settle, line", [

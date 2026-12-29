@@ -1,4 +1,12 @@
 PRODUCT_BUNDLE_IDENTIFIER = com.hexul.agents-sidebar
 CODE_SIGN_STYLE = Automatic
+CURRENT_PROJECT_VERSION = 1
 ALWAYS_SEARCH_USER_PATHS = NO
+
+// The App Group of the app and its notification extension, named after the app's bundle id, which Local.xcconfig may
+// change. The extension's own id is the app's with .notice at its end, which :base takes off.
+APP_BUNDLE_IDENTIFIER_AgentsSidebar = $(PRODUCT_BUNDLE_IDENTIFIER)
+APP_BUNDLE_IDENTIFIER_AgentsSidebarNotice = $(PRODUCT_BUNDLE_IDENTIFIER:base)
+APP_GROUP = group.$(APP_BUNDLE_IDENTIFIER_$(TARGET_NAME))
+
 #include? "Local.xcconfig"

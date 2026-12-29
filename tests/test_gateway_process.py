@@ -19,7 +19,8 @@ from test_phone_switch import mac_status
 from test_phone_tailnet import status_script
 
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-OFF = {"status": "off", "detail": None, "window": None, "ended": None, "phones": [], "network": None}
+OFF = {"status": "off", "detail": None, "window": None, "ended": None, "phones": [], "network": None,
+       "push": {"phones": 0, "keys": [], "sender": False, "error": None}}
 
 
 def waiting_line(seconds):

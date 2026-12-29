@@ -48,3 +48,13 @@ private func cameraRow(_ fields: [String: Any]) throws -> PanelRow {
     }
     #expect(try cameraRow(["state": "working", "shot_replies": true]).offersCamera)
 }
+
+@Test func thePhotoLineLastsOnlyWhileTheRowReportsIt() throws {
+    let waiting = try cameraRow(["photo_send": ["state": "waiting"]])
+    #expect(waiting.photoSend?.line == "Phone photo sends when the turn ends")
+    let stopped = try cameraRow(["photo_send": ["state": "not sent", "reason": "phone access changed"]])
+    #expect(stopped.photoSend?.line == "Phone photo not sent: phone access changed")
+    #expect(try cameraRow([:]).photoSend == nil)
+    #expect(try cameraRow(["photo_send": ["state": "not sent"]]).photoSend == nil)
+    #expect(try cameraRow(["photo_send": "bad"]).photoSend == nil)
+}

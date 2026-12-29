@@ -230,12 +230,12 @@ async def test_presence_says_its_first_message_again_to_a_daemon_that_restarted(
     presence = asyncio.ensure_future(link.presence(lambda: GATEWAY_STATE))
     try:
         assert await line_of(first) == "LinkListening()\n"
-        said = "presence PresenceState(version='2026.11.10', protocol=3, rev=4, pending=None)\n"
+        said = "presence PresenceState(version='2026.11.10', protocol=5, rev=4, pending=None)\n"
         assert [await line_of(first) for _ in range(2)] == ["presence None\n", said]
         first.kill()
         assert first.wait(10) == -9
         async with daemon_at(short_folder) as env, phone_asking(tmp_path, monkeypatch) as (phones, asker):
-            await until(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 3, 4, None), 10)
+            await until(lambda: env.presence.current() == sidebar.PresenceState("2026.11.10", 5, 4, None), 10)
             async with link.lease(asker) as lease:
                 assert await lease.send("POST", "/action", JSON, FOCUS) == phone_gateway.Reply(200, JSON, b'{"ok": true}')
                 await lease.done()
@@ -261,7 +261,7 @@ async def test_presence_says_each_change_of_the_gateways_state_and_nothing_when_
         states.append(phone_gateway.GatewayState("2026.11.10", 5, phone_gateway.PendingPairing("phone", "042817")))
         link.changed()
         await until(lambda: env.presence.current().rev == 5)
-        assert env.presence.current() == sidebar.PresenceState("2026.11.10", 3, 5, {"label": "phone", "number": "042817"})
+        assert env.presence.current() == sidebar.PresenceState("2026.11.10", 5, 5, {"label": "phone", "number": "042817"})
         assert len(env.changes) == said + 1
 
 

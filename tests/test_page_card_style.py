@@ -95,6 +95,8 @@ def heads():
     ("Alerts", ["sound", "volume", "notify"]),
     ("When a session waits for you", ["sound_blocked", "notify_blocked", "focus_blocked", "return_after_blocked"]),
     ("When one finishes", ["sound_done", "notify_done", "finished_first", "finished_wash", "mark_badge", "tab_status"]),
+    ("Taskmaster", ["taskmaster", "taskmaster_model", "taskmaster_sureness", "taskmaster_wait",
+                    "taskmaster_prompt"]),
     ("Look", ["card_style", "card_anatomy", "follow_terminal", "tab_colour", "ui_scale", "shell_font", "provider_mark"]),
     ("On a card", ["show_branch", "show_task", "show_task_activity", "show_task_age", "show_task_bar", "show_task_list",
                    "show_model", "show_agents", "show_shells", "expand_shells"]),
@@ -144,6 +146,7 @@ let SETTINGS = {sheet_folds: ['on_card', 'another']};
 let settingsNotice = "";
 let SETTING_SYNC = [];
 let UNINSTALL = {state: "idle"};
+const CLOSE_MARK = "";
 const saved = [], LATEST = {repository: null};
 const SETTING_ROWS = [{head: 'On a card', fold: 'on_card'}, {k: 'show_branch', label: 'Branch'}];
 const drawer = document.createElement('div');

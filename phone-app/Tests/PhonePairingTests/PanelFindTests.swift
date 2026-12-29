@@ -41,9 +41,9 @@ private func findFrame() throws -> PanelFrame {
     let frame = try findFrame()
     let found = PanelBuckets(frame, now: 0, text: "atlas")
     #expect(found.neighbors(of: "a").previous == nil)
-    #expect(found.neighbors(of: "a").next == "c")
-    #expect(found.neighbors(of: "c").previous == "a")
-    #expect(found.neighbors(of: "c").next == "d")
+    #expect(found.neighbors(of: "a").next == "d")
+    #expect(found.neighbors(of: "c").previous == "d")
+    #expect(found.neighbors(of: "c").next == "e")
     #expect(found.neighbors(of: "s").previous == "h")
     #expect(found.neighbors(of: "s").next == nil)
     let waiting = PanelBuckets(frame, now: 0, chip: .blocked)
@@ -72,7 +72,7 @@ private func findFrame() throws -> PanelFrame {
 @Test func findCountsFollowTextAcrossChips() throws {
     let frame = try findFrame()
     let ids: [PanelFindChip: [String]] = [
-        .all: ["a", "c", "d", "e", "f", "h", "s"], .blocked: ["a"], .working: ["c"], .idle: ["e"], .exited: ["f"]
+        .all: ["a", "d", "c", "e", "f", "h", "s"], .blocked: ["a"], .working: ["c"], .idle: ["e"], .exited: ["f"]
     ]
     for chip in PanelFindChip.allCases {
         let found = PanelBuckets(frame, now: 0, text: "atlas", chip: chip)
@@ -92,6 +92,6 @@ private func findFrame() throws -> PanelFrame {
     let frame = try findFrame()
     let found = PanelBuckets(frame, now: 0, text: " \t\n")
     #expect(found.sections == PanelBuckets(frame, now: 0).sections)
-    #expect(found.sections.flatMap(\.cards).map(\.id) == ["a", "g", "c", "d", "e", "f", "h", "s"])
+    #expect(found.sections.flatMap(\.cards).map(\.id) == ["a", "g", "d", "c", "e", "f", "h", "s"])
     #expect(found.counts == [.all: 7, .blocked: 2, .working: 1, .idle: 1, .exited: 1])
 }

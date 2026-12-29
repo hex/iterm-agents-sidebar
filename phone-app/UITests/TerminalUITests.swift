@@ -1,6 +1,5 @@
-// ABOUTME: Pairs with the test Mac that terminal_e2e.py runs, opens a terminal on its one card's tmux pane, sends a key
-// ABOUTME: bar key, a composer line, two lines twice and a photo, holds the view for the host's shots, and leaves;
-// ABOUTME: then opens the terminal of a shell's card, which offers no photo.
+// ABOUTME: Types into the test Mac's agent pane, sends a photo and steps to the shell pane and back.
+// ABOUTME: The title and camera follow the pane, and Done returns to the tray that opened the terminal.
 import Darwin
 import XCTest
 
@@ -65,10 +64,70 @@ final class TerminalUITests: XCTestCase {
         let line = app.staticTexts["terminal.photo"]
         try await until("the photo line to say the Mac typed it", upTo: .seconds(60),
                         showing: { [line.exists ? line.label : "no photo line"] }) {
-            line.exists && line.label == "photo typed; add your words and send"
+            line.exists && line.label == "Photo typed, not sent: the Mac could not check the prompt"
         }
         XCTAssertTrue(shiftTab.exists && shiftTab.isEnabled, "choosing a photo closed the terminal")
         try await step("photo", in: steps)
+
+        let next = app.buttons["terminal.key.next"]
+        let title = app.staticTexts["terminal.title"]
+        next.tap()
+        try await until("the shell pane to open", upTo: .seconds(60)) {
+            title.exists && title.label == "shell-e2e" && shiftTab.exists && shiftTab.isEnabled
+        }
+        XCTAssertFalse(app.buttons["terminal.photoButton"].exists)
+        composer.tap()
+        composer.typeText("to the shell")
+        app.buttons["terminal.send"].tap()
+        try await until("the shell's composer to empty", upTo: .seconds(10)) {
+            composer.exists && (composer.value as? String) != "to the shell" && !app.buttons["terminal.send"].isEnabled
+        }
+        try await step("typed-next", in: steps)
+
+        // The tray's card goes away while the shell stays open. Only Next loses its destination.
+        try await step("agent-gone", in: steps)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(5)
+        var sawOnlyShell = false
+        while true {
+            let looked = clock.now
+            XCTAssertTrue(title.exists)
+            XCTAssertEqual(title.label, "shell-e2e")
+            XCTAssertTrue(shiftTab.exists && shiftTab.isEnabled)
+            XCTAssertTrue(next.exists)
+            if !next.isEnabled {
+                sawOnlyShell = true
+            } else {
+                XCTAssertFalse(sawOnlyShell, "Next came back before the agent did")
+            }
+            if looked >= deadline { break }
+            try await clock.sleep(for: .milliseconds(250))
+        }
+        XCTAssertTrue(sawOnlyShell, "Next stayed on with only the shell left")
+        try await step("agent-back", in: steps)
+        try await until("Next to offer the agent again", upTo: .seconds(10)) { next.exists && next.isEnabled }
+        next.tap()
+        try await until("the agent pane and its camera to return", upTo: .seconds(60)) {
+            title.exists && title.label == "term-e2e" && shiftTab.exists && shiftTab.isEnabled
+                && app.buttons["terminal.photoButton"].exists
+        }
+
+        // The Mac picks a pane beside the agent's: the terminal says why it closed, and Open again brings it back.
+        try await step("another-picked", in: steps)
+        let end = app.staticTexts["terminal.end"]
+        try await until("the terminal to say why it closed", upTo: .seconds(10),
+                        showing: { [end.exists ? end.label : "no end"] }) {
+            end.exists && end.label == "The terminal closed because another pane was picked. "
+                + "Your keys would have gone to that pane."
+        }
+        XCTAssertFalse(shiftTab.isEnabled, "the key bar still types after the terminal closed")
+        try await step("closed", in: steps)
+        app.buttons["terminal.openAgain"].tap()
+        try await until("the agent pane to open again", upTo: .seconds(60)) {
+            !end.exists && title.label == "term-e2e" && shiftTab.exists && shiftTab.isEnabled
+        }
+        shiftTab.tap()
+        try await step("key-again", in: steps)
 
         app.buttons["terminal.done"].tap()
         let tray = app.descendants(matching: .any).matching(identifier: "tray").firstMatch

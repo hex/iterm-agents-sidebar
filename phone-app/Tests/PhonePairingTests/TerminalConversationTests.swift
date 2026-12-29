@@ -201,8 +201,8 @@ private let protocolErrorClose = Data([0x88, 0x82, 0x37, 0xfa, 0x21, 0x3d, 0x34,
 
 @Test func eachCloseFromTheMacReadsAsTheSpecSaysIt() {
     let closes: [(UInt16, String)] = [
-        (1000, "exited"), (1001, "no answer"), (1008, "message refused"), (1008, "not a resize"),
-        (1008, "size out of range"), (1008, "phone access changed"), (1011, "boom"), (1011, ""),
+        (1000, "exited"), (1000, "another pane picked"), (1001, "no answer"), (1008, "message refused"),
+        (1008, "not a resize"), (1008, "size out of range"), (1008, "phone access changed"), (1011, "boom"), (1011, ""),
     ]
     let words = closes.map { code, reason in
         var talk = opened()
@@ -211,6 +211,7 @@ private let protocolErrorClose = Data([0x88, 0x82, 0x37, 0xfa, 0x21, 0x3d, 0x34,
     }
     #expect(words == [
         ["The terminal ended: its pane closed, or its tmux server is gone."],
+        ["The terminal closed because another pane was picked. Your keys would have gone to that pane."],
         ["The Mac heard nothing from this phone for a whole 15 s and closed the terminal."],
         ["The Mac refused a message from this phone and closed the terminal."],
         ["The Mac took a text message from this phone for something other than a resize and closed the terminal."],

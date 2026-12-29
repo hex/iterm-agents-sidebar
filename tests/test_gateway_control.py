@@ -27,7 +27,7 @@ def control_at(folder, reread_fn=lambda: None, switch_fn=lambda: None, uid=None,
 
 ROUTE_NAMES = {"row": ("GET", "/phone"), "pair": ("POST", "/phone/pair"), "allow": ("POST", "/phone/allow"),
                "deny": ("POST", "/phone/deny"), "forget": ("POST", "/phone/forget"), "reset": ("POST", "/phone/reset"),
-               "network_on": ("POST", "/phone/networks/on")}
+               "network_on": ("POST", "/phone/networks/on"), "notice": ("POST", "/notice")}
 
 
 @pytest.mark.asyncio

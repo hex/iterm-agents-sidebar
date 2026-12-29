@@ -1,0 +1,264 @@
+{
+ "context": {
+  "s-luna": {
+   "at": 1789479830,
+   "context": {
+    "used": 375000,
+    "window": 1000000,
+    "categories": [
+     { "name": "System prompt", "tokens": 3100
+     },
+     { "name": "System tools", "tokens": 24000
+     },
+     { "name": "MCP tools", "tokens": 38000
+     },
+     { "name": "Custom agents", "tokens": 2100
+     },
+     { "name": "Memory files", "tokens": 18000
+     },
+     { "name": "Skills", "tokens": 9000
+     },
+     { "name": "Messages", "tokens": 280800
+     },
+     { "name": "Compact buffer", "tokens": 33000
+     },
+     { "name": "Free space", "tokens": 592000
+     },
+     { "name": "MCP tools (deferred)", "tokens": 41000
+     }
+    ],
+    "items": {
+     "Skills": [ { "name": "review", "detail": "User", "tokens": 1000 }, { "name": "write-docs", "detail": "User", "tokens": 8000 }
+     ]
+    }
+   }
+  }
+ },
+ "activity": {
+  "days": [
+   {
+    "date": "2026-12-28",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 130, "lines": { "added": 1235, "removed": 416 }, "prs": 0, "tokens": { "input": 2600000, "output": 3120000, "cache_write": 0, "cache_read": 117000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 52, "lines": { "added": 312, "removed": 117 }, "prs": 0, "tokens": { "input": 780000, "output": 1040000, "cache_write": 0, "cache_read": 26000000 }
+     },
+     { "project": "/Users/example/demo/web-shop", "scratch": false, "conversations": 1, "prompts": 26, "lines": { "added": 104, "removed": 2 }, "prs": 0, "tokens": { "input": 390000, "output": 520000, "cache_write": 0, "cache_read": 13000000 }
+     },
+     { "project": "/private/tmp/try", "scratch": true, "conversations": 1, "prompts": 3, "lines": { "added": 4, "removed": 0 }, "prs": 0, "tokens": { "input": 9000, "output": 12000, "cache_write": 0, "cache_read": 400000 }
+     },
+     { "project": "/Users/example/notes", "scratch": false, "conversations": 1, "prompts": 3, "lines": { "added": 0, "removed": 3 }, "prs": 0, "tokens": { "input": 81000, "output": 180000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/parser", "scratch": false, "conversations": 1, "prompts": 4, "lines": { "added": 20, "removed": 3 }, "prs": 0, "tokens": { "input": 72000, "output": 160000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/beacon", "scratch": false, "conversations": 1, "prompts": 5, "lines": { "added": 40, "removed": 3 }, "prs": 0, "tokens": { "input": 63000, "output": 140000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/atlas", "scratch": false, "conversations": 1, "prompts": 6, "lines": { "added": 60, "removed": 3 }, "prs": 0, "tokens": { "input": 54000, "output": 120000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/indexer", "scratch": false, "conversations": 1, "prompts": 7, "lines": { "added": 80, "removed": 3 }, "prs": 0, "tokens": { "input": 45000, "output": 100000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/cinder", "scratch": false, "conversations": 1, "prompts": 8, "lines": { "added": 100, "removed": 3 }, "prs": 0, "tokens": { "input": 36000, "output": 80000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/docs-site", "scratch": false, "conversations": 1, "prompts": 9, "lines": { "added": 120, "removed": 3 }, "prs": 0, "tokens": { "input": 27000, "output": 60000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/relay", "scratch": false, "conversations": 1, "prompts": 10, "lines": { "added": 140, "removed": 3 }, "prs": 0, "tokens": { "input": 18000, "output": 40000, "cache_write": 0, "cache_read": 300000 }
+     },
+     { "project": "/Users/example/timers", "scratch": false, "conversations": 1, "prompts": 11, "lines": { "added": 160, "removed": 3 }, "prs": 0, "tokens": { "input": 9000, "output": 20000, "cache_write": 0, "cache_read": 300000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 39, "rollouts": 1, "tokens": { "total": 11700000, "cached_input": 7800000 }
+     }
+    ]
+   },
+   {
+    "date": "2026-12-27",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 30, "lines": { "added": 285, "removed": 96 }, "prs": 0, "tokens": { "input": 600000, "output": 720000, "cache_write": 0, "cache_read": 27000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 12, "lines": { "added": 72, "removed": 27 }, "prs": 0, "tokens": { "input": 180000, "output": 240000, "cache_write": 0, "cache_read": 6000000 }
+     },
+     { "project": "/Users/example/demo/web-shop", "scratch": false, "conversations": 1, "prompts": 6, "lines": { "added": 24, "removed": 2 }, "prs": 0, "tokens": { "input": 90000, "output": 120000, "cache_write": 0, "cache_read": 3000000 }
+     },
+     { "project": "/private/tmp/try", "scratch": true, "conversations": 1, "prompts": 3, "lines": { "added": 4, "removed": 0 }, "prs": 0, "tokens": { "input": 9000, "output": 12000, "cache_write": 0, "cache_read": 400000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 9, "rollouts": 1, "tokens": { "total": 2700000, "cached_input": 1800000 }
+     }
+    ]
+   },
+   {
+    "date": "2026-12-26",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 170, "lines": { "added": 1615, "removed": 544 }, "prs": 2, "tokens": { "input": 3400000, "output": 4080000, "cache_write": 0, "cache_read": 153000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 68, "lines": { "added": 408, "removed": 153 }, "prs": 0, "tokens": { "input": 1020000, "output": 1360000, "cache_write": 0, "cache_read": 34000000 }
+     },
+     { "project": "/Users/example/demo/web-shop", "scratch": false, "conversations": 1, "prompts": 34, "lines": { "added": 136, "removed": 2 }, "prs": 0, "tokens": { "input": 510000, "output": 680000, "cache_write": 0, "cache_read": 17000000 }
+     },
+     { "project": "/private/tmp/try", "scratch": true, "conversations": 1, "prompts": 3, "lines": { "added": 4, "removed": 0 }, "prs": 0, "tokens": { "input": 9000, "output": 12000, "cache_write": 0, "cache_read": 400000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 51, "rollouts": 1, "tokens": { "total": 15300000, "cached_input": 10200000 }
+     }
+    ]
+   },
+   {
+    "date": "2026-12-25",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 60, "lines": { "added": 570, "removed": 192 }, "prs": 0, "tokens": { "input": 1200000, "output": 1440000, "cache_write": 0, "cache_read": 54000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 24, "lines": { "added": 144, "removed": 54 }, "prs": 0, "tokens": { "input": 360000, "output": 480000, "cache_write": 0, "cache_read": 12000000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 18, "rollouts": 1, "tokens": { "total": 5400000, "cached_input": 3600000 }
+     }
+    ]
+   },
+   {
+    "date": "2026-12-24",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 220, "lines": { "added": 2090, "removed": 704 }, "prs": 0, "tokens": { "input": 4400000, "output": 5280000, "cache_write": 0, "cache_read": 198000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 88, "lines": { "added": 528, "removed": 198 }, "prs": 0, "tokens": { "input": 1320000, "output": 1760000, "cache_write": 0, "cache_read": 44000000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 66, "rollouts": 1, "tokens": { "total": 19800000, "cached_input": 13200000 }
+     }
+    ]
+   },
+   {
+    "date": "2026-12-23",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 140, "lines": { "added": 1330, "removed": 448 }, "prs": 0, "tokens": { "input": 2800000, "output": 3360000, "cache_write": 0, "cache_read": 126000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 56, "lines": { "added": 336, "removed": 126 }, "prs": 0, "tokens": { "input": 840000, "output": 1120000, "cache_write": 0, "cache_read": 28000000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 42, "rollouts": 1, "tokens": { "total": 12600000, "cached_input": 8400000 }
+     }
+    ]
+   },
+   {
+    "date": "2026-12-22",
+    "claude": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "conversations": 4, "prompts": 90, "lines": { "added": 855, "removed": 288 }, "prs": 0, "tokens": { "input": 1800000, "output": 2160000, "cache_write": 0, "cache_read": 81000000 }
+     },
+     { "project": "/Users/example/client/web-shop", "scratch": false, "conversations": 2, "prompts": 36, "lines": { "added": 216, "removed": 81 }, "prs": 0, "tokens": { "input": 540000, "output": 720000, "cache_write": 0, "cache_read": 18000000 }
+     }
+    ],
+    "codex": [
+     { "project": "/Users/example/agents-sidebar", "scratch": false, "turns": 27, "rollouts": 1, "tokens": { "total": 8100000, "cached_input": 5400000 }
+     }
+    ]
+   }
+  ],
+  "projects": [
+   {
+    "project": "/Users/example/agents-sidebar",
+    "sessions": 35,
+    "prs": 2
+   },
+   {
+    "project": "/Users/example/client/web-shop",
+    "sessions": 14,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/demo/web-shop",
+    "sessions": 3,
+    "prs": 0
+   },
+   {
+    "project": "/private/tmp/try",
+    "sessions": 3,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/notes",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/parser",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/beacon",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/atlas",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/indexer",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/cinder",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/docs-site",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/relay",
+    "sessions": 1,
+    "prs": 0
+   },
+   {
+    "project": "/Users/example/timers",
+    "sessions": 1,
+    "prs": 0
+   }
+  ],
+  "commits": [
+   {
+    "project": "/Users/example/agents-sidebar",
+    "days": {
+     "2026-12-28": 13,
+     "2026-12-27": 3,
+     "2026-12-26": 17,
+     "2026-12-25": 6,
+     "2026-12-24": 22,
+     "2026-12-23": 14,
+     "2026-12-22": 9
+    }
+   },
+   {
+    "project": "/Users/example/client/web-shop",
+    "days": {
+     "2026-12-26": 12,
+     "2026-12-24": 28
+    }
+   },
+   {
+    "project": "/Users/example/demo/web-shop",
+    "days": {}
+   }
+  ],
+  "unread": [
+   {
+    "path": "/a.jsonl",
+    "error": "line 3"
+   },
+   {
+    "path": "/b.jsonl",
+    "error": "line 9"
+   }
+  ]
+ }
+}

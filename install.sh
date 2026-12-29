@@ -81,8 +81,9 @@ gateway_sock="$share_dir/link/gateway.sock"
 gateway_curl="${AGENTS_SIDEBAR_GATEWAY_CURL:-/usr/bin/curl}"
 # Every module phone_gateway.py reaches through its imports, and VERSION.
 gateway_files=(VERSION http_wire.py phone.py phone_bonjour.py phone_gateway.py phone_identity.py phone_link.py
-               phone_network.py phone_pairing.py phone_photo.py phone_ports.py phone_qr.py phone_records.py
-               phone_runtime.py phone_tailnet.py phone_terminal.py phone_watch.py tailscale_cli.py)
+               phone_network.py phone_pairing.py phone_photo.py phone_ports.py phone_push_records.py
+               phone_push_sender.py phone_qr.py phone_records.py phone_runtime.py phone_tailnet.py
+               phone_terminal.py phone_watch.py tailscale_cli.py)
 gateway_stages=()
 gateway_failed() {
   # bash 3.2 calls an empty array unbound under set -u.
@@ -505,6 +506,28 @@ PLIST
       fi
     fi
   fi
+fi
+
+push_dest="$share_dir/agents-push"
+push_source="$repo/assets/agents-push.swift"
+push_digest=$(shasum -a 256 "$push_source" | cut -d' ' -f1)
+if [ -x "$push_dest" ] && [ "$(cat "$push_dest.sha256" 2>/dev/null)" = "$push_digest" ]; then
+  ok agents-push "$(tilde "$push_dest"), unchanged"
+elif ! command -v swiftc >/dev/null 2>&1; then
+  warn agents-push "swiftc not found; keeping what is installed"
+else
+  mkdir -p "$share_dir"
+  stage=$(mktemp -d "$share_dir/.agents-push.XXXXXX")
+  if swiftc -O -target "$(uname -m)-apple-macosx14.0" -o "$stage/agents-push" "$push_source" 2>"$stage/build.log"; then
+    printf '%s\n' "$push_digest" > "$stage/agents-push.sha256"
+    mv -f "$stage/agents-push" "$push_dest"
+    mv -f "$stage/agents-push.sha256" "$push_dest.sha256"
+    ok agents-push "$(tilde "$push_dest")"
+  else
+    warn agents-push "did not compile; keeping what is installed"
+    sed 's/^/      /' "$stage/build.log" >&2
+  fi
+  rm -rf "$stage"
 fi
 
 if [ "$gateway_wanted" = 0 ]; then

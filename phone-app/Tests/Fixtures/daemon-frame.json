@@ -75,15 +75,20 @@
   "next_switch": null
  },
  "card_settings": {
+  "auto_switch": false,
   "context_threshold": 40,
+  "finished_first": true,
   "finished_wash": true,
+  "project_commands": "both",
   "show_agents": true,
   "show_branch": true,
   "show_model": true,
+  "show_shells": true,
   "show_task": true,
   "show_task_activity": true,
   "show_task_age": true,
-  "show_task_bar": true
+  "show_task_bar": true,
+  "show_task_list": true
  },
  "codex": {
   "reserve": {
@@ -163,6 +168,7 @@
      "window_id": "w1"
     },
     {
+     "agents": 2,
      "band": "blocked",
      "blocked_since": 1789480800,
      "busy_kids": 1,
@@ -257,7 +263,14 @@
  "links": [],
  "partners": [],
  "phone_rev": 0,
+ "repository": "https://github.com/example/agents-sidebar",
+ "settings_rev": 0,
  "statusline": "missing",
+ "taskmaster": {
+  "deciding": null,
+  "on": false,
+  "wait": 10
+ },
  "terminal_background": "#1e1e2e",
  "terminal_font": null,
  "version": "0"

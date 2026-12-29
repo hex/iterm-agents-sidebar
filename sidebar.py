@@ -27,7 +27,7 @@ import threading
 import time
 import unicodedata
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -48,12 +48,15 @@ from http_wire import (LIVE_CLOSE, LIVE_PING, LIVE_PONG, REQUEST_HEAD_LIMIT,  # 
                        read_request, sse_frame, status_line)
 import layout  # noqa: E402
 import links  # noqa: E402
+import mac_presence  # noqa: E402
 import omp  # noqa: E402
 import partners  # noqa: E402
 import past  # noqa: E402
 import phone_link  # noqa: E402
 import phone_network  # noqa: E402
 import phone_photo  # noqa: E402
+import phone_push  # noqa: E402
+from phone_push import standing_question  # noqa: E402
 import ports  # noqa: E402
 import project_commands  # noqa: E402
 import remote  # noqa: E402
@@ -62,11 +65,13 @@ from sidebar_rules import (VIM_NORMAL, connection_refusal, prompt_refusal, remot
                            remote_question_refusal, typing_refusal)
 import sound  # noqa: E402
 import marks  # noqa: E402
+import tab_panes  # noqa: E402
 import statusline  # noqa: E402
 import tabcolour  # noqa: E402
 import tabstatus  # noqa: E402
 import tabunderline  # noqa: E402
 import tailscale_cli  # noqa: E402
+import taskmaster_duty  # noqa: E402
 import update  # noqa: E402
 
 #: Where the `cs` tool keeps its managed sessions. A terminal sitting anywhere
@@ -126,6 +131,8 @@ VERBS = ("focus", "send", "close",
          # reopen an exited agent's conversation where it died; the daemon
          # builds the command, the page sends no text.
          "resume",
+         # Put aside a Claude Code draft with Ctrl+S. The answer takes another click.
+         "stash",
          # pick an option of a standing AskUserQuestion; the daemon checks
          # the question and types only the keys that pick it.
          "answer")
@@ -276,12 +283,27 @@ DEFAULT_SETTINGS = {
     # The local networks the owner turned on for mobile access, each known by its router's hardware and IP
     # address, with when it was turned on: [{"hardware", "router", "since"}]. Only the Mac's own page changes it.
     "phone_networks": [],
+    # Answers a Claude Code session's waiting question with the option the agent recommended, once a model judges the
+    # owner would: the model asked, how sure it must be in percent, and how many minutes a question waits first, for an
+    # owner who is away. At 0 it answers at once, with the owner at the Mac too.
+    "taskmaster": False,
+    "taskmaster_model": "opus",
+    "taskmaster_sureness": 80,
+    "taskmaster_wait": 10,
+    "taskmaster_prompt": "",
+    # The folders whose cards keep their questions for the owner, changed only through /taskmaster.
+    "taskmaster_left": [],
 }
 
+#: Only the Mac's own page can change pairing and the networks that offer it.
+MAC_SETTINGS = {"phone_access": "pairing is managed on the Mac", "phone_networks": "pairing is managed on the Mac"}
+
 #: The settings that change what a session card shows, which every frame carries so a phone draws its cards as
-#: the panel does. Named one by one: the rest of the settings never reach a phone this way.
+#: the panel does. Named one by one: the rest of the settings never reach a phone this way. The frame also says
+#: whether the taskmaster is on and how long a question waits for it (taskmaster_duty.Duty.step).
 CARD_SETTINGS = ("context_threshold", "show_branch", "show_model", "show_task", "show_task_activity",
-                 "show_task_age", "show_task_bar", "show_agents", "finished_wash")
+                 "show_task_age", "show_task_bar", "show_agents", "finished_first", "finished_wash", "project_commands",
+                 "show_task_list", "show_shells", "auto_switch")
 
 #: (low, high) for the values that are numbers.
 SETTING_RANGES = {"volume": (0.0, 1.0), "context_threshold": (0, 100),
@@ -289,7 +311,8 @@ SETTING_RANGES = {"volume": (0.0, 1.0), "context_threshold": (0, 100),
                   "disk_threshold": (1.0, 50.0), "low_disk_threshold": (10.0, 200.0),
                   # Below 0.8 the 9px metadata stops being readable; above 1.6
                   # a row no longer fits the 250px the Toolbelt gives us.
-                  "ui_scale": (0.8, 1.6)}
+                  "ui_scale": (0.8, 1.6),
+                  "taskmaster_sureness": (60, 95), "taskmaster_wait": (0, 120)}
 
 #: How many card names the hand order remembers, closed sessions included.
 HAND_ORDER_MAX = 200
@@ -307,7 +330,16 @@ SETTING_CHOICES = {"provider_mark": ("tag", "corner", "groups", "off"),
                    "card_style": ("cards", "hairlines", "air", "inset", "outlines", "serenity"),
                    "card_anatomy": ("task", "name"),
                    "history_tab": ("sessions", "activity"),
-                   "project_commands": ("off", "menu", "card", "both")}
+                   "project_commands": ("off", "menu", "card", "both"),
+                   "taskmaster_model": ("opus", "fable", "sonnet", "haiku")}
+
+#: The most characters a setting of the owner's own words holds; a longer save is refused whole, never cut.
+SETTING_LONGEST = {"taskmaster_prompt": 2000}
+
+
+def _taskmaster_prompt(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc").strip()
 
 
 def _clean(settings):
@@ -324,11 +356,15 @@ def _clean(settings):
             continue
         if isinstance(default, list):
             if isinstance(value, list):
-                names = [name for name in value if isinstance(name, str) and name]
-                out[key] = list(dict.fromkeys(names))[:HAND_ORDER_MAX]
+                names = list(dict.fromkeys(name for name in value if isinstance(name, str) and name))
+                # A folder that fell off taskmaster_left would have its questions answered.
+                out[key] = names if key == "taskmaster_left" else names[:HAND_ORDER_MAX]
             continue
         if isinstance(default, bool):
             out[key] = bool(value)
+        elif key == "taskmaster_prompt":
+            if isinstance(value, str):
+                out[key] = _taskmaster_prompt(value)
         elif key in SETTING_CHOICES:
             if isinstance(value, str) and value in SETTING_CHOICES[key]:
                 out[key] = value
@@ -606,7 +642,8 @@ GATE_KEYS = {None: {"yes": "1", "no": "\x1b"}, "claude": {"yes": "1", "no": "\x1
 #: The kinds of answer refusal, each a 409's "code", which a client acts on: its "error" words are for people.
 ANSWER_REFUSALS = ("malformed", "not_on_card", "no_question", "no_gate", "no_gate_id", "not_yes_or_no", "replaced",
                    "answered", "wrong_step", "not_an_option", "remote_pane", "tmux_synchronized", "tmux_unread",
-                   "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered", "takes_no_prompt")
+                   "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered", "takes_no_prompt",
+                   "not_claude", "nothing_to_stash", "stash_held", "unknown_notice")
 
 
 @dataclass(frozen=True)
@@ -628,6 +665,7 @@ class AnswerRefused:
 MALFORMED_ANSWER = AnswerRefused("malformed", "malformed answer")
 NO_QUESTION = AnswerRefused("no_question", "no question is waiting")
 ANSWERED_FROM_CARD = AnswerRefused("answered", "already answered from the card")
+UNKNOWN_NOTICE = AnswerRefused("unknown_notice", "this notification is out of date")
 DRAFT_HELD = AnswerRefused(
     "draft", "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)")
 LEFT_HELD = AnswerRefused(
@@ -712,7 +750,7 @@ def answer_keys(text, standing, answered, provider=None):
     return None if isinstance(keys, AnswerRefused) else keys
 
 
-def answer_click(text, standing, answered, provider=None):
+def answer_click(text, standing, answered, provider=None, *, hand=None):
     """A click on a card's answer button -> the keys to type, or AnswerRefused saying why none are.
 
     The page sends the option's number and the question it drew the button
@@ -726,6 +764,8 @@ def answer_click(text, standing, answered, provider=None):
     card's question; elsewhere the card's next click answers the question
     after it. A pick-one question takes the keys `option_keys` gives; a
     multi-select question takes its ticks as a list, typed by `ticked_keys`.
+    Only the taskmaster's Hand may submit all picks together, starting
+    before the card has answered any step and ending with Submit.
 
     The keys come back as a list, each typed as its own write, led by the
     arrows that take the pane to the question the click was meant for. A
@@ -743,13 +783,17 @@ def answer_click(text, standing, answered, provider=None):
         return MALFORMED_ANSWER
     if not isinstance(standing, dict):
         return NO_QUESTION
+    walk = "picks" in request
+    if walk and (not isinstance(hand, taskmaster_duty.Hand) or provider not in (None, "claude")
+                 or set(request) != {"picks", "question"} or not standing.get("set")):
+        return MALFORMED_ANSWER
     if "gate" in request:
         if "tool" not in standing:
             return AnswerRefused("no_gate", "no permission prompt is waiting")
         key = gate_keys(request, standing, answered, provider)
         return key if isinstance(key, AnswerRefused) else [key]
     try:
-        pick, meant = request["pick"], request["question"]
+        pick, meant = request["picks" if walk else "pick"], request["question"]
     except KeyError:
         return MALFORMED_ANSWER
     if "options" not in standing:
@@ -758,6 +802,17 @@ def answer_click(text, standing, answered, provider=None):
         return AnswerRefused("replaced", "another question stands now")
     questions = standing.get("set") or [standing]
     typed = _typed(standing, answered)
+    if walk:
+        if typed:
+            return ANSWERED_FROM_CARD
+        if (not isinstance(pick, list) or len(pick) != len(questions) or len(questions) < 2
+                or any(one.get("multi") or type(number) is not int or not 1 <= number <= len(one["options"])
+                       for one, number in zip(questions, pick))):
+            return AnswerRefused("not_an_option", "not one of the question's options")
+        keys = at_step(questions, 0)
+        for one, number in zip(questions, pick):
+            keys.extend(option_keys(one, number))
+        return keys + ["1"]
     if typed > len(questions) or (typed == len(questions) and "set" not in standing):
         return ANSWERED_FROM_CARD
     expected = typed if typed < len(questions) else "submit"
@@ -780,6 +835,11 @@ def answer_click(text, standing, answered, provider=None):
     return at_step(questions, typed) + keys if measured else keys
 
 
+def agent_row(snapshot, session_id):
+    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
+    return find_row(agents, session_id)
+
+
 def prompt_refusal_in(snapshot, session_id):
     """prompt_refusal for that session's row in `snapshot`.
 
@@ -787,8 +847,7 @@ def prompt_refusal_in(snapshot, session_id):
     plain shell -- one whose agent exited cleanly lands there with no state,
     so prompt_refusal alone would let the shell run the text.
     """
-    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
-    row = find_row(agents, session_id)
+    row = agent_row(snapshot, session_id)
     if row is None and find_row(snapshot, session_id) is not None:
         return "no agent runs there"
     return prompt_refusal(row)
@@ -802,8 +861,7 @@ def photo_refusal_in(snapshot, session_id):
     reaches Claude Code alone. Past those, a photo is a prompt's start and
     takes prompt_refusal's rules.
     """
-    agents = {"groups": [group for group in snapshot.get("groups", []) if group.get("name") == "AGENTS"]}
-    row = find_row(agents, session_id)
+    row = agent_row(snapshot, session_id)
     if row is None:
         return "no agent runs there"
     if row.get("host"):
@@ -1057,12 +1115,6 @@ def find_row(snapshot, session_id):
             if row.get("session_id") == session_id:
                 return row
     return None
-
-
-def standing_question(row):
-    # A row can keep its question once the wait is over: a Codex prompt
-    # seen answered, an agent that exited while asking.
-    return row.get("question") if row and row.get("state") == "blocked" else None
 
 
 def checks_draft(row, verb):
@@ -3143,6 +3195,8 @@ def question_shape(asked, local=False):
             return None
         shaped = {"question": question, "options": [option[:OPTION_LIMIT] for option in options],
                   "multi": False, "more": 0, **({"preview": True} if preview else {})}
+        if phone_push.valid_id(asked.get("id")):
+            shaped["id"] = asked["id"]
         return dict({"header": text("header", HEADER_LIMIT) or ""}, **shaped) if "header" in asked else shaped
     tool, gate = text("tool", HEADER_LIMIT), text("id", HEADER_LIMIT)
     if tool and gate:
@@ -3277,7 +3331,7 @@ def _local_question_holds(asked, in_set=False):
     options = asked["options"]
     more, steps = asked.get("more", 0), asked.get("set")
     # A question Claude Code asks with no options arrives with an empty list, and its text still stands.
-    return (texts("header", "question") and isinstance(options, list)
+    return (texts("header", "question", "id") and isinstance(options, list)
             and all(isinstance(option, str) for option in options)
             and isinstance(asked.get("multi", False), bool) and isinstance(asked.get("preview", False), bool)
             and isinstance(more, int) and not isinstance(more, bool) and more >= 0
@@ -3833,21 +3887,23 @@ def read_editor_mode(path):
     return mode if isinstance(mode, str) else None
 
 
-def stroke_refusal(raw, tty, listing, editor_mode):
+def stroke_refusal(raw, tty, listing, editor_mode, *, stash=False):
     """A Claude session's claudeState, its terminal's processes and Claude Code's editor mode (read_editor_mode), all
     read right before a stroke -> why nothing may be typed now, or None. It types only on evidence: the agent's pid
     read from `raw`, listed in `listing` (ps of `tty`) on that terminal running Claude Code, in its foreground
-    process group, and its prompt out of vim NORMAL mode. A question or a permission prompt up, an exited agent, a
+    process group, and its prompt out of vim NORMAL mode. A waiting question (except for Stash), an exited agent, a
     fact missing (no state, no terminal, a ps that read nothing, the pid not on that terminal, its start), a pid
     another program now holds, another program in front, or a prompt in vim NORMAL mode by its statusline's latest
     payload each refuse. The agent's start comes from `listing`, as read_status takes it, so an agent started since
     the last rebuild is judged by its own payload. A payload that names no mode (none of the agent's own process, or
     vim mode off when it rendered) leaves it to `editor_mode`: vim, or settings that could not be read, refuse."""
     state = parse_state(raw)
-    if state == "blocked":
+    if state == "blocked" and not stash:
         return "it is waiting on you"
     if state == "exited":
         return "the agent has exited"
+    if stash and state in (None, "unknown"):
+        return "the agent's state could not be read"
     pid = parse_pid(raw)
     if pid is None:
         return "the agent's state could not be read"
@@ -4269,6 +4325,14 @@ ANSWER_KEY_SECONDS = 10
 #: when the route has answered: the mod takes the Enter until then, however long the typing took, and refuses as too
 #: late every queued submit that comes in the half minute after.
 SEND_SECONDS = 3
+PHOTO_BOX_SECONDS = 5
+PHOTO_BOX_TIMEOUT = "the Mac did not find the photo in the prompt within 5 s"
+PHOTO_DRAFT = "the prompt holds text typed at the Mac"
+PHOTO_UNCHECKED = "the Mac could not check the prompt"
+PHOTO_CLEARED = "the prompt no longer holds the photo"
+PHOTO_ALREADY_THERE = "the prompt already held photos that were not sent"
+PHOTO_BUSY = "a turn is running"
+PHOTO_TURN_REFUSALS = (PHOTO_BUSY, "it is waiting on you")
 #: How often that wait reads the session's folder for the verdict.
 SEND_POLL_SECONDS = 0.02
 #: The Enter of a prompt the mod checks: Claude Code's chat:queueSubmit chord, ctrl+x enter, in one write, so no key of
@@ -4288,6 +4352,7 @@ class Landed:
         self.count = 0
         self.refused = None
         self.unanswered = False
+        self.last_write = None
 
     def shortfall(self, total, malformed=None):
         """Why not all `total` strokes are known to be in the pane once type_keys has ended, or None when they are.
@@ -4314,6 +4379,7 @@ class Replied:
         self.connection, self.landed = connection, landed
 
     async def async_send_message(self, request):
+        self.landed.last_write = time.time()
         self.landed.unanswered = True
         await self.connection.async_send_message(request)
 
@@ -4391,6 +4457,9 @@ class Sidebar:
         self.phone_on = PhoneOnFlag(load_settings(settings_path)["phone_access"])
         #: The GatewayProxy the page's phone routes are forwarded through; main() sets it once the link exists.
         self.phone_proxy = None
+        #: The bridge's taskmaster_duty.Duty; main() sets it once the bridge exists.
+        self.duty = None
+        self.push = phone_push.Notices(lambda: secrets.token_hex(16))
         self.uninstall_job = None
 
     def authorized(self, target):
@@ -4439,7 +4508,19 @@ class Sidebar:
             return self._json(403, {"error": "uninstall stays on the Mac"})
         if method == "POST" and path == "/page-focus" and asker is not FROM_MAC:
             return self._json(403, {"error": "the panel's focus is the Mac's to report"})
-        if method == "POST" and path in ("/type-photo", "/shot-reply"):
+        if method == "POST" and path == "/notice-answer" and isinstance(asker, FromGateway):
+            request = self._body(body)
+            if (not request or set(request) != {"notice", "pick"} or not phone_push.valid_id(request["notice"])
+                    or not phone_push.valid_pick(request["pick"])):
+                return self._json(400, {"error": "malformed body"})
+            click = self.push.click(request["notice"], asker.pairing_id, request["pick"])
+            if click is None:
+                # No session in the line: the notice named none.
+                self.keyboard_log_fn(f"answer refused {UNKNOWN_NOTICE.code}")
+                return self._json(409, {"error": UNKNOWN_NOTICE.reason, "code": UNKNOWN_NOTICE.code, "typed": 0})
+            action = self._effect(asker, self.action_fn, click.session_id, "answer", click, asker)
+            return self._answered(action, asker, "answer")
+        if method == "POST" and path in ("/type-photo", "/shot-reply", "/notice-answer"):
             # The gateway's own request on a lease, which Server.answer awaits; never the page's.
             return self._json(404, {"error": "not found"})
         if (method, path) in GATEWAY_ROUTES:
@@ -4455,23 +4536,39 @@ class Sidebar:
             if isinstance(opened, tailscale_cli.NotOpened):
                 return self._json(409, {"error": opened.reason})
             return self._json(200, {"ok": True})
+        if method == "POST" and path == "/taskmaster":
+            return self._taskmaster(body, asker)
+        if method == "GET" and path == "/taskmaster":
+            return self._taskmaster_activity()
         if path == "/settings":
             if method == "POST":
                 changes = self._body(body)
                 if changes is None:
                     return self._json(400, {"error": "malformed body"})
-                if ("phone_access" in changes or "phone_networks" in changes) and asker is not FROM_MAC:
-                    return self._json(403, {"error": "pairing is managed on the Mac"})
+                refusal = next((said for key, said in MAC_SETTINGS.items() if key in changes), None)
+                if refusal and asker is not FROM_MAC:
+                    return self._json(403, {"error": refusal})
                 # Turn on asks the gateway first, so the list never changes through a plain save.
                 if "phone_networks" in changes:
                     return self._json(400, {"error": "phone_networks changes only through /phone/networks/on and "
                                                      "/phone/networks/off"})
+                if "taskmaster_prompt" in changes:
+                    text = changes["taskmaster_prompt"]
+                    if not isinstance(text, str):
+                        return self._json(400, {"error": "malformed body"})
+                    longest = SETTING_LONGEST["taskmaster_prompt"]
+                    if len(_taskmaster_prompt(text)) > longest:
+                        return self._json(400, {"error": f"the extra prompt holds {longest:,} characters at most"})
+                if "taskmaster_left" in changes:
+                    return self._json(400, {"error": "taskmaster_left changes only through /taskmaster"})
                 try:
                     saved = self._effect(asker, save_settings, changes, self.settings_path)
                 except OSError as err:
                     return self._settings_save_error(err)
                 if "phone_access" in changes:
                     self.phone_on.value = saved["phone_access"]
+                    if not self.phone_on.value:
+                        self.push.update([], {})
                 if "phone_access" in changes and self.phone_proxy is not None:
                     self.phone_proxy.say("switch")
                 return self._json(200, self._settings_for(asker, saved))
@@ -4525,6 +4622,8 @@ class Sidebar:
                 done = self._effect(asker, act, asker, named) if restore else self._effect(asker, act, named)
             except layout.Refused as refusal:
                 return self._json(409, {"error": str(refusal)})
+            if restore and asker is not FROM_MAC and done:
+                done = {key: value for key, value in done.items() if key != "window_ids"}
             return self._json(200, {"ok": True, **(done or {})})
         if method == "GET" and path == "/past":
             return self._json(200, {"rows": self.past_fn() if self.past_fn else []})
@@ -4585,6 +4684,51 @@ class Sidebar:
         reason = f"could not save settings to {self.settings_path or SETTINGS_FILE}: {err.strerror}"
         self.log_fn(reason)
         return self._json(500, {"error": reason})
+
+    def _taskmaster(self, body, asker):
+        """What a card asks of the taskmaster: leave its folder's questions to the owner or take
+        them back, or go back on an answer."""
+        request = self._body(body) or {}
+        op, pane = request.get("op"), request.get("session")
+        if op == "leave" and isinstance(pane, str) and isinstance(request.get("on"), bool):
+            return self._leave_folder(pane, request["on"], asker)
+        if op == "go_back" and isinstance(pane, str) and isinstance(request.get("id"), str):
+            return self._go_back(pane, request["id"], asker)
+        return self._json(400, {"error": "malformed body"})
+
+    async def _taskmaster_activity(self):
+        try:
+            return self._json(200, await asyncio.to_thread(self.duty.activity, time.time()))
+        except taskmaster_duty.Left as why:
+            return self._json(500, {"error": why.reason})
+
+    def _leave_folder(self, pane, on, asker):
+        folder = self.duty.folder(pane)
+        if folder is None:
+            return self._json(409, {"error": "the session has gone"})
+        try:
+            with SETTINGS_LOCK:
+                left = load_settings(self.settings_path)["taskmaster_left"]
+                if on and not taskmaster_duty.left_to_owner(folder, left):
+                    left = left + [folder]
+                elif not on:
+                    left = [kept for kept in left if not taskmaster_duty.left_to_owner(folder, [kept])]
+                self._effect(asker, save_settings, {"taskmaster_left": left}, self.settings_path)
+        except OSError as err:
+            return self._settings_save_error(err)
+        self.duty.changed()
+        return self._json(200, {"ok": True})
+
+    async def _go_back(self, pane, answer, asker):
+        try:
+            text = await asyncio.to_thread(self.duty.go_back, pane, answer)
+        except taskmaster_duty.Left as why:
+            return self._json(409, {"error": why.reason})
+        try:
+            answering = self._effect(asker, self.action_fn, pane, "prompt", text + "\n", asker)
+        except PhoneAccessChanged:
+            return self._json(503, {"error": "phone access changed"})
+        return await self._answered(answering, asker, "prompt")
 
     def _phone_network(self, path, body):
         """Turn on the local network the row showed, or Turn off one turned on: the Mac's page alone reaches
@@ -4650,16 +4794,23 @@ class Sidebar:
         return self._json(*await self.shot_reply_fn(request["session_id"], request["photo"]))
 
     async def type_photo(self, body, asker):
-        """POST /type-photo on a gateway lease: {"session_id", "photo"}, optionally with kind=shot
-        -> (status, content_type, body) once the photo's path is typed, or refused before it is."""
+        """A gateway lease asks to type a photo, type a shot, or type and send a photo."""
         request = self._body(body)
-        if (not isinstance(request, dict) or set(request) not in ({"session_id", "photo"}, {"session_id", "photo", "kind"})
-                or ("kind" in request and request["kind"] != "shot")
-                or not all(isinstance(value, str) and value for value in request.values())):
+        if not isinstance(request, dict) or not all(isinstance(request.get(k), str) and request[k]
+                                                    for k in ("session_id", "photo")):
+            return self._json(400, {"error": "malformed body"})
+        extra = set(request) - {"session_id", "photo"}
+        options = {}
+        if extra == {"kind"} and request["kind"] == "shot":
+            options["parts"] = phone_photo.SHOT_PARTS
+        elif extra in ({"send"}, {"send", "words"}) and request["send"] is True:
+            if "words" in request and (reason := phone_photo.check_words(request["words"])):
+                return self._json(400, {"error": reason})
+            options = {"send": True, "words": request.get("words", "")}
+        elif extra:
             return self._json(400, {"error": "malformed body"})
         if self.photo_fn is None:
             return self._json(503, {"error": "this daemon cannot type a photo"})
-        options = {"parts": phone_photo.SHOT_PARTS} if "kind" in request else {}
         status, payload = await self.photo_fn(request["session_id"], request["photo"], asker, **options)
         return self._json(status, payload)
 
@@ -4684,20 +4835,20 @@ class Sidebar:
                 return self._json(409, {"error": refusal})
 
         action = self._effect(asker, self.action_fn, session_id, verb, text, asker)
-        if verb in ("answer", "prompt", "send"):
+        if verb in ("answer", "prompt", "send", "stash"):
             # Server.answer waits on the typing loop, so whatever refuses the keys, act's checks or type_keys, reaches
             # the caller.
             return self._answered(action, asker, verb)
         return self._json(200, {"ok": True})
 
     async def _answered(self, answering, asker, verb):
-        """Wait for the dispatched act that types an answer, a new prompt or raw keys.
+        """Wait for the dispatched act that types an answer, a stash, a new prompt or raw keys.
 
         None gives 200. AnswerRefused gives 409 with the reason and key count so the page can offer a click
         that typed nothing again, or 503 if the asking phone lost admission. A typing error gives 500.
         After ANSWER_SECONDS, return 504 and let the typing finish to avoid leaving partial input in the pane.
         The timeout and failure messages call a raw send an answer."""
-        noun = "prompt" if verb == "prompt" else "answer"
+        noun = verb if verb in ("prompt", "stash") else "answer"
         try:
             refusal = await asyncio.wait_for(asyncio.shield(answering), ANSWER_SECONDS)
         except asyncio.TimeoutError:
@@ -5370,6 +5521,7 @@ class FromGateway:
     held: HeldTasks
     phone_on: PhoneOnFlag
     reader: LeaseReader
+    pairing_id: str | None = None
 
     def admits(self):
         """The Mac says On, and the gateway still holds the lease open. One non-blocking peek, from any
@@ -5673,7 +5825,10 @@ class LeaseListener:
                                if isinstance(present, PresenceSkew) else "no gateway presence has said its protocol")
             return
         lease = socket.socket(fileno=os.dup(writer.get_extra_info("socket").fileno()))
-        asker = FromGateway(lease, HeldTasks(), self.phone_on, reader)
+        target = urlsplit(request.target)
+        pairings = parse_qs(target.query).get("pairing", []) if target.path in ("/type-photo", "/notice-answer") else []
+        pairing = pairings[0] if len(pairings) == 1 else None
+        asker = FromGateway(lease, HeldTasks(), self.phone_on, reader, pairing)
         try:
             admitted = asker.admits()
         except StrayLeaseByte as stray:
@@ -5685,7 +5840,7 @@ class LeaseListener:
             return
         # After that check: a byte read along with the request is the lease watcher's to report, with no 503.
         reader.seal()
-        if urlsplit(request.target).path == "/live":
+        if target.path == "/live":
             accept = live_accept(request.head)
             if accept is None:
                 await self._end_with(writer, b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
@@ -5864,31 +6019,41 @@ class GatewayProxy:
             return RowStatus.GATEWAY_UNREACHABLE
         return RowStatus.GATEWAY_MISMATCH if isinstance(present, PresenceSkew) else None
 
+    def post_notice(self, payload):
+        if self._standing() is not None:
+            return None
+        reply = self._exchange("POST", "/notice", json.dumps(payload).encode())
+        return reply if isinstance(reply, Reply) else None
+
     def _exchange(self, method, path, body):
         """-> the gateway's Reply, or GatewayUnanswered saying why there is none."""
         try:
-            return self._ask(method, path, body)
+            seconds = 40 if path == "/notice" else self.seconds
+            return self._ask(method, path, body, seconds)
         except phone_link.LinkRefused as refusal:
             return GatewayUnanswered(str(refusal))
         except TimeoutError:
-            return GatewayUnanswered(f"no answer within {self.seconds} s")
+            return GatewayUnanswered(f"no answer within {seconds} s")
         except OSError as error:
             return GatewayUnanswered(str(error))
 
-    def _ask(self, method, path, body):
-        deadline = time.monotonic() + self.seconds
+    def _ask(self, method, path, body, seconds):
+        deadline = time.monotonic() + seconds
 
-        def more():
-            """The next bytes of the reply, within what is left of the deadline."""
+        def set_remaining():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
             sock.settimeout(remaining)
+
+        def more():
+            set_remaining()
             return sock.recv(65536)
 
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(self.seconds)
+            set_remaining()
             sock.connect(str(phone_link.checked_link_dir(self.folder) / phone_link.GATEWAY_SOCK.name))
+            set_remaining()
             sock.sendall(f"{method} {path} HTTP/1.1\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
                          + body)
             received = b""
@@ -5969,6 +6134,53 @@ async def start_phone_link(server, changed_fn, log_fn, gateway_pid, folder=phone
         log_fn(f"link: not started, so no phone is served: {refusal}")
         return listener
     return listener
+
+
+@dataclass
+class PhotoSubmit:
+    """Only the mod's checked Enter can submit a phone photo."""
+    asker: object
+
+    def admits(self):
+        return self.asker.admits()
+
+
+@dataclass
+class PhotoSendNotSent:
+    reason: str
+    at: float
+
+
+@dataclass
+class PendingPhotoSend:
+    """A joined prompt needs every contributing phone's permission at every stroke."""
+    pairing: str | None
+    conversation: str | None
+    words: str = ""
+    leases: list = field(default_factory=list)
+    photos: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    # A turn can start after a stroke but before the checked Enter.
+    in_prompt: bool = False
+    other_photo_ns: int | None = None
+
+    def join(self, words, asker):
+        self.words = " ".join(filter(None, (self.words, words)))
+        # One open lease per contributing pairing leaves room for its other requests.
+        if isinstance(asker, FromGateway) and asker.pairing_id and any(
+                getattr(owner, "pairing_id", None) == asker.pairing_id for owner, _ in self.leases):
+            return
+        # A future keeps the daemon end of this request open after its reply.
+        # Revocation cancels it and shuts the gateway end before the next key.
+        held = asker.held.hold(asyncio.get_running_loop().create_future()) if isinstance(asker, FromGateway) else None
+        self.leases.append((asker, held))
+
+    def admits(self):
+        return all((held is None or not held.done()) and asker.admits() for asker, held in self.leases)
+
+    def release(self):
+        for _, held in self.leases:
+            if held is not None and not held.done():
+                held.set_result(None)
 
 
 class Bridge:
@@ -6102,9 +6314,20 @@ class Bridge:
         self.resuming = {}
         #: session id -> the question last answered from its card.
         self.answered = {}
+        #: Answers a waiting question with the option its agent recommended, in the owner's place.
+        self.duty = taskmaster_duty.Duty(
+            record=NOTIFIER_APP.parent / "taskmaster.jsonl", hook_state=HOOK_STATE_DIR, links_root=self.links.root,
+            settings=load_settings, away=lambda: self.mac_presence.away(),
+            standing=lambda pane: standing_question(find_row(self.latest, pane)), act=self.act,
+            changed=lambda: asyncio.ensure_future(self.rebuild_or_report()), log=self.log)
+        #: Session -> time Ctrl+S went out, at the hook's turn_started resolution.
+        self.stashed = {}
         #: session id -> the lock that its card's answers, prompts, keys sent and phone photos take, so they type one at a
         #: time (answer_from_card).
         self.answer_locks = {}
+        self.photo_locks = {}
+        self.photo_sends = {}
+        self.photo_send_tasks = {}
         #: The sessions whose prompt box may hold the text of a prompt or keys cut off before their Enter
         #: (type_into_box), each until the next prompt there is refused for it (left_hold) or a prompt goes in.
         self.cut_off = set()
@@ -6116,6 +6339,9 @@ class Bridge:
         self.notices = Notices()
         #: Decides each alert from successive rebuilds.
         self.watch = alerts.Watch()
+        self.mac_presence = mac_presence.Presence(self.log)
+        self.presence_read = None
+        self.phone_posts = set()
         #: The sessions whose turn ended while you were looking elsewhere.
         self.unseen = alerts.Unseen()
         #: Puts Done into those sessions' panes and takes it back.
@@ -6130,6 +6356,10 @@ class Bridge:
         #: Bumped whenever the gateway's presence connects, speaks or ends. The frame carries it, and the page
         #: fetches the Settings row again when it moves: frames also reach phones, and the row must not.
         self.phone_rev = 0
+        #: Bumped when a rebuild finds the settings changed since the one before. The frame carries it, so the page
+        #: and a phone's open settings read them again: each changes them, and neither hears of the other's save.
+        self.settings_rev = 0
+        self._settings_seen = None
         self._stop_task = None
         self._stop_parts = {}
         self._status_stop = None
@@ -6239,7 +6469,7 @@ class Bridge:
         rows, pids, live_sessions = [], [], set()
         for window_index, window in enumerate(self.app.terminal_windows, start=1):
             for tab_index, tab in enumerate(window.tabs, start=1):
-                for pane_index, session in enumerate(tab.sessions, start=1):
+                for pane_index, session in enumerate(tab_panes.of_tab(tab, self.rows), start=1):
                     # Issued together: each is a round trip to iTerm2.
                     # Unreadable is a real state, not an error to hide;
                     # classify renders it as "?".
@@ -6396,6 +6626,7 @@ class Bridge:
                         # that terminal's foreground runs when it is not the
                         # agent: text typed into the pane would go there.
                         "agent_pid": pid,
+                        "agent_tty": resources[pid][3] if pid in resources else None,
                         "tty": tty or None,
                         # The pane's id on this Mac's default tmux server, which a phone's terminal attaches to;
                         # None for a pane of another server, whose number names another pane there.
@@ -6602,6 +6833,9 @@ class Bridge:
     async def _rebuild_once(self):
         await self.app.async_refresh()
         settings = load_settings()
+        if self._settings_seen is not None and settings != self._settings_seen:
+            self.settings_rev += 1
+        self._settings_seen = settings
         sessions = await self.read_sessions()
         # What was set on the frame since the last rebuild stays in the frame a phone change pushes during this one.
         if self._complete is not None and not self._frame_under_way:
@@ -6614,6 +6848,7 @@ class Bridge:
         self.latest["version"] = version()
         self.latest["card_settings"] = {key: settings[key] for key in CARD_SETTINGS}
         self.latest["phone_rev"] = self.phone_rev
+        self.latest["settings_rev"] = self.settings_rev
         self.latest["terminal_font"] = self.terminal_font
         label = os.environ.get("AGENTS_SIDEBAR_GATEWAY_LABEL", GATEWAY_LABEL)
         self.latest["gateway_installed"] = (Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").is_file()
@@ -6667,6 +6902,8 @@ class Bridge:
         note = tabstatus.notice(settings, hooks, self.status.available)
         if note:
             self.latest["tab_status"] = note
+        self.step_photo_sends(agent_rows)
+        await self.duty.step(self.latest, agent_rows, sessions, settings)
         self._complete = dict(self.latest)
         self._frame_under_way = False
         self._push_frame()
@@ -6674,6 +6911,57 @@ class Bridge:
         # not produced anything worth calling current.
         self.last_ok = time.monotonic()
         self.read_once.set()
+        if settings["phone_access"]:
+            self.step_phone_push(agent_rows, conversations, settings)
+
+    def step_phone_push(self, rows, conversations, settings):
+        """Retire stale notices on this frame, even while a previous post is still in flight."""
+        app = self.server.sidebar
+        if not app.phone_on.value:
+            return
+        # A pane that stayed in front is a candidate until the hardware clock says who was there.
+        if self.unseen.front is not None:
+            rows = [dict(row, unseen=True) if row["session_id"] == self.unseen.front else row for row in rows]
+        app.push.update(rows, conversations, settings)
+        app.push.explain(self.duty.left(settings))
+        if (app.phone_proxy and app.push.due(time.monotonic())
+                and (self.presence_read is None or self.presence_read.done())):
+            self.presence_read = asyncio.create_task(self.check_away())
+
+    async def check_away(self):
+        reading = await asyncio.to_thread(self.mac_presence.reading)
+        if reading is None:
+            return
+        # The owner can take a question from the taskmaster while the reading is under way.
+        self.server.sidebar.push.explain(self.duty.left(await asyncio.to_thread(load_settings)))
+        for notice in self.server.sidebar.push.start(reading.away, time.monotonic(), last_input=reading.last_input):
+            if notice.finished_at is not None and notice.session_id == self.unseen.front:
+                self.unseen.sids.add(notice.session_id)
+                row = find_row(self.latest, notice.session_id)
+                if row and not row.get("unseen"):
+                    row["unseen"] = True
+                    self._push_frame()
+            task = asyncio.create_task(self.post_notice(notice))
+            self.phone_posts.add(task)
+            task.add_done_callback(self.phone_posts.discard)
+
+    async def post_notice(self, notice):
+        app = self.server.sidebar
+        if not app.phone_on.value or not app.push.holds(notice):
+            notice.unreachable()
+            return
+        reply = await asyncio.to_thread(app.phone_proxy.post_notice, notice.payload())
+        if reply is None:
+            notice.unreachable()
+            return
+        receipt = app._body(reply.body) if reply.status == 200 else None
+        if not phone_push.valid_receipt(receipt):
+            self.log("phone notice failed", reply.status)
+            notice.received([], True, time.monotonic())
+            return
+        if receipt["failed"]:
+            self.log("phone notice failures", len(receipt["failed"]))
+        notice.received(receipt["posted"], bool(receipt["failed"]), time.monotonic())
 
     def alert(self, decisions, settings):
         """Carry out what alerts.Watch decided, none of it awaited here: a
@@ -6738,20 +7026,28 @@ class Bridge:
             raise TmuxUnread(f"tmux connection {seat.connection_id!r} did not answer: {error!r}") from error
         return parse_synchronized(answer, f"%{seat.pane}")
 
-    async def type_keys(self, session, session_id, strokes, asker, pause=0, landed=None):
+    async def type_keys(self, session, session_id, strokes, asker, pause=0, landed=None, *, before_write=None):
         """Type into a pane -> how many of the strokes landed: all of them, or fewer once a phone caller loses
         admission between two; or AnswerRefused, with none typed, when a remote pane's rule (typing_refusal) or
         tmux (tmux_refusal) refuses them. `landed`, when given, counts them as they go out, for a caller whose task
         may be cancelled before this returns, and reads iTerm2's reply to each write: the first one iTerm2 did not take
         stops the typing, its status in landed.refused, and so does one it has not answered within
-        ANSWER_KEY_SECONDS, left in landed.unanswered. The only place the daemon types, so the one place both
-        refusals are asked: a remote pane's rule against the last frame, tmux's option at the stroke."""
+        ANSWER_KEY_SECONDS, left in landed.unanswered. `before_write` runs before every stroke, and the refusal it
+        gives stops the typing there, counting the strokes already in the pane. The only place the daemon types, so
+        the one place both refusals are asked: a remote pane's rule against the last frame, tmux's option at the
+        stroke."""
         refusal = typing_refusal(find_row(self.latest, session_id), strokes)
         refusal = AnswerRefused("remote_pane", refusal) if refusal else await self.tmux_refusal(session_id)
         if refusal:
             self.log("typing refused", session_id[:8], refusal.reason)
             return refusal
         for index, stroke in enumerate(strokes):
+            # A tmux read can take long enough for the box to empty. Ctrl+S would restore a stash there. The question
+            # can go between two keys too.
+            if before_write:
+                refusal = await before_write()
+                if refusal:
+                    return replace(refusal, typed=index)
             if not asker.admits():
                 self.log(f"phone typing stopped {session_id[:8]} after {index} of {len(strokes)} keys")
                 return index
@@ -6781,8 +7077,9 @@ class Bridge:
                 await asyncio.sleep(pause)
         return len(strokes)
 
-    async def pane_refusal(self, session, session_id, *, terminal_changed="its terminal changed"):
-        """A refusal (status, reason) for a phone's photo stroke or lone Enter, or None if the pane still takes it."""
+    async def pane_refusal(self, session, session_id, *, terminal_changed="its terminal changed", require_idle=False,
+                           stash=False):
+        """A refusal (status, reason) for Stash, a phone's photo stroke or lone Enter, or None if the pane takes it."""
         import iterm2.rpc
 
         gone = (404, "the session has gone")
@@ -6807,14 +7104,236 @@ class Bridge:
             return gone
         if row.get("tty") != tty:
             return 409, terminal_changed
-        reason = stroke_refusal(raw, tty, listing, editor_mode)
+        reason = stroke_refusal(raw, tty, listing, editor_mode, stash=stash)
+        if not reason and require_idle:
+            # A quiet working claim still rules out submitting a photo.
+            state = parse_state(raw, command_running=True)
+            if state == "working" or row.get("state") in ("working", "blocked"):
+                return 409, PHOTO_BUSY
+            if state != "idle":
+                return 409, "the agent's state could not be read"
         return (409, reason) if reason else None
 
-    async def type_photo(self, session_id, name, asker, parts=phone_photo.FOLDER_PARTS):
+    async def type_photo(self, session_id, name, asker, parts=phone_photo.FOLDER_PARTS, *, send=False, words=""):
+        # Other photos wait through the verdict. Answers can still land while the mod reports the box.
+        async with self.photo_locks.setdefault(session_id, asyncio.Lock()):
+            pending = self.photo_sends.get(session_id)
+            conversation = self.conversation_of(session_id)
+            status, reply = await self._type_photo(session_id, name, asker, parts, sending=send)
+            if status != 200:
+                return status, reply
+            if not send:
+                if isinstance(pending, PendingPhotoSend):
+                    # The next idle rebuild can beat the mod's report of this stroke.
+                    pending.other_photo_ns = time.time_ns()
+                return status, reply
+            if "reason" in reply:
+                sent, reason = "no", reply.pop("reason")
+            elif reply["typed"]:
+                sent, reason = await self.submit_photo(session_id, words, conversation, asker)
+            else:
+                sent, reason = "turn end", None
+            if sent == "turn end":
+                if not isinstance(pending, PendingPhotoSend):
+                    pending = PendingPhotoSend(getattr(asker, "pairing_id", None), conversation,
+                                               in_prompt=reply["typed"])
+                    self.photo_sends[session_id] = pending
+                if not reply["typed"]:
+                    pending.photos.append((name, parts))
+                pending.join(words, asker)
+            else:
+                self.finish_photo_send(session_id, reason)
+            reply["sent"] = sent
+            if reason is not None:
+                reply["reason"] = reason
+            return 200, reply
+
+    def photo_box(self, session_id, conversation):
+        row = find_row(self.latest, session_id)
+        checks = links.checks_sends(self.links.root, conversation, time.time())
+        box = self.prompt_box(row, conversation, "prompt", checks)
+        # A stale check marker can hide a photo in a draft or leave an empty box unable to submit.
+        return "unchecked" if box in ("draft", "empty") and not checks else box
+
+    async def submit_photo(self, session_id, words, conversation, asker):
+        """Wait outside the answer lock, then check the pane and box together before the checked submit."""
+        import iterm2.rpc
+
+        deadline = time.monotonic() + PHOTO_BOX_SECONDS
+        while True:
+            if not asker.admits():
+                return "no", "phone access changed"
+            box = self.photo_box(session_id, conversation)
+            if box == "photos":
+                break
+            if box == "draft":
+                return "no", PHOTO_DRAFT
+            if time.monotonic() >= deadline:
+                if box == "unchecked" or not links.is_ready(self.links.root, conversation, time.time()):
+                    return "no", PHOTO_UNCHECKED
+                return "no", PHOTO_BOX_TIMEOUT
+            await asyncio.sleep(SEND_POLL_SECONDS)
+        async with self.answer_locks.setdefault(session_id, asyncio.Lock()):
+            session = self.app.get_session_by_id(session_id)
+            refusal = await self.pane_refusal(session, session_id)
+            if refusal:
+                if refusal[1] == "it is waiting on you":
+                    return "turn end", None
+                return "no", refusal[1]
+            try:
+                state = parse_state(await session.async_get_variable("user.claudeState"), command_running=True)
+            except iterm2.rpc.RPCException:
+                return "no", "the agent's state could not be read"
+            if state in ("working", "blocked"):
+                return "turn end", None
+            if state != "idle":
+                return "no", "the agent has exited" if state == "exited" else "the agent's state could not be read"
+            reason = photo_refusal_in(self.latest, session_id)
+            if reason or self.conversation_of(session_id) != conversation:
+                return "no", reason or "the session has changed"
+            box = self.photo_box(session_id, conversation)
+            if box in ("unchecked", "unknown"):
+                return "no", PHOTO_UNCHECKED
+            if box != "photos":
+                return "no", PHOTO_DRAFT if box == "draft" else PHOTO_CLEARED
+            strokes = [words, "\r"] if words else ["\r"]
+            try:
+                refusal = await self.type_prompt(session, session_id, strokes, PhotoSubmit(asker))
+            except (OSError, links.Refused):
+                return "no", PHOTO_UNCHECKED
+            return ("no", refusal.reason) if refusal else ("now", None)
+
+    def finish_photo_send(self, session_id, reason):
+        pending = self.photo_sends.pop(session_id, None)
+        if isinstance(pending, PendingPhotoSend):
+            pending.release()
+        if reason is not None:
+            self.photo_sends[session_id] = PhotoSendNotSent(reason, time.time())
+
+    def step_photo_sends(self, agents):
+        """Check each held prompt and publish only its status, never its words or pairing."""
+        rows = {row["session_id"]: row for row in agents}
+        for row in agents:
+            row.pop("photo_send", None)
+        now = time.time()
+        for sid, pending in list(self.photo_sends.items()):
+            row = rows.get(sid)
+            if isinstance(pending, PendingPhotoSend):
+                reason = None
+                if row is None or self.app.get_session_by_id(sid) is None:
+                    reason = "the session has gone"
+                elif row.get("state") == "exited":
+                    reason = "the agent has exited"
+                elif not pending.admits():
+                    reason = "phone access changed"
+                elif self.conversation_of(sid) != pending.conversation:
+                    reason = "the session has changed"
+                elif row.get("state") == "idle" and sid not in self.photo_send_tasks:
+                    self.photo_send_tasks[sid] = asyncio.create_task(self.send_held_photo(sid, pending))
+                if reason:
+                    self.finish_photo_send(sid, reason)
+                    pending = self.photo_sends[sid]
+            if isinstance(pending, PhotoSendNotSent):
+                if now - pending.at >= 600:
+                    del self.photo_sends[sid]
+                elif row is not None:
+                    row["photo_send"] = {"state": "not sent", "reason": pending.reason}
+            elif row is not None:
+                row["photo_send"] = {"state": "waiting"}
+
+    def held_photo_box(self, sid, pending):
+        """Only a report after the last independent stroke can say that photo left the prompt."""
+        fresh = True
+        if pending.other_photo_ns is not None:
+            # The mod replaces photo-box.json first and draft.json last, only when the box kind changes.
+            # Check the final file before reading the box so a new timestamp cannot validate an old reading.
+            try:
+                folder = links.session_dir(self.links.root, pending.conversation)
+                fresh = (folder / "draft.json").lstat().st_mtime_ns > pending.other_photo_ns
+            except (OSError, links.Refused):
+                fresh = False
+        box = self.photo_box(sid, pending.conversation)
+        return "stale" if box == "empty" and not fresh else box
+
+    async def wait_for_photo_box(self, sid, asker):
+        """Wait outside the pane lock for a settled prompt or the last reading at timeout."""
+        pending = asker if isinstance(asker, PendingPhotoSend) else None
+        deadline = time.monotonic() + PHOTO_BOX_SECONDS
+        while asker.admits():
+            box = self.held_photo_box(sid, pending) if pending else self.photo_box(sid, self.conversation_of(sid))
+            if box in ("empty", "draft", "photos") or time.monotonic() >= deadline:
+                return box
+            await asyncio.sleep(SEND_POLL_SECONDS)
+
+    async def photo_box_refusal(self, sid, pending):
+        box = await self.wait_for_photo_box(sid, pending)
+        if not pending.admits():
+            return "phone access changed"
+        return self.photo_box_reason(box, pending)
+
+    @staticmethod
+    def photo_box_reason(box, pending=None):
+        """Only a hold can own photos already in the prompt."""
+        if box == "draft":
+            return PHOTO_DRAFT
+        owns_photos = pending and pending.in_prompt and pending.other_photo_ns is None
+        if box == "stale" or (box == "photos" and not owns_photos):
+            return PHOTO_ALREADY_THERE
+        if box not in ("empty", "photos"):
+            return PHOTO_UNCHECKED
+        if box == "empty" and pending and pending.in_prompt:
+            return PHOTO_CLEARED
+        return None
+
+    async def place_held_photos(self, sid, pending):
+        """Recheck the box next turn if this pass placed nothing and no held photo was cleared."""
+        box_refusal = await self.photo_box_refusal(sid, pending)
+        placed = False
+        while pending.photos:
+            if not pending.admits():
+                return "phone access changed"
+            name, parts = pending.photos[0]
+            status, reply = await self._type_photo(sid, name, pending, parts, sending=True)
+            if status != 200:
+                if box_refusal and (placed or box_refusal == PHOTO_CLEARED) and reply["error"] in PHOTO_TURN_REFUSALS:
+                    return box_refusal
+                return reply["error"]
+            pending.photos.pop(0)
+            pending.in_prompt = True
+            placed = True
+            if not box_refusal:
+                pending.other_photo_ns = None
+        return box_refusal
+
+    async def send_held_photo(self, sid, pending):
+        try:
+            async with self.photo_locks[sid]:
+                if self.photo_sends.get(sid) is not pending:
+                    return
+                reason = await self.place_held_photos(sid, pending)
+                if self.photo_sends.get(sid) is not pending:
+                    return
+                if reason in PHOTO_TURN_REFUSALS:
+                    return
+                if reason:
+                    self.finish_photo_send(sid, reason)
+                    return
+                sent, reason = await self.submit_photo(sid, pending.words, pending.conversation, pending)
+                if sent != "turn end" and self.photo_sends.get(sid) is pending:
+                    self.finish_photo_send(sid, reason)
+        except Exception as error:
+            # A failed submit may already have reached the pane. Never retry it on the next rebuild.
+            self.log("photo send failed", sid[:8], type(error).__name__)
+            if self.photo_sends.get(sid) is pending:
+                self.finish_photo_send(sid, "the Mac could not confirm the photo send")
+        finally:
+            self.photo_send_tasks.pop(sid, None)
+
+    async def _type_photo(self, session_id, name, asker, parts, *, sending=False):
         """Types a phone's photo's path into a Claude Code session in one stroke -> (status, payload): an @ mention
         (phone_photo.stroke) for a photo of at most phone_photo.MENTION_BYTES, else a bracketed paste
         (phone_photo.paste).
-        200 {"typed": true} once the one stroke landed; a refusal, every one of them before the stroke or of a stroke
+        200 {"typed": false} for a deferred stroke, {"typed": true} once it landed; a refusal before the stroke or of a stroke
         iTerm2 answered it did not type, so the pane holds no path; or 504 when iTerm2 did not answer the stroke
         within ANSWER_KEY_SECONDS, which may be in the pane.
         The session's terminal, its state and its vim mode are read again right before it, since a dialog, an exit,
@@ -6830,9 +7349,13 @@ class Bridge:
         if not present:
             return 409, {"error": "no such photo"}
         session = self.app.get_session_by_id(session_id)
-        if find_row(self.latest, session_id) is None or session is None:
+        row = find_row(self.latest, session_id)
+        if row is None or session is None:
             return 404, {"error": "the session has gone"}
         refusal = photo_refusal_in(self.latest, session_id)
+        arriving = sending and not isinstance(asker, PendingPhotoSend)
+        if arriving and refusal == "it is waiting on you":
+            refusal = prompt_refusal({**row, "state": "idle"})
         if refusal:
             return 409, {"error": refusal}
         try:
@@ -6841,13 +7364,22 @@ class Bridge:
         except phone_photo.Untypable as why:
             self.log("photo not typed", session_id[:8], str(why))
             return 500, {"error": "the photo folder's path cannot be typed"}
+        if arriving and (row.get("state") in ("working", "blocked")
+                         or isinstance(self.photo_sends.get(session_id), PendingPhotoSend)):
+            return 200, {"typed": False}
+        if arriving:
+            await self.wait_for_photo_box(session_id, asker)
+            if not asker.admits():
+                return 503, {"error": "phone access changed"}
         # One prompt, answer or photo at a time per pane, so a photo never lands among a prompt's keys or before the
         # verdict on it.
         async with self.answer_locks.setdefault(session_id, asyncio.Lock()):
-            refusal = await self.pane_refusal(session, session_id,
+            refusal = await self.pane_refusal(session, session_id, require_idle=sending,
                                               terminal_changed="its terminal changed; send the photo again")
             if refusal:
                 status, reason = refusal
+                if arriving and reason in PHOTO_TURN_REFUSALS:
+                    return 200, {"typed": False}
                 return status, {"error": reason}
             import iterm2.rpc
             landed = Landed()
@@ -6855,6 +7387,10 @@ class Bridge:
             names = None
             if parts == phone_photo.SHOT_PARTS:
                 names = self.server.typed_shots.setdefault(session_id, deque(maxlen=SHOT_LIMIT))
+            # A shot's report can arrive during the pane checks. Only this reading decides the submit.
+            if arriving:
+                box = self.photo_box(session_id, self.conversation_of(session_id))
+                box_refusal = self.photo_box_reason(box)
             try:
                 typed = await self.type_keys(session, session_id, [text], asker, landed=landed)
             except asyncio.CancelledError:
@@ -6872,6 +7408,8 @@ class Bridge:
         if landed.unanswered:
             return 504, {"error": f"iTerm2 did not answer the stroke within {ANSWER_KEY_SECONDS} s; look at the pane"}
         if typed == 1:
+            if arriving and box_refusal:
+                return 200, {"typed": True, "reason": box_refusal}
             return 200, {"typed": True}
         if landed.refused == "SESSION_NOT_FOUND":
             return 404, {"error": "the session has gone"}
@@ -6895,8 +7433,51 @@ class Bridge:
             self.log("prompt refused", session_id[:8], refusal)
         return refusal
 
+    def stash_refusal(self, session_id):
+        row = agent_row(self.latest, session_id)
+        if not row or row.get("provider") not in (None, "claude"):
+            return AnswerRefused("not_claude", "only Claude Code can stash a draft")
+        # A waiting question is exactly where Stash belongs. Keep the other foreground checks:
+        # Ctrl+S can stop terminal output in a shell.
+        reason = prompt_refusal({**row, "state": None} if row.get("state") == "blocked" else row)
+        if reason:
+            return AnswerRefused("takes_no_prompt", reason)
+        if session_id in self.stashed:
+            # Only the hook's UserPromptSubmit counts, never a clock inferred by observed_clocks.
+            turn = row.get("turn_started")
+            if session_id in self.clocks or turn is None or turn <= self.stashed[session_id]:
+                return AnswerRefused("stash_held", "your earlier stash comes back after your next message")
+        conversation = self.conversation_of(session_id)
+        checks = links.checks_sends(self.links.root, conversation, time.time())
+        if self.prompt_box(row, conversation, "prompt", checks) not in ("draft", "photos"):
+            return AnswerRefused("nothing_to_stash", "no unsent text or photos confirmed in the prompt")
+        return None
+
+    async def stash(self, session, session_id, asker):
+        """One Ctrl+S under the answer lock. A cancelled write can still have reached the pane."""
+        if session is None:
+            return AnswerRefused("session_gone", "the session has gone")
+
+        async def before_write():
+            refusal = self.stash_refusal(session_id)
+            if refusal:
+                return refusal
+            pane = await self.pane_refusal(session, session_id, stash=True)
+            if pane:
+                return AnswerRefused("takes_no_prompt", pane[1])
+            # The live reads yield to rebuilds and the box can empty while ps runs.
+            return self.stash_refusal(session_id)
+
+        landed = Landed()
+        try:
+            return await self.type_all(session, session_id, ["\x13"], asker, landed, before_write=before_write)
+        finally:
+            if landed.count or landed.unanswered:
+                # The hook records milliseconds and publishes whole seconds. A tie proves no later submit.
+                self.stashed[session_id] = round(round(landed.last_write, 3))
+
     async def act(self, session_id, verb, text, asker):
-        """Does what the page or a phone asked of a session -> for an answer, a new prompt or raw keys, AnswerRefused
+        """Does what the page or a phone asked of a session -> for an answer, a stash, a new prompt or raw keys, AnswerRefused
         when not all its keys were typed, or None once they were, which the route reports: DRAFT_HELD with none typed
         for keys sent to a Claude prompt that holds unsent text, and for a new prompt the verdict on it (type_prompt),
         or with none typed why the session takes no prompt now (takes_no_prompt) or that a cut-off one may still be in
@@ -6914,6 +7495,14 @@ class Bridge:
                 self.log("prompt refused", session_id[:8], refusal)
                 return AnswerRefused("takes_no_prompt", refusal)
         session = self.app.get_session_by_id(session_id)
+        if verb == "stash":
+            async with self.answer_locks.setdefault(session_id, asyncio.Lock()):
+                refused = await self.stash(session, session_id, asker)
+                if refused:
+                    self.log("stash refused", session_id[:8], refused.reason)
+                else:
+                    self.log("stash", session_id[:8], repr("\x13"))
+                return refused
         if verb == "send":
             strokes = keystrokes(text or "")
         if verb == "prompt":
@@ -7473,10 +8062,12 @@ class Bridge:
                 windows.append(kept)
         return tuple(windows)
 
-    def take_offer(self, named):
+    def take_offer(self, named, check=None):
         """The offer whose layout.identity() is `named`, taken for a Restore or a Dismiss, and its windows out of
         layout.json, under the offer lock; see _take."""
         with self.offer_lock:
+            if check is not None:
+                check()
             return self._take(named)
 
     def _take(self, named):
@@ -7522,7 +8113,8 @@ class Bridge:
         """Rebuild the windows iTerm2 closed, as the offer saved them, and resume each agent pane's conversation
         -> what it did, for the page; the log gets the same. Raises layout.Refused when there is no offer: a
         second Restore, or one after Dismiss, opens nothing."""
-        offer = self.take_offer(named)
+        check = AdmissionCheck(asker)
+        offer = self.take_offer(named, check)
         live = {row["conversation"] for row in self.rows
                 if row.get("conversation") and row["agent_state"] not in ("exited", None)}
         planned = await asyncio.to_thread(layout.plan, offer.windows, live, str(Path.home()),
@@ -7530,12 +8122,11 @@ class Bridge:
         screens = await self.read_screens()
         made, opened, stopped = [], [], None
         for window in offer.windows:
-            if not asker.admits():
+            try:
+                await self.make_window(window, planned, screens, made, opened, check)
+            except PhoneAccessChanged:
                 stopped = "phone access changed"
                 break
-            try:
-                self.log(handoff_line("new window", Handoff.RESTORE, asker))
-                await self.make_window(window, planned, screens, made, opened)
             # iTerm2 refusing a window, a split, a layout or a frame: what opened stays, is reported and typed
             # into, and the answer says where it stopped.
             except Exception as error:           # noqa: BLE001
@@ -7565,7 +8156,7 @@ class Bridge:
             self.log(f"restore stopped: {stopped}")
         return done
 
-    async def make_window(self, window, planned, screens, made, opened):
+    async def make_window(self, window, planned, screens, made, opened, check):
         """One closed window again: its tabs in order, each split as saved, each pane in the directory its plan
         names and sized as saved, then its frame where a display still shows it. Adds the window's id to `opened`
         and (session, saved pane, its PanePlan) to `made` for each pane as soon as iTerm2 makes them, so a later
@@ -7575,7 +8166,9 @@ class Bridge:
         for tab_node in window.tabs:
             first = layout.panes(tab_node)[0]
             profile = directory_profile(planned[first.session].directory)
+            check()
             if created is None:
+                self.log(handoff_line("new window", Handoff.RESTORE, check.asker))
                 created = await iterm2.Window.async_create(self.connection, profile_customizations=profile)
                 if created is None:
                     raise RuntimeError("iTerm2 opened no window")
@@ -7586,20 +8179,24 @@ class Bridge:
             sessions, steps = [tab.current_session], layout.splits(tab_node)
             made.append((tab.current_session, first, planned[first.session]))
             for step in steps:
+                check()
                 sessions.append(await sessions[step.source].async_split_pane(
                     vertical=step.vertical, profile_customizations=directory_profile(planned[step.pane.session].directory)))
                 made.append((sessions[-1], step.pane, planned[step.pane.session]))
             saved = [first, *(step.pane for step in steps)]
-            await self.size_panes(tab.tab_id, {session.session_id: pane for session, pane in zip(sessions, saved)})
+            sizes = {session.session_id: pane for session, pane in zip(sessions, saved)}
+            await self.size_panes(tab.tab_id, sizes, check)
         if layout.on_display(window.frame, screens):
             x, y, width, height = window.frame
+            check()
             await created.async_set_frame(iterm2.util.Frame(iterm2.util.Point(x, y), iterm2.util.Size(width, height)))
 
-    async def size_panes(self, tab_id, saved):
+    async def size_panes(self, tab_id, saved, check):
         """Give each pane of the tab its saved columns and rows. `saved` maps a session id to its saved pane.
         Set on the tab as iTerm2 lists it after the splits, whose tree is what the layout update sends."""
         import iterm2
         await self.app.async_refresh()
+        check()
         tab = self.app.get_tab_by_id(tab_id)
         for session in tab.root.sessions:
             pane = saved[session.session_id]
@@ -7690,14 +8287,15 @@ class Bridge:
         if asker is FROM_MAC:
             asyncio.ensure_future(self.focus_draft(session))
 
-    async def type_all(self, session, session_id, strokes, asker, landed):
+    async def type_all(self, session, session_id, strokes, asker, landed, *, before_write=None):
         """Types an answer's, a new prompt's or raw keys' strokes -> None once iTerm2 has answered that every one is
         in the pane, or why not: type_keys' refusal, with none typed, or what `landed`, which counts them, says of the
         rest (Landed.shortfall)."""
         import iterm2.rpc
         malformed = None
         try:
-            typed = await self.type_keys(session, session_id, strokes, asker, pause=0.05, landed=landed)
+            typed = await self.type_keys(session, session_id, strokes, asker, pause=0.05, landed=landed,
+                                         before_write=before_write)
             if isinstance(typed, AnswerRefused):
                 return typed
         except iterm2.rpc.RPCException as error:
@@ -7712,6 +8310,9 @@ class Bridge:
         """type_all for a new prompt or raw keys. Text cut off before its Enter may stay in the prompt box, so the
         session joins self.cut_off however the typing ends, a cancel included. Keys sent to a question count too: it
         may have closed before they went in."""
+        # A mod report can disappear between the photo's check and type_prompt's own read.
+        if isinstance(asker, PhotoSubmit) and strokes[-1:] != [QUEUED_ENTER]:
+            return AnswerRefused("takes_no_prompt", PHOTO_UNCHECKED)
         landed = Landed()
         try:
             return await self.type_all(session, session_id, strokes, asker, landed)
@@ -7797,15 +8398,32 @@ class Bridge:
         """
         row = find_row(self.latest, session_id)
         standing = standing_question(row)
-        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"))
+        click = text if isinstance(text, phone_push.Click) else None
+        hand = asker if isinstance(asker, taskmaster_duty.Hand) else None
+
+        async def check_notice():
+            # A rebuild may replace the question while tmux is answering.
+            current = standing_question(find_row(self.latest, session_id))
+            if not self.server.sidebar.push.holds(click.notice) or current != click.notice.question:
+                return UNKNOWN_NOTICE
+            if click.notice.spent:
+                return ANSWERED_FROM_CARD
+
+        if click:
+            refusal = await check_notice()
+            if refusal:
+                self.log("answer refused", session_id[:8], refusal.code)
+                return refusal
+            text = click.text()
+        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"), hand=hand)
         # Asked before the click is remembered: a key a remote pane may not
         # take now leaves the question open to the next click.
         if isinstance(keys, AnswerRefused):
-            self.log("answer refused", session_id[:8], repr(text))
+            self.log("answer refused", session_id[:8], keys.code)
             return keys
         refusal = typing_refusal(row, keys)
         if refusal:
-            self.log("answer refused", session_id[:8], refusal)
+            self.log("answer refused", session_id[:8], "remote_pane")
             return AnswerRefused("remote_pane", refusal)
         held = self.draft_refusal(row, session, session_id, asker, "answer")
         if held:
@@ -7813,20 +8431,38 @@ class Bridge:
         # Remembered before the typing, as `resume` holds its click: each click
         # is its own task, and a second one lands in the pauses between strokes.
         before = self.answered.get(session_id)
-        self.answered[session_id] = next_answered(standing, before)
+        if hand and "set" in standing:
+            self.answered[session_id] = {**standing, "typed": len(standing["set"]) + 1}
+        else:
+            self.answered[session_id] = next_answered(standing, before)
         landed = Landed()
+
+        async def check_hand():
+            hand.typed = landed.count > 0
+            await hand.check()
+
         try:
-            refused = await self.type_all(session, session_id, keys, asker, landed)
+            refused = await self.type_all(session, session_id, keys, asker, landed,
+                                          before_write=check_notice if click else check_hand if hand else None)
         finally:
+            if click and (landed.count or landed.unanswered):
+                click.notice.spent = True
+            if hand and (landed.count or landed.unanswered):
+                hand.typed = True
+                hand.whole = landed.count + landed.unanswered == len(keys)
             # Only a click that typed nothing is forgotten: keys already in the pane belong to this answer,
             # and a next click would type over them. Counted as they land, since a phone's Forget cancels
             # this task in a pause between two keys; a key sent and not yet answered may be in the pane too.
-            if landed.count == 0 and not landed.unanswered and before is None:
+            # A Hand's walk cut short is forgotten as well: the card's first step goes back to the first question.
+            forgotten = landed.count == 0 and not landed.unanswered or hand and "set" in standing and not hand.whole
+            if forgotten and before is None:
                 self.answered.pop(session_id, None)      # a rebuild may have dropped it meanwhile
-            elif landed.count == 0 and not landed.unanswered:
+            elif forgotten:
                 self.answered[session_id] = before
         if refused is None:
-            self.log("answer", session_id[:8], repr("".join(keys)))
+            self.log("answer", session_id[:8], "notice" if click else repr("".join(keys)))
+        elif click:
+            self.log("answer refused", session_id[:8], refused.code)
         return refused
 
     async def tmux_servers_here(self, tables, here, local_panes):
@@ -8489,6 +9125,7 @@ async def main(connection):
     server = Server(sidebar, health_fn=lambda: bridge.healthy(),
                     restart_fn=lambda: asyncio.ensure_future(bridge.stop_and_restart()))
     bridge = Bridge(connection, server, meters)
+    sidebar.duty = bridge.duty
     bridge.loop = asyncio.get_running_loop()
     bridge.player = sound.Player.for_dir(os.path.join(STATUS_DIR, "tones"), bridge.log)
     bridge.app = await iterm2.async_get_app(connection)

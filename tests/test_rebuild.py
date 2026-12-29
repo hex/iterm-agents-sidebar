@@ -147,6 +147,7 @@ class Tab:
     tab_id = "t1"
     tmux_connection_id = None
     sessions = (Session(),)
+    minimized_sessions = ()
 
 
 class Window:
@@ -167,6 +168,23 @@ def test_a_sessions_variables_are_read_together(monkeypatch):
     rows = asyncio.run(b.read_sessions())
     assert rows[0]["path"] == "/Users/x/atlas"
     assert Session.most_in_flight == len(sidebar.SESSION_VARIABLES)
+
+
+def test_a_maximized_pane_leaves_the_panes_it_hides_their_rows_and_their_places(monkeypatch):
+    """The phone's terminal maximizes the pane it shows, and the next one it steps to is one of those hidden."""
+    b = bridge(monkeypatch, [])
+    left, middle, right = (type("Pane", (Session,), {"session_id": sid})() for sid in ("left", "middle", "right"))
+
+    def shows(sessions, minimized):
+        tab = type("Tab3", (Tab,), {"sessions": sessions, "minimized_sessions": minimized})
+        window = type("W", (Window,), {"tabs": (tab(),)})
+        b.app = type("A", (NoWindows,), {"terminal_windows": (window(),)})()
+        b.rows = asyncio.run(b.read_sessions())
+        return [(row["session_id"], row["pane_index"]) for row in b.rows]
+    split = [("left", 1), ("middle", 2), ("right", 3)]
+    assert shows((left, middle, right), ()) == split
+    assert shows((right,), (left, middle)) == split
+    assert shows((middle,), (right, left)) == split
 
 
 class CodexSession(Session):
@@ -820,6 +838,7 @@ def approved(args=f"/bin/zsh -lc bash tests/codex-watcher/run.sh", started=ASKED
 
 def test_an_approved_codex_command_is_seen_running_under_codex():
     assert approved() is True
+    assert approved(question=dict(GATED, summary=GATED["summary"] + "…")) is True
 
 
 def test_a_command_started_before_the_prompt_is_not_its_answer():
@@ -985,7 +1004,7 @@ def test_a_stale_click_on_a_codex_card_is_not_typed_once_its_approved_command_ru
     click = json.dumps({"gate": "yes", "id": "f" * 32})
     asyncio.run(b.act("s7", "answer", click, sidebar.FROM_MAC))
     assert pane.typed == []
-    assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == f"answer refused s7 {click!r}"
+    assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == "answer refused s7 no_question"
 
 
 def file_state(directory, session, text):
@@ -1335,6 +1354,41 @@ def test_a_turn_that_ends_in_front_of_you_is_not_pushed_as_unseen(monkeypatch):
     pane.title = "π > Fix login"
     asyncio.run(b.rebuild())
     assert sidebar.find_row(b.server.sent[-1], "s3")["state"] == "idle"
+    assert "unseen" not in sidebar.find_row(b.server.sent[-1], "s3")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_the_front_pane_notifies_once_when_nobody_is_at_the_mac(monkeypatch, tmp_path):
+    sidebar.SETTINGS_FILE.write_text(json.dumps({"phone_access": True, "sound_done": False}))
+    b = bridge(monkeypatch, [])
+    b.server = Frames()
+    pane = OmpPaneRetitled()
+    b.app = in_front(one_session(pane), pane)
+    posts, readings = [], []
+
+    def post(payload):
+        posts.append((payload["session"], payload["text"]))
+        return types.SimpleNamespace(status=200, body=b'{"posted":["phone"],"failed":[]}')
+
+    def presence():
+        readings.append(True)
+        return sidebar.mac_presence.Reading(True, 1)
+
+    b.server.sidebar = sidebar.Sidebar("token", tmp_path / "page.html", b.frame, b.act, settings_path=sidebar.SETTINGS_FILE)
+    b.server.sidebar.phone_proxy = types.SimpleNamespace(post_notice=post)
+    monkeypatch.setattr(b.mac_presence, "reading", presence)
+    monkeypatch.setattr(b, "alert", lambda *_: None)
+    await b.rebuild()
+    pane.title = "π > Fix login"
+    for _ in range(2):
+        await b.rebuild()
+        if b.presence_read:
+            await b.presence_read
+        await asyncio.gather(*b.phone_posts)
+    assert (posts, readings) == ([("s3", "Finished")], [True])
+    assert sidebar.find_row(b.server.sent[-1], "s3")["unseen"] is True
+    b.unseen.seen("s3")
+    await b.rebuild()
     assert "unseen" not in sidebar.find_row(b.server.sent[-1], "s3")
 
 
@@ -1750,7 +1804,7 @@ def test_a_remote_question_whose_options_show_previews_is_answered_in_its_pane(m
     asyncio.run(b.act("s1", "answer", json.dumps({"pick": 2, "question": "Which one?"}), sidebar.FROM_MAC))
     assert pane.typed == []
     assert (tmp_path / "daemon.log").read_text().splitlines()[-1].split(" ", 2)[2] == (
-        "answer refused s1 replies do not reach a remote session yet")
+        "answer refused s1 remote_pane")
 
 
 def test_a_remote_codex_row_opens_nothing_this_machine_holds(monkeypatch, tmp_path):
@@ -1942,7 +1996,8 @@ class TwoPanes(NoWindows):
     """iTerm2 with two sessions, which the tab status writes by id."""
     def __init__(self, *sids):
         self.panes = {sid: types.SimpleNamespace(session_id=sid) for sid in sids}
-        self.terminal_windows = [types.SimpleNamespace(tabs=[types.SimpleNamespace(sessions=list(self.panes.values()))])]
+        self.terminal_windows = [types.SimpleNamespace(tabs=[types.SimpleNamespace(
+            sessions=list(self.panes.values()), minimized_sessions=[])])]
 
     def get_session_by_id(self, session_id):
         return self.panes.get(session_id)
@@ -2102,6 +2157,7 @@ def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch,
     # The accounts as the meters shape them, from fixed readings: no store, no Keychain, no network.
     b.meters = type("Meters", (), {"snapshot": lambda self: accounts.meters_snapshot(stored, readings, "acct-1"),
                                    "last_switch": None})()
+    b.repository = "https://github.com/example/agents-sidebar"
     monkeypatch.setattr(codex, "read_limits",
                         lambda *_: codex.limits_from_lines([rollout, reserve, on_reserve], 1789480000))
     # The panel follows the terminal in front by default, and its background reads as a colour.
@@ -2130,7 +2186,7 @@ def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch,
              context=40, branch="feat/cache", idle_since=1789479600, task=sidebar.read_task("s-luna")),
         pane("s-ask", 3, 1, "/Users/x/atlas", "\u2733 atlas", agent_state="blocked", blocked_since=1789480800,
              model="Fable 5.1", question=sidebar.parse_question(json.dumps({"question": asked})),
-             task=sidebar.read_task("s-ask")),
+             task=sidebar.read_task("s-ask"), agents=2),
         pane("s-mate", 3, 2, "/Users/x/atlas", "\u2733 general-purpose", agent_state="working", team="atlas-team",
              agent_name="atlas-tests", model="Opus 5", working_since=1789479700),
         pane("s-zsh", 4, 1, "/Users/x/notes", "zsh", branch="main")]
@@ -2160,6 +2216,54 @@ def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch,
     assert PHONE_FRAME.read_text() == sent
 
 
+def test_the_frame_of_resting_cards_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch, tmp_path):
+    """phone-app/Tests/Fixtures/daemon-frame-resting.json: what a card shows past its first question and report. A
+    command and why the agent wants it, a turn that failed over a failed Codex job, a project's commands, an exited
+    session to resume, and the windows iTerm2 closed. WRITE_PHONE_FRAME=1 writes it afresh."""
+    pushed = []
+    b = bridge(monkeypatch, [])
+    monkeypatch.setattr(sidebar.codex, "read_limits", lambda *_: None)
+    b.server = type("Frames", (Quiet,), {"broadcast": lambda self, frame: pushed.append(frame)})()
+    monkeypatch.setattr(sidebar, "HOOK_STATE_DIR", str(tmp_path))
+    saved = [sidebar.layout.Pane(f"closed-{at}", "/Users/x/web-shop", "claude", None, 120, 40) for at in range(6)]
+    b.offer = sidebar.layout.Layout(1789470000.0, tuple(
+        sidebar.layout.Window((0, 0, 1200, 800), tuple(saved[at:at + 3])) for at in (0, 3)))
+
+    def pane(session_id, tab, path, name, **more):
+        return {"session_id": session_id, "window_id": "w1", "tab_id": f"t{tab}", "window_index": 1, "tab_index": tab,
+                "pane_index": 1, "path": path, "auto_name": name, "job_name": None, "provider": "claude", **more}
+    asked = {"tool": "Bash", "summary": "npm run migrate -- --env staging --to 20261228_add_cache_size --verbose",
+             "reason": "Apply the new column to the staging database before the tests run", "id": "gate-1"}
+    panes = [
+        pane("s9", 1, "/Users/x/web-shop", "claude", agent_state="blocked", blocked_since=1789479760, question=asked),
+        pane("s-cache", 2, "/Users/x/cache", "claude", agent_state="idle", idle_since=1789479600, model="Fable 5.1",
+             context=40, branch="feat/cache", stop_error="overloaded_error",
+             conversation="0f8fad5b-d9cb-469f-a165-70867728950e",
+             commands=[{"name": "test", "description": "Runs the unit tests."},
+                       {"name": "deploy-staging", "description": "Deploys the branch to staging"},
+                       {"name": "lint", "description": None}, {"name": "seed", "description": "Fills the database"}],
+             subagents=[{"id": "job-1", "parent": None, "type": "review", "since": 1789479400, "ended": 1789479580,
+                         "name": None, "model": None, "provider": "codex", "phase": "failed"}]),
+        pane("s-old", 3, "/Users/x/old-api", "claude", agent_state="exited", resumable=True)]
+
+    async def only_panes():
+        return panes
+    monkeypatch.setattr(b, "read_sessions", only_panes)
+
+    async def unpainted(*_):
+        pass
+    for painter in (b.marks, b.tab_colours, b.status):
+        monkeypatch.setattr(painter, "step", unpainted)
+    asyncio.run(b.rebuild())
+    frame = json.loads(pushed[-1].decode().removeprefix("data: "))
+    frame["version"] = "0"
+    sent = json.dumps(frame, indent=1, sort_keys=True) + "\n"
+    fixture = PHONE_FRAME.with_name("daemon-frame-resting.json")
+    if os.environ.get("WRITE_PHONE_FRAME") == "1":
+        fixture.write_text(sent)
+    assert fixture.read_text() == sent
+
+
 def test_the_frame_carries_what_a_phone_card_reads(monkeypatch, tmp_path):
     """A phone draws the card from the frame alone: the row's question, clocks and subagents, and the
     settings that change what a card shows, read from the settings file at this rebuild."""
@@ -2180,7 +2284,8 @@ def test_the_frame_carries_what_a_phone_card_reads(monkeypatch, tmp_path):
     assert frame["card_settings"] == {
         "context_threshold": 55, "show_branch": False, "show_model": True, "show_task": True,
         "show_task_activity": True, "show_task_age": False, "show_task_bar": True, "show_agents": True,
-        "finished_wash": True}
+        "finished_first": True, "finished_wash": True, "project_commands": "both", "show_task_list": True,
+        "show_shells": True, "auto_switch": False}
     [card] = [row for group in frame["groups"] for row in group["rows"] if row["session_id"] == "s9"]
     assert card["state"] == "blocked"
     assert card["blocked_since"] == 1789480900
@@ -2308,3 +2413,16 @@ def test_a_projects_commands_are_read_once_a_minute(monkeypatch, tmp_path):
         clock[0] = now
         asyncio.run(b.read_sessions())
     assert read == [session.path, session.path]
+
+
+def test_the_frames_settings_rev_moves_with_a_saved_setting_and_with_nothing_else(monkeypatch):
+    """The panel's page and the phone's settings read the settings again when this number moves, so a setting changed
+    in one shows in the other; one that moved on every rebuild would have them read without end."""
+    b = bridge(monkeypatch, [])
+    asyncio.run(b.rebuild())
+    asyncio.run(b.rebuild())
+    assert b.latest["settings_rev"] == 0
+    sidebar.save_settings({"taskmaster": True})
+    asyncio.run(b.rebuild())
+    asyncio.run(b.rebuild())
+    assert b.latest["settings_rev"] == 1

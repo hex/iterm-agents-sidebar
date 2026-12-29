@@ -930,7 +930,7 @@ Each names the pick and the alternative it beat. Where the owner ruled, on
    `PHONE_FORWARD_LIMIT` (8) places while it runs, as any forwarded
    request does, so a video holds at most one; while all 8 are taken, its
    next batch waits for a place. The app's key bar is the terminal's (Esc,
-   ^C, Tab, Shift-Tab, arrows, Enter, next window).
+   ^C, Tab, Shift-Tab, arrows, Enter, next).
    **Order within one video holds already.** `_forward` in
    `phone_ports.py` holds the forward's lease until the daemon has ended
    what it ran under it, so a gateway that starts the next forward only

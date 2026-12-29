@@ -19,7 +19,7 @@ struct CameraScreen: View {
     @State private var frozen: CGImage?
     @State private var fullSize = false
     @State private var shots: [CameraUpload] = []
-    @State private var terminal: TerminalSession?
+    @State private var terminal: TerminalVisit?
     @State private var opened: ShotAnswer?
     @State private var fixtureMarks: Int?
     private let ink = PanelInk(palette: .fixed(dark: true))
@@ -96,8 +96,8 @@ struct CameraScreen: View {
                 }
             }
         }
-        .fullScreenCover(item: $terminal) { session in
-            TerminalScreen(session: session, ink: ink, face: nil, photo: nil) { terminal = nil }
+        .fullScreenCover(item: $terminal) { visit in
+            TerminalScreen(visit: visit, ink: ink, trayTime: nil) { terminal = nil }
         }
         .onChange(of: actions.cameraRows) { _, _ in shots.forEach(actions.follow) }
         .onChange(of: shots.map(\.upload)) { _, _ in shots.forEach(actions.follow) }
@@ -255,7 +255,7 @@ struct CameraScreen: View {
                     }
                     if state.actions.contains(.terminal), let pane = row?.tmuxPane {
                         Button("Terminal") {
-                            terminal = actions.terminal(on: pane, label: row?.label ?? shot.subject)
+                            terminal = TerminalVisit(on: pane, label: row?.label ?? shot.subject, actions: actions)
                         }
                         .padding(.horizontal, 16).frame(height: 44).glass(in: .capsule)
                     }

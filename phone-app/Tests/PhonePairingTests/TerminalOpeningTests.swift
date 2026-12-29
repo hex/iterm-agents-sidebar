@@ -58,8 +58,7 @@ private func ended(_ opened: TerminalOpened) -> TerminalEnd? {
         "The Mac refused to open a terminal: malformed pane.",
         "The Mac no longer lists this pane: its session left tmux or closed, or the Mac has not sent this phone the "
             + "panel since its ports opened.",
-        "This phone already holds four terminals on the Mac. One that is not open ends within 30 s of its open, and one "
-            + "whose phone stopped answering within 35 s.",
+        "This phone already has four terminals open on the Mac. One whose phone stopped answering ends within 35 s.",
         "The Mac found no tmux in /opt/homebrew/bin, /usr/local/bin, /opt/local/bin or /usr/bin.",
         "The Mac refused to open a terminal: phone access changed on the Mac.",
         "The Mac refused to open a terminal: this device is not paired with the Mac.",

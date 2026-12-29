@@ -35,6 +35,10 @@
     /* Limit bars: headroom, climbing, near the limit. claude-swap's bands, with
        an amber and a red that still read as amber and red on a light panel. */
     --sev-ok: #228739; --sev-warn: #c98a0b; --sev-crit: #dc2626;
+    /* The taskmaster's hood in the footer, on and off. The badge's green is
+       darker: white words on the hood's own read at 3.5:1. */
+    --hood-on: #1f9d45; --hood-off: #8a8a90;
+    --tm-on-bg: #17752f; --tm-on-ink: #fff;
     --rec-ink: #3d6b3d;
     /* What fills a context: the conversation, system and tools, memory,
        agents and skills. Categorical slots, CVD-checked on this surface. */
@@ -81,6 +85,8 @@
       --exposed-ink: #c9a35a;
       --alert-bg: #fb8b5e2b;
       --sev-ok: #30d158; --sev-warn: #d7af5f; --sev-crit: #d75f5f;
+      --hood-on: #30d158; --hood-off: #8e8e93;
+      --tm-on-bg: #30d158; --tm-on-ink: #06240e;
       --rec-ink: #8ec07c;
       --ctx-conv: #3987e5; --ctx-sys: #d95926; --ctx-mem: #199e70; --ctx-agents: #c98500;
       --card-edge: 0 0 0 1px var(--card-border);
@@ -100,6 +106,8 @@
       --exposed-ink: #c9a35a;
       --alert-bg: #fb8b5e2b;
       --sev-ok: #30d158; --sev-warn: #d7af5f; --sev-crit: #d75f5f;
+      --hood-on: #30d158; --hood-off: #8e8e93;
+      --tm-on-bg: #30d158; --tm-on-ink: #06240e;
       --rec-ink: #8ec07c;
       --ctx-conv: #3987e5; --ctx-sys: #d95926; --ctx-mem: #199e70; --ctx-agents: #c98500;
       --card-edge: 0 0 0 1px var(--card-border);
@@ -211,7 +219,7 @@
      themselves rather than laying a colour over them, so it works on any
      background; the depth of each edge follows the scroll position, and the
      edge you have reached goes crisp. */
-  #groups, #settings .set-body, #budget .hist-body {
+  #groups, :is(#settings, #tm-log) .set-body, #budget .hist-body {
     -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top),
                                         #000 calc(100% - var(--fade-foot)), transparent 100%);
             mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top),
@@ -221,11 +229,11 @@
      understood the initial values stand, which is a crisp top and a faded
      foot -- true for a list at rest. */
   @supports (animation-timeline: scroll(self y)) {
-    #groups, #settings .set-body, #budget .hist-body {
+    #groups, :is(#settings, #tm-log) .set-body, #budget .hist-body {
       animation: groups-scroll-fade linear both; animation-timeline: scroll(self y);
     }
   }
-  @media (prefers-reduced-motion: reduce) { #groups, #settings .set-body, #budget .hist-body { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #groups, :is(#settings, #tm-log) .set-body, #budget .hist-body { animation: none; } }
   li.line.card {
     /* The list's fade depth plus a gap: a card revealed for a question
        stops clear of the fade, not inside it. */
@@ -454,9 +462,10 @@
   .shell-sum.quiet { opacity: .7; }
   .shell-sum.quiet:hover { color: var(--dim); }
   .shell-sum .mi { width: 10px; height: 10px; }
+  .shell-sum .n { color: var(--fg); font-weight: 500; }
   .shell-sum .chev { margin-left: auto; transition: transform .15s ease-out; }
   .shell-sum[aria-expanded="true"] .chev { transform: rotate(90deg); }
-  li.line.card.blocked .shell-sum { border-top-color: color-mix(in srgb, var(--blocked-border) 40%, transparent); }
+  li.line.card.blocked :is(.shell-sum, .tm-entry) { border-top-color: color-mix(in srgb, var(--blocked-border) 40%, transparent); }
   .shell-sum[aria-expanded="true"] { margin-bottom: 2px; }
   /* A card's open tasks: the checklist the session keeps, folded into one
      line like the shells. A pending task wears a hollow ring and a started
@@ -468,14 +477,61 @@
   .started-mark { background: linear-gradient(90deg, var(--dim) 50%, transparent 50%); }
   .children button.row > :is(.todo-mark, .started-mark):first-child { margin-left: 7px; margin-top: 3px; }
   .children button.row.todo .label { color: var(--dim); font-weight: 400; }
-  .tasks-sum .n { color: var(--fg); font-weight: 500; }
   /* A card's scheduled prompts, folded the same way: a mark for whether
      the prompt comes back, the prompt, and when it runs at the row's end. */
-  .crons-sum .n { color: var(--fg); font-weight: 500; }
   .children button.row > .cron-mark { flex: none; width: 10px; height: 10px; margin: 4px 6px 0 7px; color: var(--dim); }
   .cron-when { margin-left: auto; flex: none; }
   .cron-when.raw { font-family: ui-monospace, Menlo, monospace; font-size: 10px; }
   .cron-when.due { color: var(--warn); }
+  /* What the taskmaster answered, folded the same way. An answer is a block
+     rather than a row, since it holds a button: each question over the option
+     picked and how sure the model was, then its reason and Go back, all from
+     where the line's words start. */
+  .tm-sum .mi { width: 12px; height: 12px; }
+  .tm-entry {
+    margin: 0 10px 0 28px; padding: 5px 0 8px; overflow-wrap: anywhere;
+    font: 400 11px/1.4 -apple-system, sans-serif; color: var(--dim);
+  }
+  .tm-entry + .tm-entry { padding-top: 8px; border-top: 1px dotted var(--card-border); }
+  .tm-entry > p { margin: 0; }
+  .tm-pick { display: flex; align-items: baseline; gap: 8px; color: var(--fg); font-size: 12px; font-weight: 500; }
+  .tm-pick > span:first-child { min-width: 0; }
+  .tm-pick > .tm-sure { margin-left: auto; flex: none; color: var(--dim); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .tm-pick + .tm-ask { margin-top: 5px; }
+  .tm-why { margin-top: 3px; }
+  .tm-back {
+    margin-top: 6px; padding: 3px 9px; border: 0; border-radius: 6px; cursor: default;
+    font: 500 11px/normal -apple-system, sans-serif; color: var(--fg); background: var(--tint-ctl);
+  }
+  .tm-back:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  .tm-back:disabled { opacity: .5; }
+  /* The taskmaster's activity: a card a session, a line a decision, which
+     opens in place. A tick is an answer it gave, the person a question it
+     left to you, the question mark one whose answer it did not see land. */
+  #tm-log .set-title em { flex: none; font: 400 11px/1.2 -apple-system, sans-serif; letter-spacing: 0; color: var(--dim); }
+  .tm-line {
+    display: flex; align-items: flex-start; gap: 8px; width: 100%; margin: 0; padding: 6px 10px; border: 0;
+    background: none; text-align: left; cursor: default; color: var(--fg); font: 400 12px/1.38 -apple-system, sans-serif;
+  }
+  #tm-log .set-card > :last-child { padding-bottom: 9px; }
+  .tm-line:hover { background: var(--tint-row); }
+  .tm-line:focus-visible { outline: 2px solid var(--hot); outline-offset: -2px; }
+  .tm-line > .mi { flex: none; width: 13px; height: 13px; margin-top: 2px; color: var(--dim); }
+  .tm-line[data-outcome="answered"] > .mi { color: var(--tm-on-bg); }
+  /* With less than their basis left for the words, the time goes under them. */
+  .tm-said { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; }
+  .tm-words { flex: 1 1 140px; min-width: 0; }
+  .tm-words > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tm-line[aria-expanded="true"] .tm-words > span { white-space: normal; overflow-wrap: anywhere; }
+  .tm-sub { color: var(--dim); font-size: 11px; }
+  .tm-at { flex: none; margin: 1px 0 0 auto; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tm-more { padding: 0 10px 8px 31px; overflow-wrap: anywhere; font: 400 11.5px/1.4 -apple-system, sans-serif; color: var(--dim); }
+  .tm-more > p { margin: 0; }
+  .tm-more > p + p { margin-top: 3px; }
+  .tm-more > .tm-rec { color: var(--fg); font-weight: 500; }
+  .tm-more > .tm-back { display: block; }
+  .tm-more > .tm-refused { margin-top: 5px; color: var(--alert); }
+  .tm-none { margin: 0; padding: 4px 0 6px; color: var(--dim); font: 400 12px/1.4 -apple-system, sans-serif; overflow-wrap: anywhere; }
   /* Shell rows hang off the summary line, so their elbow drops from its
      10px terminal icon, which sits 10px in. */
   .children.shell-rows {
@@ -878,6 +934,9 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--hot) 22%, transparent);
   }
   .menu button.danger:hover { background: var(--alert); }
+  /* An item that is on or off: its tick at the end of the line while it is on. */
+  .menu button[aria-checked="true"] { display: flex; align-items: center; gap: 14px; }
+  .menu button[aria-checked="true"] > .mi { width: 11px; height: 11px; margin-left: auto; }
   /* /clear cannot be undone, so it takes a second, deliberate click. */
   .menu button.armed { color: var(--alert); font-weight: 700; }
   .menu button.armed:hover { background: var(--alert); color: var(--accent-ink); }
@@ -1199,7 +1258,7 @@
   li.line.card > .answers > .answer.tick[aria-checked="true"]::before { background: var(--blocked-text); }
   li.line.card > .answers > .answer.send { align-self: flex-start; font-weight: 600; }
   li.line.card.asking > button.row .stack > .task, li.line.card.asking > button.row .stack > .model,
-  li.line.card.asking > .children, li.line.card.asking > .shell-sum { display: none; }
+  li.line.card.asking > .children:not(.tm-rows), li.line.card.asking > .shell-sum:not(.tm-sum) { display: none; }
   .asks .asks-cmd { font: 400 10.5px/1.35 ui-monospace, Menlo, monospace; }
   .asks .asks-gate .asks-cmd { overflow-wrap: anywhere; }
   /* The ellipsis goes on the text, not the chip. A chip is a flex box, and
@@ -1417,13 +1476,18 @@
     display: flex; gap: 5px; min-width: 0; margin: 0 10px 7px; padding-top: 6px;
     border-top: 1px dotted var(--card-border);
   }
-  li.line.card > .cmd-chips > .cmd-chip {
+  li.line.card > .cmd-chips > .cmd-chip, .refusal > .stash {
     flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: 500 11px/normal ui-monospace, Menlo, monospace; letter-spacing: -.01em;
     color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent);
     border: 0; border-radius: 6px; padding: 3px 7px;
   }
-  li.line.card > .cmd-chips > .cmd-chip:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+  li.line.card > .cmd-chips > .cmd-chip:hover, .refusal > .stash:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--fg) 12%, transparent);
+  }
+  .refusal > .stash { margin-left: 5px; min-height: 24px; vertical-align: middle; font-family: -apple-system, sans-serif; }
+  .refusal > .stash:disabled { opacity: .5; }
+  .refusal > .stash:focus-visible { outline: 1px solid var(--hot); outline-offset: 1px; }
   li.line.card > .cmd-chips > .cmd-chip.more { flex: none; color: var(--dim); font-family: -apple-system, sans-serif; }
   li.line.card > .resume:disabled { opacity: .5; }
   /* Why a command from the menu was not typed, under the card it was meant
@@ -1488,7 +1552,8 @@
      selector outranks the rule that starts its animation, since an
      `animation` shorthand sets the play state back to running. */
   html.hidden-page .sweep, html.hidden-page .sweep > span, html.hidden-page .busy i, html.hidden-page .word.blocked,
-  html.hidden-page .pair-badge.open,
+  html.hidden-page .pair-badge.open, html.hidden-page #taskmaster[data-state="deciding"] .light,
+  html.hidden-page #tm-watch.deciding .light, #tm-watch.deciding .out-of-view .light,
   .out-of-view > .sweep, .out-of-view > .sweep > span, .busy.out-of-view i, .word.blocked.out-of-view,
   .pair-badge.open.out-of-view { animation-play-state: paused; }
   /* A turn that has run long enough to be worth a look: warm outline, no fill,
@@ -1538,6 +1603,8 @@
     font-variant-numeric: tabular-nums; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
   }
+  /* The line between the taskmaster and the version, gone with the version. */
+  #release:not(:empty) { min-height: 18px; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); }
   #release .take { flex: none; }
   #release .notes {
     width: auto; height: 18px; min-width: 0; padding: 0 4px; margin-left: -4px;
@@ -1576,12 +1643,66 @@
   .shell-pop button:focus-visible, #budget .acct-name:focus-visible,
   #budget .acct-item-name:focus-visible, #budget .acct-add:focus-visible,
   #budget .acct-switch:focus-visible, #budget .acct-rename:focus-visible,
-  #budget .lim-toggle:focus-visible, #budget .fold-act:focus-visible,
+  #budget .lim-toggle:focus-visible, #budget .fold-act:focus-visible, .tm-back:focus-visible,
   li.line.card > .resume:focus-visible, li.line.card > .answers > .answer:focus-visible {
     outline: 1px solid var(--hot); outline-offset: 1px;
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--hot) 22%, transparent);
   }
   #gear[aria-expanded="true"] { color: var(--fg); background: var(--tint-ctl); }
+  /* The taskmaster, a hooded monk with a visor: grey with the visor dark while
+     it is off, the hood green and the visor white while it is on, and a light
+     along the visor while the model works. The inside of the hood is dark and
+     the face light in both themes, so the icon never turns into its own
+     negative on white. While it is on, a badge beside the hood says so. */
+  #bar #taskmaster { flex: none; }
+  #bar #taskmaster:not([data-state="off"]) { width: auto; gap: 4px; padding: 0 5px 0 3px; }
+  #bar #taskmaster svg { flex: none; width: 18px; height: 18px; fill: none; }
+  #taskmaster .tm-on {
+    padding: 2.5px 4px; border-radius: 4px; background: var(--tm-on-bg); color: var(--tm-on-ink);
+    font: 700 9px/1 -apple-system, sans-serif; letter-spacing: .3px;
+  }
+  /* A compact footer has no room for it: the green hood says it alone. */
+  #taskmaster[data-state="off"] .tm-on, html.compact #taskmaster .tm-on { display: none; }
+  html.compact #bar #taskmaster { width: 24px; padding: 0; }
+  #taskmaster .hood { fill: var(--hood-off); }
+  #taskmaster .inside { fill: #1c1c1e; }
+  #taskmaster .face { fill: #c7c7cc; }
+  #taskmaster .mouth { stroke: #1c1c1e; stroke-width: .8; stroke-linecap: round; }
+  #taskmaster .visor { fill: #55555a; }
+  #taskmaster:not([data-state="off"]) .hood { fill: var(--hood-on); }
+  #taskmaster:not([data-state="off"]) :is(.face, .visor) { fill: #f7f7fa; }
+  #taskmaster[data-state="deciding"] .visor { fill-opacity: .38; }
+  #taskmaster .light { display: none; fill: #f7f7fa; }
+  #taskmaster[data-state="deciding"] .light { display: inline; }
+  @media (prefers-reduced-motion: no-preference) {
+    #taskmaster[data-state="deciding"] .light { animation: visor-light 1.1s ease-in-out infinite alternate; }
+  }
+  /* The same figure on the list while it is on, sitting on a card's top edge.
+     Its box is a line at the head of the list, as high as the first card lacks
+     room over it, so it scrolls with the cards. It takes no click meant for
+     one. */
+  #tm-watch { position: relative; z-index: 6; pointer-events: none; }
+  #tm-watch .tm-figure { position: absolute; right: 28px; width: 28px; height: 32px; overflow: visible; fill: none; }
+  #tm-watch .hood { fill: var(--hood-on); }
+  #tm-watch .foot { fill: color-mix(in srgb, var(--hood-on) 72%, #000); }
+  #tm-watch .inside { fill: #1c1c1e; }
+  #tm-watch :is(.face, .visor) { fill: #f7f7fa; }
+  #tm-watch .mouth { stroke: #1c1c1e; stroke-width: .8; stroke-linecap: round; }
+  #tm-watch .turn { transform-origin: 12px 23px; }
+  #tm-watch .visor { transform-origin: 12px 11.65px; }
+  #tm-watch.deciding .visor { fill-opacity: .38; }
+  #tm-watch .light { display: none; fill: #f7f7fa; }
+  #tm-watch.deciding .light { display: inline; }
+  /* A narrow panel's cards have no room beside their names, and a card in the
+     hand has left its place. */
+  html.compact #tm-watch { display: none; }
+  #groups:has(li.placeholder) #tm-watch { visibility: hidden; }
+  @media (prefers-reduced-motion: no-preference) {
+    #tm-watch :is(.turn, .front) { transition: transform .14s ease-out; }
+    #tm-watch.deciding .light { animation: visor-light 1.1s ease-in-out infinite alternate; }
+  }
+  /* From one end of the visor to the other: 12.3 wide, the light 5.4. */
+  @keyframes visor-light { from { transform: translateX(-3.45px); } to { transform: translateX(3.45px); } }
 
   /* The search field and its state chips, above the cards and outside their
      scroller, so they stay put while the list moves under them. */
@@ -1635,7 +1756,7 @@
   /* A drawer in the panel's foot, not a card floating over the list: edge to
      edge, no radius or shadow, one hairline where it meets the rows, and the
      gear bar below it in the same ground so the two read as one surface. */
-  #settings {
+  :is(#settings, #tm-log) {
     position: sticky; bottom: 28px; z-index: 19;
     /* Half the panel at most, so the list stays in sight above it. */
     max-height: calc(50vh / var(--scale)); flex-shrink: 0;
@@ -1644,16 +1765,18 @@
     border-top: .5px solid color-mix(in srgb, var(--fg) 14%, transparent);
     display: flex; flex-direction: column; gap: 6px;
   }
+  /* What the taskmaster did is read as a list, so it takes more of the panel. */
+  #tm-log { max-height: calc(68vh / var(--scale)); }
   /* The title and its close button stay put; the cards under them scroll,
      with the list's fades at whichever edge has more. */
-  #settings .set-head { display: flex; align-items: center; justify-content: space-between; }
-  #settings .set-body {
+  :is(#settings, #tm-log) .set-head { display: flex; align-items: center; justify-content: space-between; }
+  :is(#settings, #tm-log) .set-body {
     min-height: 0; overflow-y: auto; overscroll-behavior: contain;
     display: flex; flex-direction: column; gap: 9px; padding: 2px 0 8px;
   }
   /* Cards keep their height and the body scrolls; as flex items they would
      otherwise shrink to fit and clip their own rows. */
-  #settings .set-body > * { flex-shrink: 0; }
+  :is(#settings, #tm-log) .set-body > * { flex-shrink: 0; }
   #set-uninstall { color: var(--dim); font-size: 11px; line-height: 1.4; }
   #set-uninstall > button {
     min-height: 24px; margin: 0 1px; padding: 2px 10px; border: 0; background: none; color: var(--dim);
@@ -1683,18 +1806,18 @@
   #set-uninstall .uninstall-foot button:disabled { opacity: .4; }
   #set-uninstall .uninstall-foot button:focus-visible { outline: 2px solid var(--hot); outline-offset: -2px; }
   #set-uninstall .uninstall-foot .uninstall-confirm { color: var(--alert); font-weight: 600; }
-  #settings .set-body::-webkit-scrollbar { width: 0; height: 0; }
-  #settings .set-close {
+  :is(#settings, #tm-log) .set-body::-webkit-scrollbar { width: 0; height: 0; }
+  :is(#settings, #tm-log) .set-close {
     width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; cursor: default;
     display: inline-flex; align-items: center; justify-content: center;
     background: none; color: var(--dim);
   }
-  #settings .set-close:hover { color: var(--fg); background: var(--tint-ctl); }
-  #settings .set-close svg { width: 14px; height: 14px; fill: currentColor; }
+  :is(#settings, #tm-log) .set-close:hover { color: var(--fg); background: var(--tint-ctl); }
+  :is(#settings, #tm-log) .set-close svg { width: 14px; height: 14px; fill: currentColor; }
   /* With the drawer open the bar loses its margins, or the scrim shows
      through them: a dark frame at the sides, a dark band between the
      drawer's last line and the bar. */
-  body:has(#settings:not([hidden])) #bar {
+  body:has(:is(#settings, #tm-log):not([hidden])) #bar {
     background: color-mix(in srgb, var(--fg) 4%, var(--bg));
     margin: 0; padding-inline: 8px;
   }
@@ -1728,6 +1851,7 @@
     letter-spacing: -.02em;
   }
   .set-title > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .set-about { margin: -2px 0 0; padding: 0 10px 8px; color: var(--dim); font-size: 11px; line-height: 1.35; }
   button.set-title {
     width: 100%; border: 0; margin: 0; background: none; text-align: left;
     font-family: inherit; cursor: default;
@@ -1795,6 +1919,43 @@
     content: ""; position: absolute; left: 12px; top: 50%; width: 6px;
     border-top: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
   }
+  /* A text of the owner's own: the start of it in one line, or the box that holds the whole. */
+  .set.words-row { display: block; }
+  .set.child.words-row::before { bottom: auto; height: 14px; }
+  .set.child.words-row::after { top: 14px; }
+  .words-shut {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; width: calc(100% + 12px);
+    margin: -3px -6px; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: var(--fg);
+    text-align: left; font: inherit; cursor: default;
+  }
+  .words-shut:hover { background: var(--tint-row); }
+  .words-shut > .words-edit { color: var(--dim); font-size: 11px; }
+  .words-shut > .words-start {
+    grid-column: 1 / -1; color: var(--dim); font-size: 11px; line-height: 1.35;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .words-box { display: grid; gap: 6px; }
+  .words-box > textarea {
+    box-sizing: border-box; width: 100%; min-height: 64px; max-height: 180px; margin: 0; padding: 6px 8px; border: 0;
+    border-radius: 7px; outline: 0; resize: none; -webkit-appearance: none; appearance: none;
+    background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); font: inherit; line-height: 1.4;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent);
+    -webkit-user-select: text; user-select: text;
+  }
+  .words-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+  .words-count { flex: 1 1 auto; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .words-count.over { color: var(--alert); }
+  .words-foot > button {
+    flex: none; min-height: 24px; margin: 0; padding: 2px 10px; border: 0; border-radius: 6px; cursor: default;
+    background: var(--tint-ctl); color: var(--fg); font: inherit; font-size: 11px; font-weight: 500;
+  }
+  .words-foot > button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  .words-foot > button.go { color: #fff; background: color-mix(in srgb, AccentColor 92%, #000); }
+  .words-foot > button.go:hover:not(:disabled) { background: AccentColor; }
+  .words-foot > button:disabled { opacity: .5; }
+  .words-note { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.35; }
+  .words-box > textarea:focus-visible, .words-shut:focus-visible, .words-foot > button:focus-visible { outline: 1px solid var(--hot); outline-offset: 1px; }
+  .words-row > [hidden] { display: none; }
   .set-kids > div > .set.child:first-child { padding-top: 2px; }
   .set-kids > div > .set.child:last-child { padding-bottom: 8px; }
   h2.set-name { padding: 0 0 2px; }
@@ -1925,52 +2086,47 @@
   .sw:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
   .sw:disabled { opacity: .4; cursor: default; }
 
-  /* A range input refuses to render below about 96px, so it holds that width
-     whatever else is on the row. Under the grid that squeezed the label column
-     past its own longest word, which overflow-wrap:anywhere then broke a
-     letter to a line -- measured at 1.2x and above in a 250px panel. A slider
-     row is a wrapping flex line instead: the label keeps its longest word and
-     the control drops beneath it once the two no longer fit abreast, at any
-     width and any text size, with no breakpoint to keep in step with the
-     type scale.
-
-     Not a container query, which is the shape this asks for: `zoom` on the
-     root stops @container matching at all above 1x in this WebKit -- measured
-     against a 119px sheet, where a query for anything under 900px still did
-     not match, while the same query at 1x resolved to the true 213px. Fourth
-     thing on the list that `zoom` breaks. The fifth: compact mode, which a
-     container query cannot see either and a media query sees without the
-     scale, so script sets it on <html> (syncCompact). */
-  .set:has(.ctl) { display: flex; flex-wrap: wrap; }
-  .set:has(.ctl) > span:first-child { overflow-wrap: normal; }
-  .ctl {
-    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-    flex: 1 1 auto; min-width: 0; margin-left: auto;
+  /* A value on a rail: the name with the value beside it, the rail across the row, and under it every stop, or
+     the two ends of a long range. The rail and its knob are drawn, and the real range input lies over them and
+     over the names, transparent, so the keyboard and the finger keep a native control. Its thumb is as wide as
+     the knob, so a press lands where the knob is drawn. */
+  .set.rail-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+  .rail-row > .val {
+    font: 600 12px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--fg);
+    white-space: nowrap; font-variant-numeric: tabular-nums;
   }
-  /* The slider is the task bar's ticks with the real range input laid over
-     them, transparent, so the keyboard and the finger keep a native control
-     while the eye gets the sheet's own language. */
-  .ticks { position: relative; width: 108px; height: 14px; display: flex; align-items: center; flex-shrink: 1; min-width: 60px; }
-  .ticks .bar {
-    width: 100%; height: 4px; border-radius: 2px;
-    background: linear-gradient(90deg, var(--lit) 0 var(--p), color-mix(in srgb, var(--fg) 16%, transparent) var(--p) 100%);
-    -webkit-mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
-    mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
+  .set.rail-row > :is(.rail, .ends, .stops) { grid-column: 1 / -1; justify-self: stretch; }
+  .rail { position: relative; height: 24px; margin: 0 1px; }
+  .rail::before, .rail > .fill { content: ""; position: absolute; left: 0; top: 10px; height: 4px; border-radius: 2px; }
+  .rail::before { right: 0; background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  .rail > .fill { width: calc(var(--at) * (100% - 16px) + 8px); background: var(--lit); }
+  .rail > .knob {
+    position: absolute; z-index: 1; top: 4px; left: calc(var(--at) * (100% - 16px));
+    width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 var(--hair) #0003, 0 1px 3px #0004;
   }
-  .ticks input[type=range] { position: absolute; inset: -6px 0; width: 100%; min-width: 0; margin: 0; opacity: 0; }
-  .ticks input[type=range]:focus-visible + .bar, .ticks:has(input:focus-visible) .bar { outline: 2px solid var(--hot); outline-offset: 4px; }
-  .ticks .bub {
-    position: absolute; top: -18px; left: var(--p); transform: translateX(-50%);
-    padding: 2px 5px; border-radius: 4px; background: var(--fg); color: var(--bg);
-    font: 600 10px/1 ui-monospace, Menlo, monospace; opacity: 0; pointer-events: none;
-    transition: opacity var(--quick);
+  .rail > input {
+    position: absolute; z-index: 2; top: 0; left: 0; width: 100%; height: 38px; min-width: 0; margin: 0;
+    opacity: 0; appearance: none;
   }
-  .ticks:has(input:active) .bub { opacity: 1; }
-  .ticks:has(input:disabled) { opacity: .4; }
-  .val {
-    font: 600 10px/1 ui-monospace, Menlo, monospace; color: var(--dim);
-    min-width: 26px; text-align: right; font-variant-numeric: tabular-nums;
+  .rail > input::-webkit-slider-thumb { appearance: none; width: 16px; height: 38px; }
+  .rail:has(input:focus-visible) > .knob { outline: 2px solid var(--hot); outline-offset: 2px; }
+  .rail-row:has(input:disabled) > .rail { opacity: .4; }
+  .ends, .stops { margin-top: -2px; color: var(--dim); font-size: 10px; line-height: 13px; }
+  .ends { display: flex; justify-content: space-between; }
+  /* Room at the left for the first stop's name, which is wider than the knob it sits under. */
+  .rail:has(+ .stops), .stops { margin-left: 11px; margin-right: 2px; }
+  .stops { position: relative; height: 13px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .stops > span { position: absolute; left: calc(var(--at) * (100% - 16px) + 8px); transform: translateX(-50%); white-space: nowrap; }
+  .stops > .at { color: var(--fg); font-weight: 600; }
+  /* The names between the first and the last go where the panel is too narrow for all, and the value beside the
+     setting's name still says which stop is on. Script says when (syncCompact): `zoom` on the root stops
+     @container matching above 1x in this WebKit, and a media query does not see the scale. */
+  html.narrow .stops > :not(:first-child, :last-child) { font-size: 0; }
+  .stops > span::before {
+    content: ""; position: absolute; top: -14px; left: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%;
+    background: color-mix(in srgb, var(--fg) 24%, var(--card));
   }
+  .stops > .past::before { background: var(--lit); }
 
   #empty { padding: 12px 10px; color: var(--dim); }
 
@@ -1985,7 +2141,7 @@
      budget. Sticky, so a long list scrolls under it; the settings drawer
      takes its place while open. */
   #foot { position: sticky; bottom: 28px; z-index: 18; background: var(--bg); }
-  body:has(#settings:not([hidden])) #foot { display: none; }
+  body:has(:is(#settings, #tm-log):not([hidden])) #foot { display: none; }
 
   /* The queue: who is waiting, oldest first, in the panel's foot where the
      eye lands after the list. Type only. The cards already carry the amber,
@@ -2594,6 +2750,8 @@
   html.compact li.line.card:has(> button.row.agent):has(+ li.line.card.partner) { padding-bottom: 8px; }
   html.compact li.line.card.partner:has(> button.row.agent) { padding-top: 8px; }
   html.compact li.line.card > .link-line { margin: 0 9px 8px; }
+  /* Its room below as padding: this width's card has none of its own, so a last line's margin falls outside it. */
+  html.compact li.line.card > .tm-sum { margin-bottom: 0; padding-bottom: 6px; }
   /* The answers stacked, each the card's whole inner width. */
   html.compact li.line.card > .answers { margin: 0 9px 9px; gap: 5px; }
   html.compact li.line.card > .answers > .answer { padding: 5px 9px; gap: 6px; }
@@ -3081,7 +3239,19 @@
 </div>
 <div id="scrim" hidden></div>
 <div id="settings" hidden></div>
+<div id="tm-log" role="region" aria-label="Taskmaster activity" hidden></div>
 <div id="bar">
+  <button id="taskmaster" type="button" role="switch" aria-checked="false" aria-label="Taskmaster" data-state="off" data-tip="Taskmaster: no word from the daemon yet" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path class="hood" d="M12 .5C14.9 .5 17.2 3.2 19.1 6.2C21 9.2 22.45 12 22.45 14C22.45 16 20.9 17.3 19.3 18.25C21.6 18.9 22.9 20.9 22.9 22.4C22.9 23.1 22.5 23.5 21.9 23.5H2.1C1.5 23.5 1.1 23.1 1.1 22.4C1.1 20.9 2.4 18.9 4.7 18.25C3.1 17.3 1.55 16 1.55 14C1.55 12 3 9.2 4.9 6.2C6.8 3.2 9.1 .5 12 .5Z"/>
+      <path class="inside" d="M12 6.65C9.3 6.65 6.9 8.3 5.6 10C4.4 11.6 3.55 13.5 3.55 14.6C3.55 16 5.4 17 6.9 17.95C9.2 19.4 10.8 21 12 23C13.2 21 14.8 19.4 17.1 17.95C18.6 17 20.45 16 20.45 14.6C20.45 13.5 19.6 11.6 18.4 10C17.1 8.3 14.7 6.65 12 6.65Z"/>
+      <path class="face" d="M6.8 14.15H17.2C17 16.8 14.8 18.7 12 18.7C9.2 18.7 7 16.8 6.8 14.15Z"/>
+      <path class="mouth" d="M10.8 15.75C11.3 16.35 12.7 16.35 13.2 15.75"/>
+      <rect class="visor" x="5.85" y="10" width="12.3" height="3.3" rx="1.65"/>
+      <rect class="light" x="9.3" y="10" width="5.4" height="3.3" rx="1.65"/>
+    </svg>
+    <span class="tm-on">ON</span>
+  </button>
   <div id="release"></div>
   <div class="tools">
   <button id="reload" type="button" aria-label="Reload the panel" title="Reload the panel">
@@ -3158,6 +3328,9 @@ const META_ICONS = {
   // square a player's stop wears, from Phosphor's fill weight.
   open: '<path d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/>',
   stop: '<path d="M216,56V200a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V56A16,16,0,0,1,56,40H200A16,16,0,0,1,216,56Z"/>',
+  person: '<path d="M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z"/>',
+  // The taskmaster in one ink: the footer's hood, open where its face is, and the visor.
+  taskmaster: '<g transform="scale(10.667)"><path fill-rule="evenodd" d="M12 .5C14.9 .5 17.2 3.2 19.1 6.2C21 9.2 22.45 12 22.45 14C22.45 16 20.9 17.3 19.3 18.25C21.6 18.9 22.9 20.9 22.9 22.4C22.9 23.1 22.5 23.5 21.9 23.5H2.1C1.5 23.5 1.1 23.1 1.1 22.4C1.1 20.9 2.4 18.9 4.7 18.25C3.1 17.3 1.55 16 1.55 14C1.55 12 3 9.2 4.9 6.2C6.8 3.2 9.1 .5 12 .5ZM12 6.65C9.3 6.65 6.9 8.3 5.6 10C4.4 11.6 3.55 13.5 3.55 14.6C3.55 16 5.4 17 6.9 17.95C9.2 19.4 10.8 21 12 23C13.2 21 14.8 19.4 17.1 17.95C18.6 17 20.45 16 20.45 14.6C20.45 13.5 19.6 11.6 18.4 10C17.1 8.3 14.7 6.65 12 6.65Z"/><rect x="5.85" y="10" width="12.3" height="3.3" rx="1.65"/></g>',
   // An address the network reaches.
   globe: '<path d="M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm87.62,96H175.79C174,83.49,159.94,57.67,148.41,42.4A88.19,88.19,0,0,1,215.63,120ZM96.23,136h63.54c-2.31,41.61-22.23,67.11-31.77,77C118.45,203.1,98.54,177.6,96.23,136Zm0-16C98.54,78.39,118.46,52.89,128,43c9.55,9.93,29.46,35.43,31.77,77Zm11.36-77.6C96.06,57.67,82,83.49,80.21,120H40.37A88.19,88.19,0,0,1,107.59,42.4ZM40.37,136H80.21c1.82,36.51,15.85,62.33,27.38,77.6A88.19,88.19,0,0,1,40.37,136Zm108,77.6c11.53-15.27,25.56-41.09,27.38-77.6h39.84A88.19,88.19,0,0,1,148.41,213.6Z"/>',
 };
@@ -3315,11 +3488,15 @@ const TINY_ABOVE = 136;
 // question beside them keep their room.
 const BARE_ACTS_BELOW = 300;
 const BARE_ACTS_ABOVE = 316;
+// Under this a slider's stops have no room for a name each. Hiding some moves
+// nothing, so one line serves both ways.
+const NARROW_BELOW = 240;
 let compact = false;
 let tiny = false;
 let bareActs = false;
 function syncCompact() {
   const width = window.innerWidth / uiScale;
+  document.documentElement.classList.toggle("narrow", width < NARROW_BELOW);
   const next = compact ? width <= COMPACT_ABOVE : width < COMPACT_BELOW;
   const nextTiny = next && (tiny ? width <= TINY_ABOVE : width < TINY_BELOW);
   const nextBare = bareActs ? width <= BARE_ACTS_ABOVE : width < BARE_ACTS_BELOW;
@@ -3543,11 +3720,11 @@ function act(sessionId, verb, text, click) {
   const own = () => answering.get(sessionId) === click;
   // An answer's line is its question's, and goes when another stands (forgetQuestionsGone); a send's is the
   // session's, as a refused prompt's is.
-  const say = line => {
-    refusedPrompts.set(sessionId, {text: line, until: Date.now() + REFUSAL_SHOWN_MS,
+  const say = (line, draft = false) => {
+    refusedPrompts.set(sessionId, {text: line, until: draft ? Infinity : Date.now() + REFUSAL_SHOWN_MS, draft,
                                    ...(click ? {question: click.question} : {})});
     render(LATEST, false, true);
-    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+    if (!draft) setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
   };
   fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
     method: "POST",
@@ -3561,7 +3738,8 @@ function act(sessionId, verb, text, click) {
       }
       if (r.ok) return;
       const why = reply.error || `the daemon answered ${r.status}`;
-      say(r.status === 409 ? `not answered: ${why}` : `answer unconfirmed: ${why}`);
+      say(r.status === 409 ? `not answered: ${why}` : `answer unconfirmed: ${why}`,
+          r.status === 409 && reply.code === "draft");
     });
   }, err => {
     if (verb !== "answer") return console.log("sidebar: action failed", err);
@@ -3601,7 +3779,8 @@ function questionOf(asked) {
 // What the card keeps for a question that no longer stands on `row`. A closed question's counts and ticks, so the
 // same words asked again are a new question with live buttons, as the daemon also treats them. Once the question
 // closes or another stands, the old one's answer in flight, whose late reply then settles and says nothing, and its
-// answer's line. A refused prompt's line is about the session, not a question, and stays.
+// answer's line. A Stash offer also belongs to the state in which it first appeared, even for keys or a prompt
+// with no question of their own.
 function forgetQuestionsGone(row) {
   const sessionId = row.session_id;
   const standing = row.question ? questionOf(row.question) : undefined;
@@ -3611,10 +3790,14 @@ function forgetQuestionsGone(row) {
   }
   if (answering.has(sessionId) && answering.get(sessionId).question !== standing) answering.delete(sessionId);
   const line = refusedPrompts.get(sessionId);
-  if (line && "question" in line && line.question !== standing) refusedPrompts.delete(sessionId);
+  if (!line) return;
+  if (line.draft && !("state" in line)) line.state = row.state;
+  if (("question" in line && line.question !== standing) || (line.draft && line.state !== row.state)) {
+    refusedPrompts.delete(sessionId);
+  }
 }
 
-// A prompt the daemon refused, by session id: {text, until}. Kept apart from
+// A refusal by session id: {text, until}, with draft and stashing for the Stash button. Kept apart from
 // the snapshot, which repaints the card every two seconds.
 const refusedPrompts = new Map();
 const REFUSAL_SHOWN_MS = 4000;
@@ -3630,7 +3813,7 @@ function prompt(sessionId, text) {
   // Now: the daemon refuses while the session waits on you, which is when the pointer holds its card.
   const shown = () => {
     render(LATEST, false, true);
-    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+    if (!refusedPrompts.get(sessionId)?.draft) setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
     return false;
   };
   return fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
@@ -3655,7 +3838,11 @@ function prompt(sessionId, text) {
         refusedPrompts.set(sessionId, {text: `prompt unconfirmed: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
         return shown();
       }
-      refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
+      if (reply.code === "draft") {
+        refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Infinity, draft: true});
+      } else {
+        refusedPrompts.set(sessionId, {text: `not sent: ${reply.error}`, until: Date.now() + REFUSAL_SHOWN_MS});
+      }
       return shown();
     })
     .catch(err => {
@@ -3679,7 +3866,34 @@ function refusalLine(sessionId) {
     refusedPrompts.delete(sessionId);
     return null;
   }
-  return statusLine("", refusal.text);
+  const line = statusLine("", refusal.text);
+  if (!refusal.draft) return line;
+  const stash = Object.assign(document.createElement("button"),
+                              {type: "button", className: "stash", textContent: "Stash", disabled: !!refusal.stashing});
+  stash.setAttribute("aria-label", "Stash unsent text");
+  on(stash, "click", async (event, self) => {
+    event.stopPropagation();
+    if (refusal.stashing || refusedPrompts.get(sessionId) !== refusal) return;
+    self.disabled = refusal.stashing = true;
+    let text;
+    try {
+      const response = await fetch(`/action?token=${encodeURIComponent(TOKEN)}`, {
+        method: "POST", body: JSON.stringify({session_id: sessionId, verb: "stash"}),
+      });
+      text = response.ok ? "Stashed. Your text comes back after your next message."
+                         : (await response.json()).error || `the daemon answered ${response.status}`;
+    } catch (error) {
+      text = `stash unconfirmed: ${error.message || error}; look at the pane`;
+    }
+    // A replacement question or a later refusal owns its own line.
+    if (refusedPrompts.get(sessionId) !== refusal) return;
+    refusedPrompts.set(sessionId, {text, until: Date.now() + REFUSAL_SHOWN_MS,
+                                   ...("question" in refusal ? {question: refusal.question} : {})});
+    render(LATEST, false, true);
+    setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+  });
+  line.append(stash);
+  return line;
 }
 
 // A remote card that waits on you with no question the panel could carry: the pane has it.
@@ -4516,8 +4730,13 @@ function menuFor(row, group, listOpen = false) {
   const pair = partner && (LATEST.partners || []).find(p => p.upper === row.session_id || p.lower === row.session_id);
   const REVIEW = pair && !pair.open && row.state !== "working" && {label: `Ask ${quotedLabel(partner.label)} to review`,
     hint: "it reads this session's change and replies here, changing nothing", run: r => postReview(r.session_id)};
+  // Offered while it changes something: the taskmaster is on, or this session's folder is already left to you.
+  const LEAVE = (row.provider || "claude") === "claude" && !row.host && (LATEST.taskmaster?.on || row.taskmaster_left)
+    && {label: "Leave its questions to me", tip: "Keeps the taskmaster out of every session in this folder",
+        checked: !!row.taskmaster_left,
+        run: r => postTaskmaster(r.session_id, {op: "leave", on: !r.taskmaster_left}, "not saved")};
   const items = group.name === "AGENTS"
-    ? [DETAILS, ...(REVIEW ? [REVIEW] : []), ...(UNTIE ? [UNTIE] : []),
+    ? [DETAILS, ...(REVIEW ? [REVIEW] : []), ...(UNTIE ? [UNTIE] : []), ...(LEAVE ? [LEAVE] : []),
        ...HOUSEKEEPING.filter(item => item.agents.includes(row.provider || "claude")), CLOSE]
     : [CLOSE];
   // The project's own commands, a section of their own above the destructive ones: each by name while
@@ -4605,7 +4824,7 @@ function menuFor(row, group, listOpen = false) {
     filter.focus();
   };
 
-  items.forEach(({label, hint, destructive, run, head, command, count, section: inSection}, i) => {
+  items.forEach(({label, hint, tip, checked, destructive, run, head, command, count, section: inSection}, i) => {
     // A hairline before the destructive ones, so the pointer has to cross a
     // boundary to reach them rather than sliding into them, and one before
     // the project's commands, which are the project's and not the panel's.
@@ -4637,7 +4856,13 @@ function menuFor(row, group, listOpen = false) {
       menu.append(item);
       return;
     }
-    item.title = hint;
+    if (tip) item.dataset.tip = tip;
+    else item.title = hint;
+    if (checked !== undefined) {
+      item.setAttribute("role", "menuitemcheckbox");
+      item.setAttribute("aria-checked", String(checked));
+      if (checked) item.append(metaIcon("check"));
+    }
     if (destructive) item.classList.add("danger");
     item.addEventListener("click", event => {
       event.stopPropagation();     // the row underneath focuses the session
@@ -4923,14 +5148,45 @@ function questionUnderPointer() {
   return document.elementFromPoint(lastPointer.x, lastPointer.y)?.closest(OPEN_QUESTION) || null;
 }
 
-// Whether painting a frame waits. Only while the panel is in sight, and
-// only while that frame still asks, on the card under the pointer, a question
-// the card shows: its own, or at compact width a teammate's. Answered
-// anywhere, or replaced by another, there is nothing left to aim at. That
-// bound matters because :hover can outlive the pointer in the Toolbelt, which
-// often sends nothing when it leaves for the terminal.
+// A redraw can send mouseover and the Toolbelt can keep :hover after the
+// pointer leaves. Neither says the pointer is moving over the list.
+const LIST_HOLD_MS = 1000;
+const listButtons = new Set();
+let listButtonTimer = null;
+let listHoldUntil = 0;
+let listHoldTimer = null;
+
+// A release over the terminal may never reach the panel. Only a press
+// or actual movement renews the wait, never a redraw's mouseover.
+function renewListButtonHold() {
+  clearTimeout(listButtonTimer);
+  if (!listButtons.size) return;
+  listButtonTimer = setTimeout(() => {
+    listButtons.clear();
+    releaseHeldFrame();
+  }, HOLD_MAX_MS);
+}
+
+function listHoldsBack() {
+  if (listButtons.size) return true;
+  const remaining = listHoldUntil - performance.now();
+  if (remaining <= 0) return false;
+  // Only a waiting paint needs a timer. Another move can extend the wait.
+  if (listHoldTimer === null) {
+    listHoldTimer = setTimeout(() => {
+      listHoldTimer = null;
+      releaseHeldFrame();
+    }, Math.ceil(remaining));
+  }
+  return true;
+}
+
+// Once the list settles, a resting pointer holds only the same question,
+// the card's own or at compact width a teammate's. Answered anywhere or
+// replaced by another, there is nothing left to aim at.
 function holdsBack(snapshot) {
   if (document.hidden) return false;
+  if (listHoldsBack()) return true;
   const shown = [...(questionUnderPointer()?.querySelectorAll(":scope > button.row") || [])].map(b => b._row);
   const rows = (snapshot.groups || []).flatMap(g => g.rows || []);
   return shown.some(was => {
@@ -4955,9 +5211,34 @@ function releaseHeldFrame() {
 for (const type of ["mousemove", "mouseover"]) {
   document.addEventListener(type, event => {
     lastPointer = {x: event.clientX, y: event.clientY, at: performance.now()};
+    if (type === "mousemove") {
+      if (listButtons.size) {
+        if (event.buttons === 0) listButtons.clear();
+        renewListButtonHold();
+      }
+      if (event.target.closest?.("#groups")) listHoldUntil = lastPointer.at + LIST_HOLD_MS;
+    }
     releaseHeldFrame();
   }, true);
 }
+document.addEventListener("mousedown", event => {
+  if (event.target.closest?.("#groups")) listButtons.add(event.button);
+  if (listButtons.size) renewListButtonHold();
+}, true);
+document.addEventListener("mouseup", event => {
+  if (!listButtons.delete(event.button)) return;
+  if (!listButtons.size) clearTimeout(listButtonTimer);
+  listHoldUntil = performance.now() + LIST_HOLD_MS;
+  releaseHeldFrame();
+}, true);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    listButtons.clear();
+    clearTimeout(listButtonTimer);
+    listHoldUntil = 0;
+    releaseHeldFrame();
+  }
+});
 // Leaving the panel often sends nothing at all, so the hold is also
 // re-asked on a timer, which lets HOLD_MAX_MS end it.
 document.documentElement.addEventListener("mouseleave", () => { lastPointer = null; releaseHeldFrame(); });
@@ -5896,8 +6177,8 @@ document.addEventListener("click", event => {
   event.preventDefault();
 }, true);
 
-// A click on the question card itself paints at once (now), since the
-// pointer is on it by definition.
+// What a click or a typed filter changes paints at once (now): the pointer
+// has just moved on the list, so the hold would keep the change from view.
 function render(snapshot, arrived = false, now = false) {
   // A drag holds every frame until the drop, and a frame sorted before the
   // drop would put the card back for a moment.
@@ -5937,15 +6218,23 @@ function paintAll(snapshot) {
   applyCardStyle();
   applyCardAnatomy();
   applyTerminalBackground(snapshot);
+  // Before paint(), which gives an open tip its element's words again.
+  paintTaskmaster();
+  if (drawerOpen(document.getElementById("tm-log"))) {
+    paintTaskmasterWeek();
+    if (performance.now() - taskmasterWeekAt > TASKMASTER_WEEK_MS) readTaskmasterWeek();
+  }
   paint(snapshot);
   paintQueue(snapshot);
   paintDisk(snapshot);
   paintBudget(snapshot);
   fitMeta();
   paintStems();
+  placeWatcher();
   paintVersion();
   paintRepository();
   paintOffers(snapshot);
+  followSettings(snapshot);
   syncPhone(snapshot);
   // Work crossing a pair: a new landing starts, and one already playing draws onto the badge, which the paint left at rest, at once.
   for (const id of landingNow.keys()) stepLanding(id);
@@ -7956,7 +8245,7 @@ function glide(run, width) {
   motion.currentTime = Date.now() % total;
   steerScripted([motion]);
 }
-window.addEventListener("resize", () => { syncCompact(); fitMeta(); paintStems(); });
+window.addEventListener("resize", () => { syncCompact(); fitMeta(); paintStems(); placeWatcher(); });
 
 // A clipped line moves under the pointer the way a long name moves: after
 // a pause it slides to its end at the name's reading pace, rests there,
@@ -8069,6 +8358,10 @@ const openFinished = new Set();
 const openTasks = new Set();
 // The cards whose scheduled prompts are open, by session id, for the same reason.
 const openCrons = new Set();
+// The cards whose taskmaster answers are open, by session id, for the same reason.
+const openTaskmaster = new Set();
+// The answers whose Go back was sent, by entry id, so one is asked for once unless the daemon refused it.
+const goingBack = new Set();
 
 // Cards whose shells are shown the other way from the Expand shells setting,
 // by session id, so a repaint keeps what you opened or closed.
@@ -8124,7 +8417,7 @@ function cronsFold(li, row) {
   on(sum, "click", () => {
     if (openCrons.has(row.session_id)) openCrons.delete(row.session_id);
     else openCrons.add(row.session_id);
-    if (LATEST) render(LATEST);
+    if (LATEST) render(LATEST, false, true);
   });
   li.append(sum);
   if (!open) return;
@@ -8144,6 +8437,220 @@ function cronsFold(li, row) {
     rows.append(cb);
   }
   li.append(rows);
+}
+
+// What the taskmaster answered for you in a session since your last prompt
+// there: one line with the number of questions, opening to each answer with
+// its reason and a Go back. The words are an agent's or a model's, so they are
+// only ever set as text. A teammate's line names it, being on its lead's card.
+function taskmasterFold(li, row) {
+  const {answers} = row.taskmaster;
+  const n = answers.reduce((sum, entry) => sum + entry.questions.length, 0);
+  const open = openTaskmaster.has(row.session_id);
+  const sum = Object.assign(document.createElement("button"), {type: "button", className: "shell-sum tm-sum"});
+  sum.dataset.childKey = "taskmaster\n" + row.session_id;
+  const text = document.createElement("span");
+  text.append("Taskmaster answered ", Object.assign(document.createElement("span"), {className: "n", textContent: String(n)}),
+              ...(row.depth ? [` in ${row.label}`] : []));
+  sum.append(metaIcon("taskmaster"), text,
+             Object.assign(document.createElement("span"), {className: "chev", textContent: "\u203a"}));
+  sum.setAttribute("aria-expanded", String(open));
+  sum.setAttribute("aria-controls", "taskmaster-" + row.session_id);
+  sum.setAttribute("aria-label", `Taskmaster answered ${n} question${n === 1 ? "" : "s"} in ${row.label}`);
+  sum.dataset.tip = "The questions it answered for you since your last prompt here";
+  // Now: the pointer that opens it holds an asking card's repaints.
+  on(sum, "click", () => {
+    if (openTaskmaster.has(row.session_id)) openTaskmaster.delete(row.session_id);
+    else openTaskmaster.add(row.session_id);
+    render(LATEST, false, true);
+  });
+  li.append(sum);
+  if (!open) return;
+  const rows = Object.assign(document.createElement("div"),
+                             {className: "children shell-rows tm-rows", id: "taskmaster-" + row.session_id});
+  const line = (cls, words) => Object.assign(document.createElement("p"), {className: cls, textContent: words});
+  for (const entry of answers) {
+    const box = Object.assign(document.createElement("div"), {className: "tm-entry"});
+    box.dataset.childKey = `taskmaster\n${entry.id}`;
+    for (const {question, option, sure, rule} of entry.questions) {
+      const pick = line("tm-pick", "");
+      // It only ever picks the recommended option, so the mark says nothing here.
+      pick.append(Object.assign(document.createElement("span"), {textContent: optionName(option)}),
+                  Object.assign(document.createElement("span"), {className: "tm-sure", textContent: `${sure}% sure`}));
+      box.append(line("tm-ask", question), pick);
+      if (rule) box.append(line("tm-why", `Your words: “${rule}”`));
+    }
+    const sent = goingBack.has(entry.id);
+    const back = Object.assign(document.createElement("button"),
+                               {type: "button", className: "tm-back", textContent: sent ? "Going back\u2026" : "Go back", disabled: sent});
+    back.setAttribute("aria-label", `Go back: ${entry.questions[0].question}`);
+    back.dataset.tip = "Tells the session you disagree and where its work stood before this answer, and has it ask again";
+    on(back, "click", () => goBack(row.session_id, entry.id));
+    box.append(line("tm-why", entry.reason), back);
+    rows.append(box);
+  }
+  li.append(rows);
+}
+
+// Asks the session to go back to before one answer. The entry leaves with the
+// frame that follows the prompt, so its button stays spent until then.
+function goBack(sessionId, id) {
+  if (goingBack.has(id)) return;
+  goingBack.add(id);
+  render(LATEST, false, true);
+  postTaskmaster(sessionId, {op: "go_back", id}, "not sent").then(taken => {
+    if (taken) wentBack.add(id);
+    else { goingBack.delete(id); backRefused = id; }
+    render(LATEST, false, true);
+  });
+}
+
+// One act on the taskmaster from a card -> a Promise, true once the daemon
+// took it. What kept it from being taken is said on the card: `refused` opens
+// a refusal; an error or no answer can come after the act was done.
+function postTaskmaster(sessionId, act, refused) {
+  return fetch(`/taskmaster?token=${encodeURIComponent(TOKEN)}`, {method: "POST", body: JSON.stringify({...act, session: sessionId})})
+    .then(async r => {
+      if (r.ok) return null;
+      const why = (await r.json().catch(() => ({}))).error || `the daemon answered ${r.status}`;
+      return `${r.status < 500 ? refused : "unconfirmed"}: ${why}`;
+    })
+    .catch(err => `unconfirmed: ${err.message}`)
+    .then(text => {
+      if (!text) return true;
+      refusedPrompts.set(sessionId, {text, until: Date.now() + REFUSAL_SHOWN_MS});
+      render(LATEST, false, true);
+      setTimeout(() => render(LATEST, false, true), REFUSAL_SHOWN_MS + 50);
+      return false;
+    });
+}
+
+// ------------------------------------------------- the taskmaster's activity
+// What the taskmaster answered and what it left to you in the last days, from
+// the daemon's record: null until it is read, or {error} when it cannot be.
+let taskmasterWeek = null;
+let taskmasterWeekAt = 0;
+const TASKMASTER_WEEK_MS = 5000;
+const openDecisions = new Set();
+// The answers a session took a Go back for, and the last one refused.
+const wentBack = new Set();
+let backRefused = null;
+
+// Why a question stayed yours, where the record speaks of the owner or needs
+// more words than a line has. For any other code its own words fit.
+const LEFT_TO_YOU = {
+  recommendation: "No single recommended option",
+  leave: "The model left it to you",
+  owner: "The model says it is yours to decide",
+  folder: "This project's questions are yours",
+  back: "You came back",
+  later: "Put off: you came back, or another prompt came up",
+};
+const DECISION_ICONS = {answered: "check", left: "person", typing: "question"};
+
+// The recommended option by its name: the mark says nothing on a list of them.
+function optionName(option) {
+  return option.replace(/\s*\(recommended\)\s*$/i, "");
+}
+
+function decisionOutcome({outcome, code, reason, questions}) {
+  if (outcome === "answered") return questions.map(({option, sure}) => `${optionName(option)} · ${sure}%`).join(", ");
+  if (outcome === "typing") return "The panel stopped while it typed this answer";
+  if (code === "set") return `${questions.length} questions asked together`;
+  return LEFT_TO_YOU[code] ?? reason.replace(/\.$/, "");
+}
+
+// The time today, and the day before it on any other.
+function decisionTime(at) {
+  const when = new Date(at * 1000);
+  const clock = [when.getHours(), when.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+  return when.toDateString() === new Date(Date.now()).toDateString() ? clock
+    : `${when.toLocaleDateString("en", {weekday: "short"})} ${clock}`;
+}
+
+function readTaskmasterWeek() {
+  taskmasterWeekAt = performance.now();
+  fetch(`/taskmaster?token=${encodeURIComponent(TOKEN)}`)
+    .then(async r => { taskmasterWeek = await r.json(); })
+    .catch(err => { taskmasterWeek = {error: err.message}; })
+    .then(paintTaskmasterWeek);
+}
+
+// The words are an agent's or a model's, so they are only ever set as text.
+function paintTaskmasterWeek() {
+  const el = (tag, className, text) => Object.assign(document.createElement(tag), {className, ...(text != null && {textContent: text})});
+  const built = document.createElement("div");
+  const head = el("div", "set-head"), body = el("div", "set-body");
+  const close = Object.assign(el("button", "set-close"), {type: "button", innerHTML: CLOSE_MARK});
+  close.setAttribute("aria-label", "Close the taskmaster's activity");
+  on(close, "click", () => showTaskmasterWeek(false));
+  head.append(el("h2", "set-name", "Taskmaster"), close);
+  built.append(head, body);
+  const {sessions = [], unread = 0, days, error} = taskmasterWeek ?? {};
+  if (error) body.append(el("p", "tm-none", `Not read: ${error}`));
+  if (unread) body.append(el("p", "tm-none", `${unread} line${unread === 1 ? "" : "s"} of its record could not be read.`));
+  if (days && !sessions.length) {
+    body.append(el("p", "tm-none", `No questions in the last ${days} days. What it answers for you, and what it leaves to you, shows here.`));
+  }
+  const names = activityNames(sessions.map(session => session.folder));
+  const rows = new Map(LATEST.groups.flatMap(group => group.rows).map(row => [row.session_id, row]));
+  for (const {folder, pane, decisions} of sessions) {
+    const card = el("section", "set-card"), title = el("div", "set-title");
+    card.dataset.key = `taskmaster\n${folder}`;
+    const {parents, name} = names.get(folder);
+    const count = outcome => decisions.filter(decision => decision.outcome === outcome).length;
+    title.append(el("span", "", rows.get(pane)?.label ?? (folder ? parents + name : "No folder recorded")),
+                 el("em", "", [[count("answered"), "answered"], [count("left"), "left"], [count("typing"), "unclear"]]
+                                .filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")));
+    if (folder) title.dataset.tip = folder;
+    card.append(title, ...decisions.flatMap(decision => decisionLine(decision, el)));
+    body.append(card);
+  }
+  morph(document.getElementById("tm-log"), built);
+}
+
+// One decision as a line, and what it opens to: the set's other questions, the
+// option it left with you, the model's reason and, on an answer its session
+// can still take back, Go back.
+function decisionLine(decision, el) {
+  const {id, at, outcome, questions, pane} = decision;
+  const open = openDecisions.has(id);
+  const line = Object.assign(el("button", "tm-line"), {type: "button"});
+  line.dataset.childKey = id;
+  line.dataset.outcome = outcome;
+  line.setAttribute("aria-expanded", String(open));
+  const said = el("span", "tm-said"), words = el("span", "tm-words");
+  words.append(el("span", "tm-what", questions[0]?.question ?? "The question was not recorded"),
+               el("span", "tm-sub", decisionOutcome(decision)));
+  said.append(words, el("span", "tm-at", decisionTime(at)));
+  line.append(metaIcon(DECISION_ICONS[outcome]), said);
+  on(line, "click", () => {
+    if (openDecisions.has(id)) openDecisions.delete(id); else openDecisions.add(id);
+    paintTaskmasterWeek();
+  });
+  if (!open) return [line];
+  const more = Object.assign(el("div", "tm-more"), {id: `tm-more-${id}`});
+  more.append(...questions.slice(1).map(({question}) => el("p", "", question)));
+  for (const {option, sure, reason, rule} of questions) {
+    if (outcome !== "answered" && option) {
+      more.append(el("p", "tm-rec", `Recommended: ${optionName(option)}${sure == null ? "" : ` · ${sure}% sure`}`));
+    }
+    if (rule) more.append(el("p", "", `Your words: “${rule}”`));
+    if (reason) more.append(el("p", "", reason));
+  }
+  if (pane) {
+    const sent = wentBack.has(id), going = goingBack.has(id);
+    const back = Object.assign(el("button", "tm-back", sent ? "Asked to go back" : going ? "Going back\u2026" : "Go back"),
+                               {type: "button", disabled: sent || going});
+    back.dataset.tip = "Tells the session you disagree and where its work stood before this answer, and has it ask again";
+    on(back, "click", () => goBack(pane, id));
+    more.append(back);
+    const refusal = refusedPrompts.get(pane);
+    if (backRefused === id && refusal && Date.now() < refusal.until) more.append(el("p", "tm-refused", refusal.text));
+  }
+  if (!more.childElementCount) return [line];
+  line.setAttribute("aria-controls", more.id);
+  return [line, more];
 }
 
 // Under a waiting card, the buttons that answer the gate of `row`: the card's
@@ -8533,6 +9040,110 @@ function listen(el, type) {
 // was, puts the button back.
 const resuming = new WeakSet();
 
+// ------------------------------------------------- the taskmaster on the list
+// While it is on, the taskmaster sits on the list: on the card it decides for,
+// else on the first that asks you something, else on the first of all. It
+// turns its face to the pointer while that moves over the panel, and down to
+// its card otherwise. Every few seconds it blinks, and while it decides the
+// footer's light runs along its visor. Reduce motion keeps it still.
+const watcher = Object.assign(document.createElement("div"), {id: "tm-watch", hidden: true});
+watcher.dataset[OWNER] = "watch";
+watcher.setAttribute("aria-hidden", "true");
+watcher.append(watcherFigure());
+// How far over the card's edge it sits: 5 of its 32 pixels are its feet.
+const WATCHER_RISE = 27;
+// The Toolbelt can keep the pointer's leaving to itself.
+const WATCHER_REST_MS = 4000;
+const BLINK_EVERY_MS = 5000;
+const BLINK_MS = 550;
+let watcherTop = null;
+let watcherTurn = 0;
+let watcherRest = null;
+
+// The footer's icon with feet, its face a part of its own that can turn.
+function watcherFigure() {
+  const drawn = document.querySelector("#taskmaster svg").cloneNode(true);
+  const part = (tag, attributes, ...parts) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    node.append(...parts);
+    return node;
+  };
+  const front = part("g", {class: "front"}, ...drawn.querySelectorAll(".face, .mouth, .visor, .light"));
+  const feet = [8.3, 15.7].map(cx => part("ellipse", {class: "foot", cx, cy: 24.6, rx: 2.3, ry: 2.9}));
+  return part("svg", {class: "tm-figure", viewBox: "0 0 24 28"}, ...feet,
+              part("g", {class: "turn"}, ...drawn.querySelectorAll(".hood, .inside"), front));
+}
+
+function placeWatcher() {
+  const {on, deciding} = LATEST.taskmaster ?? {};
+  const cards = on ? [...document.querySelectorAll("#groups li.line.card")].filter(li => li.querySelector(":scope > button.row.agent")) : [];
+  const at = cards.find(li => li.dataset.key === deciding)
+    ?? cards.find(li => li.classList.contains("asking") && !cardRow(li).taskmaster_left) ?? cards[0];
+  watcher.hidden = !at;
+  watcher.classList.toggle("deciding", Boolean(deciding));
+  if (!at) { watcherTop = null; return; }
+  const groups = document.getElementById("groups");
+  if (groups.firstChild !== watcher) groups.prepend(watcher);
+  // The list's edge would cut it off on a first card with too little over it,
+  // so its line gives what is missing, wherever it sits now.
+  const height = watcher.offsetHeight;
+  const missing = Math.max(0, WATCHER_RISE - (cards[0].offsetTop - groups.offsetTop - height));
+  if (missing !== height) watcher.style.height = missing + "px";
+  const figure = watcher.firstChild;
+  const top = at.offsetTop - watcher.offsetTop - WATCHER_RISE;
+  if (top === watcherTop) return;
+  figure.style.top = top + "px";
+  if (watcherTop === null) faceWatcher(null);
+  else if (MOTION.matches) {
+    figure.animate([{transform: `translateY(${watcherTop - top}px)`}, {transform: "none"}],
+                   {duration: 420, easing: "cubic-bezier(.34,1.35,.5,1)"});
+  }
+  watcherTop = top;
+}
+
+// Turns it to a point of the page, or with none down to its card. From 70 px
+// on it is turned as far as it goes.
+function faceWatcher(point) {
+  let dx = -.35, dy = .8;
+  if (point) {
+    const box = watcher.firstChild.getBoundingClientRect();
+    const x = point.x - (box.left + box.width / 2), y = point.y - (box.top + 13);
+    const far = Math.max(70, Math.hypot(x, y));
+    dx = x / far;
+    dy = y / far;
+  }
+  watcher.querySelector(".turn").style.transform = `rotate(${dx * 5}deg)`;
+  watcher.querySelector(".front").style.transform = `translate(${dx * 1.5}px, ${dy * 1.1}px)`;
+}
+// The visor shuts like an eyelid, twice. A timer starts each blink, for 0.5% of
+// a core: an endless CSS animation took 3%, as WebKit styles it anew on every
+// frame between two blinks too.
+function blink() {
+  const unseen = document.documentElement.classList.contains("hidden-page") || watcher.firstChild.classList.contains("out-of-view");
+  if (unseen || !MOTION.matches || watcher.classList.contains("deciding")) return;
+  const open = {transform: "scaleY(1)"}, shut = {transform: "scaleY(.08)"};
+  watcher.querySelector(".visor").animate(
+    [open, {...shut, offset: .18}, {...open, offset: .41}, {...open, offset: .59}, {...shut, offset: .77}, open], BLINK_MS);
+}
+outOfViewWatch.observe(watcher.firstChild);
+setInterval(blink, BLINK_EVERY_MS);
+document.addEventListener("mousemove", () => {
+  if (watcher.hidden || !MOTION.matches || watcherTurn) return;
+  watcherTurn = requestAnimationFrame(() => {
+    watcherTurn = 0;
+    faceWatcher(lastPointer);
+    clearTimeout(watcherRest);
+    watcherRest = setTimeout(faceWatcher, WATCHER_REST_MS, null);
+  });
+});
+document.documentElement.addEventListener("mouseleave", () => {
+  cancelAnimationFrame(watcherTurn);
+  watcherTurn = 0;
+  clearTimeout(watcherRest);
+  faceWatcher(null);
+});
+
 // ---------------------------------------------------------------- search
 // What the search field above the cards holds: its words and the state chip
 // picked, null for All. Kept by the page alone; a reload starts empty.
@@ -8611,7 +9222,7 @@ function paintFind(counts) {
                 Object.assign(document.createElement("span"), {className: "n", textContent: counts[state ?? "all"]}));
     on(chip, "click", () => {
       findState = findState === state ? null : state;
-      if (LATEST) render(LATEST);
+      if (LATEST) render(LATEST, false, true);
     });
     chips.append(chip);
   }
@@ -9428,8 +10039,11 @@ function buildGroups(snapshot) {
       const linked = pairLine(row, snapshot.partners) || linkLine(row, snapshot.links);
       const failed = stopFailureLine(row);
       const standing = questionStandingLine(row);
+      const photoSend = row.photo_send && statusLine("", row.photo_send.state === "waiting"
+        ? "Phone photo sends when the turn ends" : "Phone photo not sent: " + row.photo_send.reason);
       const refusal = refusalLine(row.session_id);
       if (row.depth && li === card) {
+        if (row.taskmaster) taskmasterFold(card, row);
         // A Serenity card draws a teammate's line only while it waits on you,
         // since the line carries its question. A long turn is a note on the
         // card, and a refused prompt goes under the card in place of the line.
@@ -9439,6 +10053,7 @@ function buildGroups(snapshot) {
                                     {className: "serene-note", textContent: `${row.label} \u00b7 Long ${longFigure}`}));
           }
           if (refusal) li.append(refusal);
+          if (photoSend) li.append(photoSend);
           if (failed) li.append(failed);
           continue;
         }
@@ -9450,6 +10065,7 @@ function buildGroups(snapshot) {
         if (failed) b.after(failed);
         if (standing) b.after(standing);
         if (refusal) b.after(refusal);
+        if (photoSend) b.after(photoSend);
         if (linked) b.after(linked);
         continue;
       }
@@ -9488,6 +10104,7 @@ function buildGroups(snapshot) {
       const chips = compact || tiny ? null : commandChips(row, group);
       if (chips) li.append(chips);
       if (refusal) li.append(refusal);
+      if (photoSend) li.append(photoSend);
       if (failed) li.append(failed);
       if (standing) li.append(standing);
       if (linked) li.append(linked);
@@ -9524,6 +10141,8 @@ function buildGroups(snapshot) {
       if (row.rested) li.classList.add(row.rested >= 2 ? "neglected" : "rested");
       if (row.unseen && !row.depth && SETTINGS?.finished_wash !== false) li.classList.add("finished");
       ul.append(li);
+      // On every face: an answer given in your place is yours to look at.
+      if (row.taskmaster) taskmasterFold(li, row);
 
       // Subagents run inside their parent's process with no terminal of their
       // own; the hook lists them with the name they were given and the model
@@ -9623,7 +10242,7 @@ function buildGroups(snapshot) {
         on(sum, "click", () => {
           if (openFinished.has(row.session_id)) openFinished.delete(row.session_id);
           else openFinished.add(row.session_id);
-          if (LATEST) render(LATEST);
+          if (LATEST) render(LATEST, false, true);
         });
         li.append(sum);
         if (open) {
@@ -9658,7 +10277,7 @@ function buildGroups(snapshot) {
         on(sum, "click", () => {
           if (openTasks.has(row.session_id)) openTasks.delete(row.session_id);
           else openTasks.add(row.session_id);
-          if (LATEST) render(LATEST);
+          if (LATEST) render(LATEST, false, true);
         });
         li.append(sum);
         if (open) {
@@ -9725,7 +10344,7 @@ function buildGroups(snapshot) {
         sum.setAttribute("aria-label", `${n} background shell${n > 1 ? "s" : ""} in ${row.label}`);
         on(sum, "click", () => {
           if (flippedShells.has(key)) flippedShells.delete(key); else flippedShells.add(key);
-          if (LATEST) render(LATEST);
+          if (LATEST) render(LATEST, false, true);
         });
         li.append(sum);
         if (open) {
@@ -9761,18 +10380,18 @@ function buildGroups(snapshot) {
 const findField = document.getElementById("find-text");
 findField.addEventListener("input", () => {
   findText = findField.value;
-  if (LATEST) render(LATEST);
+  if (LATEST) render(LATEST, false, true);
 });
 findField.addEventListener("keydown", event => {
   if (event.key !== "Escape") return;
   if (findField.value) findField.value = findText = "";
   else findState = null;
-  if (LATEST) render(LATEST);
+  if (LATEST) render(LATEST, false, true);
 });
 document.getElementById("find-clear").addEventListener("click", () => {
   findField.value = findText = "";
   findField.focus();
-  if (LATEST) render(LATEST);
+  if (LATEST) render(LATEST, false, true);
 });
 
 // Arrows move; Enter and Space activate (free, since rows are buttons).
@@ -9825,6 +10444,15 @@ const SETTING_ROWS = [
   {k: "finished_wash",  label: "Green wash"},
   {k: "mark_badge",     label: "Done as the pane's badge"},
   {k: "tab_status",     label: "Status under the tab title"},
+  {head: "Taskmaster"},
+  {k: "taskmaster", label: "Taskmaster", master: true,
+   note: "While you are away, a model picks the recommended option for a question that has waited. On Instant it answers at once, also while you are at the Mac. Before each answer, the panel saves a snapshot in the project's git repository."},
+  {k: "taskmaster_model", label: "Model", needs: "taskmaster",
+   choices: [["opus", "Opus"], ["fable", "Fable"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]},
+  {k: "taskmaster_sureness", label: "How sure it must be", stops: [60, 65, 70, 75, 80, 85, 90, 95], needs: "taskmaster", pct: true},
+  {k: "taskmaster_wait", label: "How long a question waits first", stops: [0, 5, 10, 15, 30, 60, 120], needs: "taskmaster", minutes: true},
+  {k: "taskmaster_prompt", label: "Extra prompt", needs: "taskmaster", longest: 2000,
+   note: "Your own words, read before every answer. To allow a push, a deletion or spending, write a sentence that begins with “You may” and names it."},
   {head: "Look"},
   {k: "card_style", label: "Card style",
    choices: [["cards", "Cards"], ["hairlines", "Hairlines"], ["air", "Air"], ["inset", "Inset rules"], ["outlines", "Outlines"], ["serenity", "Serenity"]]},
@@ -9900,6 +10528,12 @@ function settingCard(title, master, fold) {
   head.append(t);
   if (master) head.append(settingSwitch(master));
   card.append(head);
+  // Under the title, not in the options: it says what turning them on does.
+  if (master?.note) {
+    const note = Object.assign(document.createElement("p"), {className: "set-about", id: `set-note-${master.k}`, textContent: master.note});
+    head.lastChild.setAttribute("aria-describedby", note.id);
+    card.append(note);
+  }
   if (fold) {
     head.type = "button";
     const chev = Object.assign(document.createElement("span"), {className: "chev", textContent: "›"});
@@ -9942,7 +10576,80 @@ function settingSwitch(row) {
   return sw;
 }
 
+// What stands in the extra prompt's box and is not saved, null while the box is shut. It outlives the drawer, so a
+// click beside it loses no words.
+let promptDraft = null;
+
+// A text of your own: one line of it with Edit, which opens the whole in its place. Only Save saves it, since half a
+// sentence can allow what the whole one does not.
+function wordsRow(row, kind) {
+  const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), {className, textContent});
+  const line = el("div", `set ${kind} words-row`);
+  const shut = Object.assign(el("button", "words-shut"), {type: "button"});
+  const edit = el("span", "words-edit"), start = el("span", "words-start");
+  shut.append(el("span", "", row.label), edit, start);
+
+  const box = el("div", "words-box"), area = document.createElement("textarea"), foot = el("div", "words-foot");
+  const count = el("span", "words-count"), note = Object.assign(el("p", "words-note", row.note), {id: `set-note-${row.k}`});
+  const cancel = Object.assign(el("button", "", "Cancel"), {type: "button"});
+  const save = Object.assign(el("button", "go", "Save"), {type: "button"});
+  area.setAttribute("aria-label", row.label);
+  area.setAttribute("aria-describedby", note.id);
+  count.setAttribute("role", "status");
+  foot.append(count, cancel, save);
+  box.append(el("span", "", row.label), area, foot, note);
+  line.append(shut, box);
+
+  let saving = false, refused = "";
+  const saved = () => SETTINGS[row.k] ?? "";
+  const paint = () => {
+    // A daemon from before the setting (the page is read per request) would drop it unsaid.
+    line.hidden = SETTINGS[row.k] === undefined;
+    const open = promptDraft !== null, length = [...(promptDraft ?? "").trim()].length;
+    shut.hidden = open;
+    box.hidden = !open;
+    edit.textContent = saved() ? "Edit" : "Add";
+    start.textContent = saved().replace(/\s+/g, " ") || "Your own words, read before every answer";
+    if (!open) return;
+    if (area.value !== promptDraft) area.value = promptDraft;
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight}px`;
+    area.readOnly = saving;
+    count.textContent = refused || `${length.toLocaleString("en-US")} of ${row.longest.toLocaleString("en-US")}`;
+    count.classList.toggle("over", !!refused || length > row.longest);
+    save.disabled = saving || length > row.longest || promptDraft.trim() === saved();
+    save.textContent = saving ? "Saving\u2026" : "Save";
+  };
+  const close = () => { promptDraft = null; refused = ""; paint(); shut.focus({preventScroll: true}); };
+  shut.addEventListener("click", () => {
+    promptDraft = saved();
+    paint();
+    area.focus({preventScroll: true});
+    box.scrollIntoView({block: "nearest"});
+  });
+  area.addEventListener("input", () => { promptDraft = area.value; refused = ""; paint(); });
+  // The list's arrow keys stay out of the text; Escape still closes the drawer.
+  area.addEventListener("keydown", event => { if (event.key !== "Escape") event.stopPropagation(); });
+  cancel.addEventListener("click", close);
+  save.addEventListener("click", () => {
+    const before = saved(), sent = promptDraft.trim();
+    saving = true;
+    paint();
+    push({[row.k]: sent}).then(why => {
+      saving = false;
+      if (!why) return close();
+      // The page shows a change before it is saved, and with no answer goes on showing it.
+      if (saved() === sent) SETTINGS = {...SETTINGS, [row.k]: before};
+      refused = `Not saved: ${why}`;
+      paint();
+    });
+  });
+  SETTING_SYNC.push(paint);
+  return line;
+}
+
 function settingRow(row, kind) {
+  if (row.longest) return wordsRow(row, kind);
   const line = document.createElement(row.action ? "button" : "label");
   line.className = "set " + kind;
   const name = document.createElement("span");
@@ -9961,6 +10668,8 @@ function settingRow(row, kind) {
   if (row.k === "follow_terminal") SETTING_SYNC.push(() => terminalBackgroundNote(note, LATEST));
   if (row.k === "tab_status") SETTING_SYNC.push(() => tabStatusNote(note, LATEST));
   const off = () => !!(row.needs && !settingOn(row.needs));
+  const nearest = (steps, value) =>
+    steps.reduce((best, s) => Math.abs(s - value) < Math.abs(best - value) ? s : best, steps[0]);
 
   if (row.choices) {
     const pick = document.createElement("select");
@@ -9989,12 +10698,9 @@ function settingRow(row, kind) {
     back.setAttribute("aria-label", `Smaller ${row.label.toLowerCase()}`);
     on.setAttribute("aria-label", `Larger ${row.label.toLowerCase()}`);
 
-    const nearest = value =>
-      row.steps.reduce((best, s) =>
-        Math.abs(s - value) < Math.abs(best - value) ? s : best, row.steps[0]);
     let at = 0;
     const paint = () => {
-      at = row.steps.indexOf(nearest(Number(SETTINGS[row.k])));
+      at = row.steps.indexOf(nearest(row.steps, Number(SETTINGS[row.k])));
       now.textContent = Number(row.steps[at]).toFixed(2).replace(/0$/, "") + "×";
       back.disabled = off() || at === 0;
       on.disabled = off() || at === row.steps.length - 1;
@@ -10017,47 +10723,67 @@ function settingRow(row, kind) {
     SETTING_SYNC.push(paint);
     box.append(back, now, on);
     line.append(box);
-  } else if (row.range) {
-    // The task bar's ticks, not a thumb on a rail: a count of fifths that
-    // reads at a glance, with the number shown while it is being dragged.
-    const [min, max, step] = row.range;
-    const ticks = document.createElement("span");
-    ticks.className = "ticks";
-    const bar = document.createElement("span");
-    bar.className = "bar";
-    const bub = document.createElement("span");
-    bub.className = "bub";
+  } else if (row.range || row.stops) {
+    // The value beside the name, a rail across the row, and names under it: of every stop where they are few, of
+    // the two ends where the range is long. Stops stand equally far apart, so there the input counts them.
+    line.className += " rail-row";
+    const part = className => Object.assign(document.createElement("span"), {className});
+    const [min, max, step] = row.range ?? [0, row.stops.length - 1, 1];
+    const text = v => row.minutes ? (v === 0 ? "Instant" : v % 60 ? `${v} min` : `${v / 60} h`)
+      : row.pct ? Math.round(v * (max <= 1 ? 100 : 1)) + "%" : v + (row.unit || "");
+    const read = part("val"), rail = part("rail"), names = part(row.stops ? "stops" : "ends");
     const slider = document.createElement("input");
     Object.assign(slider, {type: "range", min, max, step});
     slider.setAttribute("aria-label", row.label);
-    const read = document.createElement("span");
-    read.className = "val";
-    const text = v => row.pct ? Math.round(v * (max <= 1 ? 100 : 1)) + "%" : v + (row.unit || "");
+    rail.append(part("fill"), part("knob"), slider);
+    // The slider says its value in the same words, so a screen reader needs none of the names.
+    names.setAttribute("aria-hidden", "true");
+    for (const [i, v] of (row.stops ?? [min, max]).entries()) {
+      const name = part("");
+      name.textContent = row.stops ? text(v).replace("%", "").replace(" min", "m").replace(" h", "h") : text(v);
+      if (row.stops) name.style.setProperty("--at", i / max);
+      names.append(name);
+    }
     const show = v => {
-      const p = (v - min) / (max - min) * 100;
-      ticks.style.setProperty("--p", p + "%");
-      read.textContent = bub.textContent = text(v);
+      const at = row.stops ? row.stops.indexOf(nearest(row.stops, v)) : v;
+      rail.style.setProperty("--at", (at - min) / (max - min));
+      read.textContent = text(v);
+      slider.setAttribute("aria-valuetext", text(v));
+      for (const [i, stop] of (row.stops ?? []).entries()) names.children[i].className = i < at ? "past" : stop === v ? "at" : "";
+      return at;
     };
-    slider.addEventListener("input", () => show(Number(slider.value)));
-    slider.addEventListener("change", () => push({[row.k]: Number(slider.value)}));
-    SETTING_SYNC.push(() => {
-      slider.value = SETTINGS[row.k];
+    const chosen = () => row.stops ? row.stops[slider.value] : Number(slider.value);
+    slider.addEventListener("input", () => show(chosen()));
+    slider.addEventListener("change", () => push({[row.k]: chosen()}));
+    // A drag holds the slider: a setting saved elsewhere meanwhile shows once it is let go. WebKit says the pointer
+    // is up before the slider says what it was left at, so the hold ends after both.
+    let held = false;
+    const paint = () => {
+      if (held) return;
+      slider.value = show(Number(SETTINGS[row.k]));
       slider.disabled = off();
-      show(Number(SETTINGS[row.k]));
+    };
+    const letGo = () => {
+      window.removeEventListener("pointerup", letGo);
+      window.removeEventListener("pointercancel", letGo);
+      setTimeout(() => { held = false; paint(); });
+    };
+    slider.addEventListener("pointerdown", () => {
+      held = true;
+      window.addEventListener("pointerup", letGo);
+      window.addEventListener("pointercancel", letGo);
     });
-    ticks.append(bar, bub, slider);
-    // Ticks and read-out travel together: when the row wraps, a number
-    // stranded on a line of its own reads as a value for the row below.
-    const ctl = document.createElement("span");
-    ctl.className = "ctl";
-    ctl.append(ticks, read);
-    line.append(ctl);
+    SETTING_SYNC.push(paint);
+    line.append(read, rail, names);
   } else {
     line.append(settingSwitch(row));
   }
   if (note) line.querySelector("button, select, input").setAttribute("aria-describedby", note.id);
   return line;
 }
+
+// The way out beside a drawer's name.
+const CLOSE_MARK = '<svg viewBox="0 0 256 256" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 
 function settingsBody() {
   const drawer = document.getElementById("settings");
@@ -10071,7 +10797,7 @@ function settingsBody() {
   title.textContent = "Settings";
   const close = Object.assign(document.createElement("button"), {type: "button", className: "set-close"});
   close.setAttribute("aria-label", "Close settings");
-  close.innerHTML = '<svg viewBox="0 0 256 256" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
+  close.innerHTML = CLOSE_MARK;
   close.addEventListener("click", () => gear.click());
   head.append(title, close);
   const box = Object.assign(document.createElement("div"), {className: "set-body"});
@@ -10462,6 +11188,17 @@ function phoneReady(slot, state) {
     slot.append(ended.warn ? phoneTroubleBlock(ended) : phoneEl("div", "phone-dim", ended.line));
   }
   if (state.phones.length) slot.append(phoneList(state.phones));
+  const {push} = state;
+  if (push.phones > 0) {
+    if (!push.sender) slot.append(phoneTroubleBlock({
+      line: "No notifications to your devices: agents-push is not installed.",
+      more: "Run ./install.sh again. It needs swiftc, from Xcode's command line tools."}));
+    else if (!push.keys.length) slot.append(phoneTroubleBlock({
+      line: "No notifications to your devices: this Mac has no push key.",
+      more: "Add one with ./install-push-key.sh."}));
+    else if (push.error !== null) slot.append(phoneTroubleBlock({
+      line: "The last notification could not be sent.", more: push.error}));
+  }
   const acts = phoneEl("div", "phone-acts");
   acts.append(phoneButton(state.phones.length || state.ended ? "Pair another device" : "Pair a device", "phone-btn", "/phone/pair"));
   slot.append(acts);
@@ -10822,9 +11559,9 @@ function syncSettings() {
 // the repaint two seconds later.
 let releaseShown = null;
 let releaseState = null;   // null, "taking", "restarting", or the refusal text
-let githubRefusal = null;  // why a GitHub page did not open, or null
+let barRefusal = null;     // why a GitHub page did not open or the taskmaster did not switch, or null
 function paintVersion() {
-  const key = `${LATEST.version}|${LATEST.update}|${LATEST.repository}|${releaseState}|${githubRefusal}|${tiny}`;
+  const key = `${LATEST.version}|${LATEST.update}|${LATEST.repository}|${releaseState}|${barRefusal}|${tiny}`;
   if (key === releaseShown) return;
   releaseShown = key;
   const bar = document.getElementById("release");
@@ -10839,11 +11576,11 @@ function paintVersion() {
     notes.addEventListener("click", () => openGithub("releases"));
     bar.append(notes);
   } else bar.append(label);
-  if (githubRefusal) {
+  if (barRefusal) {
     bar.append(" · ", Object.assign(document.createElement("span"),
-                                    {className: "refused", textContent: githubRefusal, title: githubRefusal}));
+                                    {className: "refused", textContent: barRefusal, title: barRefusal}));
   }
-  // Below about 120px the number gives its room to the two buttons; an
+  // Below about 120px the number gives its room to the buttons; an
   // update on offer, and what became of taking it, still show.
   if (tiny) bar.replaceChildren();
   if (!LATEST.update) return;
@@ -10870,15 +11607,40 @@ function paintVersion() {
   bar.append(take);
 }
 
+// The footer's taskmaster. Whether it is on comes from the frame alone, so
+// every window agrees, and it is grey and takes no click until a frame says.
+function paintTaskmaster() {
+  const button = document.getElementById("taskmaster");
+  const said = LATEST.taskmaster;
+  const state = !said?.on ? "off" : said.deciding ? "deciding" : "on";
+  button.disabled = !said;
+  button.dataset.state = state;
+  button.setAttribute("aria-checked", String(state !== "off"));
+  const asker = state === "deciding" && LATEST.groups.flatMap(group => group.rows).find(row => row.session_id === said.deciding);
+  button.dataset.tip = !said ? "Taskmaster: no word from the daemon yet" : (state === "off" ? "Taskmaster off"
+    : state === "on" ? "Taskmaster on: " + (said.wait ? `while you're away, answers a question that has waited ${said.wait} minutes`
+      : "answers a question at once, also while you're at the Mac")
+    : `Taskmaster on: deciding on a question${asker ? ` from ${asker.label}` : ""}`) + ". Right-click for what it did.";
+}
+
+// The same switch as in Settings. The icon waits for the frame, so a save the
+// daemon refused leaves it as it was, with the reason beside the version.
+function switchTaskmaster() {
+  push({taskmaster: !LATEST.taskmaster.on}).then(why => {
+    barRefusal = why ? `taskmaster not switched: ${why}` : null;
+    paintVersion();
+  });
+}
+
 // The panel names the page, "repository" or "releases"; the daemon knows
 // the repository and opens the page in the browser. A refusal shows on the bar.
 function openGithub(page) {
   fetch(`/github?token=${encodeURIComponent(TOKEN)}`, {method: "POST", body: JSON.stringify({page})})
     .then(async r => {
       const body = await r.json().catch(() => ({}));
-      githubRefusal = r.ok ? null : (body.error || `could not open the ${page} page (${r.status})`);
+      barRefusal = r.ok ? null : (body.error || `could not open the ${page} page (${r.status})`);
     })
-    .catch(err => { githubRefusal = String(err); })
+    .catch(err => { barRefusal = String(err); })
     .then(paintVersion);
 }
 
@@ -11058,24 +11820,53 @@ function tabStatusNote(note, snapshot) {
   note.textContent = "Needs iTerm2 3.7.6";
 }
 
+// -> a Promise of why it was not saved, "" once it is. settingsNotice says the same of the save answered last.
 function push(change) {
+  let refused = "";
+  settingsSaves++;
   SETTINGS = {...SETTINGS, ...change};
   syncSettings();
   render(LATEST);
-  fetch(`/settings?token=${encodeURIComponent(TOKEN)}`,
-        {method: "POST", body: JSON.stringify(change)})
+  return fetch(`/settings?token=${encodeURIComponent(TOKEN)}`,
+               {method: "POST", body: JSON.stringify(change)})
     .then(async r => {
       const s = await r.json();
       if (r.ok) { settingsNotice = ""; return s; }
-      settingsNotice = s.error;
+      settingsNotice = refused = s.error;
       syncSettings();
       console.log("sidebar: settings save failed", s.error);
       const stored = await fetch(`/settings?token=${encodeURIComponent(TOKEN)}`);
       if (!stored.ok) throw new Error(`settings reload failed (${stored.status})`);
       return stored.json();
     })
-    .then(s => { SETTINGS = s; applyScale(s.ui_scale); syncSettings(); render(LATEST); })
-    .catch(err => console.log("sidebar: settings save failed", err));
+    .then(s => { adoptSettings(s); return refused; })
+    .catch(err => { console.log("sidebar: settings save failed", err); return "the panel did not answer"; })
+    .finally(() => { settingsAnswered++; followSettings(LATEST); });
+}
+function adoptSettings(s) {
+  SETTINGS = s;
+  applyScale(s.ui_scale);
+  syncSettings();
+  render(LATEST);
+}
+
+// The settings change elsewhere too, on a paired phone or in another window's
+// panel: a frame says so by a moved settings_rev, and they are read again. A
+// save of this page's own that has no answer yet comes first, and one sent
+// during the read outdates it. A read that fails is due again at the next
+// frame.
+let settingsRevSeen;
+let settingsSaves = 0;
+let settingsAnswered = 0;
+function followSettings(snapshot) {
+  if (settingsSaves !== settingsAnswered || snapshot.settings_rev === settingsRevSeen) return;
+  const before = settingsRevSeen, saves = settingsSaves;
+  settingsRevSeen = snapshot.settings_rev;
+  if (before === undefined) return;
+  fetch(`/settings?token=${encodeURIComponent(TOKEN)}`)
+    .then(r => { if (!r.ok) throw new Error(`settings read failed (${r.status})`); return r.json(); })
+    .then(s => { if (saves === settingsSaves) adoptSettings(s); })
+    .catch(err => { settingsRevSeen = before; console.log("sidebar: settings read failed", err); });
 }
 
 // The panel only re-reads page.html when it is opened; this saves the reopen.
@@ -11106,30 +11897,36 @@ document.getElementById("reload").addEventListener("contextmenu", event => {
   openMenuAt(menu, event.currentTarget, event, null);
 });
 
+document.getElementById("taskmaster").addEventListener("click", switchTaskmaster);
+
 const gear = document.getElementById("gear");
-// Slides up out of the gear bar and back down into it. The close waits for
-// its own animation before hiding, and a click mid-slide reverses it.
+const settingsDrawer = document.getElementById("settings");
+const taskmasterDrawer = document.getElementById("tm-log");
+// A drawer slides up out of the footer's bar and back down into it. The close
+// waits for its own animation before hiding, and a click mid-slide reverses
+// it. One opened while the other is up takes its place at once.
 let drawerMotion = null;
-gear.addEventListener("click", () => {
-  const box = document.getElementById("settings");
+function drawerOpen(box) {
+  return !box.hidden && drawerMotion?.closing !== box;
+}
+function slideDrawer(box, open) {
   const scrim = document.getElementById("scrim");
-  const open = box.hidden || drawerMotion?.closing;
-  if (!open) cancelUninstall(false);
-  if (open) openPhone();
-  gear.setAttribute("aria-expanded", String(open));
+  const wasUp = !scrim.hidden;
   drawerMotion?.cancel();
   drawerMotion = null;
+  for (const a of scrim.getAnimations()) a.cancel();
+  if (open) (box === settingsDrawer ? taskmasterDrawer : settingsDrawer).hidden = true;
   if (!MOTION.matches) { box.hidden = scrim.hidden = !open; return; }
   const shut = {transform: "translateY(24px)", opacity: 0};
   const shown = {transform: "none", opacity: 1};
   if (open) {
     box.hidden = scrim.hidden = false;
     box.animate([shut, shown], {duration: 200, easing: "cubic-bezier(.16,1,.3,1)"});
-    scrim.animate([{opacity: 0}, {opacity: 1}], {duration: 200, easing: "ease-out"});
+    if (!wasUp) scrim.animate([{opacity: 0}, {opacity: 1}], {duration: 200, easing: "ease-out"});
     return;
   }
   drawerMotion = box.animate([shown, shut], {duration: 140, easing: "ease-in", fill: "forwards"});
-  drawerMotion.closing = true;
+  drawerMotion.closing = box;
   const mine = drawerMotion;
   scrim.animate([{opacity: 1}, {opacity: 0}], {duration: 140, easing: "ease-in", fill: "forwards"});
   mine.finished.then(() => {
@@ -11139,11 +11936,39 @@ gear.addEventListener("click", () => {
     for (const a of scrim.getAnimations()) a.cancel();
     drawerMotion = null;
   }, () => {});
+}
+gear.addEventListener("click", () => {
+  const open = !drawerOpen(settingsDrawer);
+  if (!open) cancelUninstall(false);
+  if (open) openPhone();
+  gear.setAttribute("aria-expanded", String(open));
+  slideDrawer(settingsDrawer, open);
 });
-document.getElementById("scrim").addEventListener("click", () => gear.click());
+function showTaskmasterWeek(open) {
+  if (open) {
+    if (drawerOpen(settingsDrawer)) cancelUninstall(false);
+    gear.setAttribute("aria-expanded", "false");
+    paintTaskmasterWeek();
+    readTaskmasterWeek();
+  }
+  slideDrawer(taskmasterDrawer, open);
+}
+// Its right-click. Option keeps the WebView's own menu, as on a card.
+document.getElementById("taskmaster").addEventListener("contextmenu", event => {
+  if (event.altKey) return;
+  event.preventDefault();
+  showTaskmasterWeek(!drawerOpen(taskmasterDrawer));
+});
+function closeDrawer() {
+  if (drawerOpen(taskmasterDrawer)) showTaskmasterWeek(false);
+  else gear.click();
+}
+document.getElementById("scrim").addEventListener("click", closeDrawer);
 document.addEventListener("pointerdown", dismissUninstall);
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !document.getElementById("settings").hidden && !dismissUninstall(e)) gear.click();
+  if (e.key !== "Escape") return;
+  if (drawerOpen(taskmasterDrawer)) closeDrawer();
+  else if (!settingsDrawer.hidden && !dismissUninstall(e)) closeDrawer();
 });
 
 // The width the panel opened at, before the first frame paints.

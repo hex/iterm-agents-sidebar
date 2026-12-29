@@ -35,14 +35,6 @@ public enum PanelResult<Answer: Sendable>: Sendable {
 
 extension PanelResult: Equatable where Answer: Equatable {}
 
-extension PanelResult where Answer == PanelDone {
-    /// Only a draft held the answer back, so the owner can deal with it in this card's terminal.
-    public func draftTerminal(_ pane: PanelPane?) -> PanelPane? {
-        guard case .refused(.draft) = self else { return nil }
-        return pane
-    }
-}
-
 /// A gateway reply that cannot carry a successful answer.
 public enum GatewayFailure: Sendable, Equatable {
     case refused(PanelRefusal)

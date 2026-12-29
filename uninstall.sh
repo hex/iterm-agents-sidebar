@@ -347,8 +347,10 @@ fi
 keep_config=()
 keep_status=()
 if [ "$gone" = 0 ]; then
-  keep_config=(! -name phones.json ! -name phones.lock ! -name phone-identity)
+  keep_config=(! -name phones.json ! -name phones.lock ! -name phone-identity ! -name phone-push.json ! -name push)
   keep_status=(! -name gateway.log)
+else
+  rm -f "$share_dir/agents-push" "$share_dir/agents-push.sha256"
 fi
 if [ "$keep_accounts" = 1 ] && [ -f "$store" ]; then
   keep_config+=(! -name accounts.json)
@@ -369,7 +371,7 @@ elif [ -d "$status_dir" ]; then
 fi
 rm -rf "$HOME/.claude/agents-sidebar-subagents" \
        "$HOME/.claude/agents-sidebar-tasks" "$HOME/.claude/agents-sidebar-links"
-rm -f "$HOME/.claude/agents-sidebar-settings.json" "$HOME/.local/share/agents-sidebar/endpoint.json"
+rm -f "$HOME/.claude/agents-sidebar-settings.json" "$share_dir/endpoint.json" "$share_dir/taskmaster.jsonl"
 if [ "$keep_accounts" = 1 ]; then
   ok data "settings and state removed"
 else

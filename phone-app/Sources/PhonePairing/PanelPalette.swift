@@ -13,6 +13,9 @@ public struct PanelPalette: Equatable, Sendable {
     public let card: UInt32
     public let finishedBg: UInt32
     public let finishedRing: UInt32
+    /// A card that has rested for long, and for very long: nearer the ground than a card is.
+    public let restedBg: UInt32
+    public let neglectedBg: UInt32
     public let blockedBg: UInt32
     public let blockedBorder: UInt32
     public let blockedText: UInt32
@@ -55,12 +58,13 @@ public struct PanelPalette: Equatable, Sendable {
     }
 
     private static func build(_ theme: Theme, _ tokens: Tokens, bg: RGB, card: RGB, rule: RGB, finishedBg: RGB,
-                              blockedBg: RGB, accentInk: UInt32, name: UInt32, taskTitle: UInt32,
+                              restedBg: RGB, neglectedBg: RGB, blockedBg: RGB, accentInk: UInt32, name: UInt32, taskTitle: UInt32,
                               finishedTitle: UInt32, childName: UInt32) -> PanelPalette {
         PanelPalette(theme: theme, bg: bg.packed, fg: tokens.fg, dim: tokens.dim, rule: rule.packed, card: card.packed,
                      finishedBg: finishedBg.packed,
                      // color-mix(in srgb, var(--sev-ok) 45%, var(--card-border)), the card border being the rule.
                      finishedRing: RGB(packed: tokens.sevOk).mixedSRGB(rule, 0.45).packed,
+                     restedBg: restedBg.packed, neglectedBg: neglectedBg.packed,
                      blockedBg: blockedBg.packed, blockedBorder: tokens.blockedBorder, blockedText: tokens.blockedText,
                      warn: tokens.warn, lit: tokens.lit, litInk: tokens.litInk, sevOk: tokens.sevOk,
                      sevWarn: tokens.sevWarn, sevCrit: tokens.sevCrit, hot: tokens.hot, alert: tokens.alert,
@@ -74,7 +78,9 @@ public struct PanelPalette: Equatable, Sendable {
         return build(dark ? .dark : .light, tokens,
                      bg: RGB(packed: dark ? 0x1c1c1e : 0xf2f2f7), card: RGB(packed: dark ? 0x2c2c2e : 0xffffff),
                      rule: RGB(packed: dark ? 0x3a3a3c : 0xe5e5ea),
-                     finishedBg: RGB(packed: dark ? 0x1f2e22 : 0xe8f5ec), blockedBg: RGB(packed: dark ? 0x3a2500 : 0xfff3dc),
+                     finishedBg: RGB(packed: dark ? 0x1f2e22 : 0xe8f5ec),
+                     restedBg: RGB(packed: dark ? 0x272729 : 0xf6f6f9), neglectedBg: RGB(packed: dark ? 0x222224 : 0xeeeef2),
+                     blockedBg: RGB(packed: dark ? 0x3a2500 : 0xfff3dc),
                      accentInk: dark ? 0x1c1c1e : 0xffffff, name: tokens.fg, taskTitle: tokens.fg,
                      finishedTitle: tokens.fg, childName: tokens.fg)
     }
@@ -88,6 +94,8 @@ public struct PanelPalette: Equatable, Sendable {
                      bg: OKLCh(l: term.l - 0.03, c: term.c, h: term.h).rgb, card: card,
                      rule: OKLCh(l: term.l - 0.075, c: term.c, h: term.h).rgb,
                      finishedBg: card.mixedOKLab(RGB(packed: tokens.sevOk), 0.88),
+                     restedBg: OKLCh(l: min(1, term.l + 0.0075), c: term.c * 0.6, h: term.h).rgb,
+                     neglectedBg: OKLCh(l: term.l - 0.02, c: term.c, h: term.h).rgb,
                      blockedBg: card.mixedOKLab(RGB(packed: tokens.blockedBorder), 0.80),
                      accentInk: 0xffffff, name: tokens.fg, taskTitle: tokens.fg, finishedTitle: tokens.fg,
                      childName: tokens.fg)
@@ -105,7 +113,8 @@ public struct PanelPalette: Equatable, Sendable {
             return OKLCh(l: lightness, c: min(chroma, lch.c), h: lch.h).rgb.packed
         }
         return build(.dark, tokens, bg: bg.rgb, card: card, rule: OKLCh(l: bg.l + 0.11, c: bg.c, h: bg.h).rgb,
-                     finishedBg: finishedBg, blockedBg: card.mixedOKLab(RGB(packed: tokens.blockedBorder), 0.72),
+                     finishedBg: finishedBg, restedBg: OKLCh(l: bg.l + 0.018, c: bg.c, h: bg.h).rgb,
+                     neglectedBg: OKLCh(l: bg.l + 0.009, c: bg.c, h: bg.h).rgb, blockedBg: card.mixedOKLab(RGB(packed: tokens.blockedBorder), 0.72),
                      accentInk: bg.rgb.packed,
                      name: tint(card, lightness: 0.86, chroma: 0.035),
                      taskTitle: tint(card, lightness: 0.72, chroma: 0.03),

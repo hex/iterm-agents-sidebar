@@ -1,0 +1,7 @@
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+Content-Length: 81
+Cache-Control: no-store
+Connection: close
+
+{"error": "only Claude Code can stash a draft", "code": "not_claude", "typed": 0}

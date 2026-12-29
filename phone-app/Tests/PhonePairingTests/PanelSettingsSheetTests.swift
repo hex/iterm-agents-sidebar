@@ -1,5 +1,5 @@
 // ABOUTME: Checks the decisions behind the phone's settings sheet as page.html's sheet makes them: the text size stepper,
-// ABOUTME: the guide lines of child rows, when an option row applies, the tick bar's values and the folds kept closed.
+// ABOUTME: the guide lines of child rows, when an option row applies, and a number's values along its rail.
 import Testing
 @testable import PhonePairing
 
@@ -27,7 +27,7 @@ import Testing
     // On a card: Branch, Task, Task's four options, Model, Background shells, then its one option.
     let onACard: [String?] = [nil, nil, "show_task", "show_task", "show_task", "show_task", nil, "show_shells"]
     #expect(PanelGuide.guides(onACard) == [nil, nil, .through, .through, .through, .end, nil, .end])
-    // When a session waits: two options of two other cards' switches, one row each, then a switch and its option.
+    // Two options of two different switches, one row each, then a switch and its option.
     let waits: [String?] = ["sound", "notify", nil, "focus_blocked"]
     #expect(PanelGuide.guides(waits) == [.end, .end, nil, .end])
 }
@@ -70,17 +70,4 @@ import Testing
     #expect(memory.value(from: 12, draggedBy: -0.1) == 7.5)
     #expect(memory.value(from: 12, draggedBy: -0.2) == 6.5)
     #expect(memory.value(from: 12, draggedBy: 0.1) == 8)
-}
-
-@Test func theSheetKeepsOnACardFoldedUntilTheMacSaysOtherwiseAndATapTogglesOnlyItsOwnFold() {
-    // A Mac whose answer has no sheet_folds folds the default, as page.html does.
-    let unsaid = PanelSheetFolds(saved: nil)
-    #expect(!unsaid.isOpen("on_card"))
-    #expect(unsaid.toggling("on_card") == [])
-    let open = PanelSheetFolds(saved: [])
-    #expect(open.isOpen("on_card"))
-    #expect(open.toggling("on_card") == ["on_card"])
-    let others = PanelSheetFolds(saved: ["rows", "on_card"])
-    #expect(!others.isOpen("on_card"))
-    #expect(others.toggling("on_card") == ["rows"])
 }

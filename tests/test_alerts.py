@@ -184,11 +184,15 @@ def test_a_stop_hook_that_flips_the_session_to_working_keeps_its_unseen_finish()
     """A Stop hook that runs a command does this on every turn: cleared on the
     flip, the mark would never come back, since the flip back to idle ends
     no new turn."""
-    out = marks(reading(("a", "working", 100)),
-                reading(("a", "idle", None)),
-                reading(("a", "working", 100)),
-                reading(("a", "idle", None)))
-    assert out == [set(), {"a"}, {"a"}, {"a"}]
+    # A manual /compact gives the same readings. /clear starts a different conversation in the same pane.
+    watch, unseen = alerts.Watch(), alerts.Unseen()
+    out = []
+    for state, start, conversation in [("working", 100, "first"), ("idle", None, "first"),
+                                       ("working", 100, "first"), ("idle", None, "first"), ("idle", None, "next")]:
+        watch.step(reading(("a", state, start)), ON, {"a": conversation})
+        unseen.step(watch.ended, watch.began, None, watch.states)
+        out.append(set(unseen.sids))
+    assert out == [set(), {"a"}, {"a"}, {"a"}, set()]
 
 
 def test_a_turn_that_ends_in_front_of_you_is_not_marked():

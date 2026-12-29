@@ -2,9 +2,9 @@
 // ABOUTME: body with Content-Type application/json, how long its reply may take, and how the Mac's answer reads.
 import Foundation
 
-/// One request to the Mac's panel port, built only by the functions below, one per request the panel page sends. None
-/// builds `POST /uninstall`, which stays on the Mac, or a settings save naming `phone_access` or `phone_networks`,
-/// which only the Mac's own page changes (the spec's authorization matrix).
+/// One request to the Mac's panel port, built only by the functions below, one per request the panel page sends, and by
+/// those of NoticeRequests.swift. Uninstall and pairing stay on the Mac. Only a card's taskmaster request changes
+/// the folders in `taskmaster_left`.
 public struct PanelRequest<Answer: Sendable>: Sendable {
     public let method: String
     public let path: String
@@ -17,10 +17,16 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
     public let replyLimit: Duration
     private let answer: @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer
     private let isShot: Bool
+    private let actionSession: PanelSessionID?
+
+    public func stashTarget(for result: PanelResult<Answer>) -> PanelSessionID? {
+        guard case .refused(.draft) = result else { return nil }
+        return actionSession
+    }
 
     init(_ method: String, _ path: String, body: Data = Data(), contentType: String = "application/json",
          replyLimit: Duration = PanelReplyLimit.onTheLoop,
-         isShot: Bool = false,
+         isShot: Bool = false, actionSession: PanelSessionID? = nil,
          answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) {
         self.method = method
         self.path = path
@@ -29,6 +35,7 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
         self.replyLimit = replyLimit
         self.answer = answer
         self.isShot = isShot
+        self.actionSession = actionSession
     }
 
     /// The request's bytes for `candidate`; only the Host line differs from one candidate to the next.
@@ -59,6 +66,8 @@ public struct PanelRequest<Answer: Sendable>: Sendable {
             if reply.status == 409, fields["code"] as? String == "draft" {
                 return .refused(.draft(reason))
             }
+            // The Mac counts the keys that are, or may be, in the pane: with any there, "not sent" would be untrue.
+            if reply.status == 409, let typed = fields["typed"] as? Int, typed > 0 { return .noAnswer(reason) }
             return try refusal(reply.status, reason).result()
         } catch {
             return .unexpected(error)
@@ -88,7 +97,7 @@ public enum PanelReplyLimit {
     public static let onTheLoop: Duration = .seconds(12)
     /// A route the daemon answers from a worker thread (sidebar.py's answer): an account op on the Keychain and the
     /// network, a context read on a fork of claude, a GitHub page or a port's page opened, a port's Stop on lsof and
-    /// ps, the History rows on every project folder.
+    /// ps, the History rows on every project folder and a restore waiting for each pane's shell.
     public static let inAWorker: Duration = .seconds(120)
     /// An activity report, read from a worker thread on the logs of its seven days: a cold read of those logs has
     /// taken longer than the other worker routes are given.
@@ -173,7 +182,7 @@ public struct PanelActivityReport: Equatable, Sendable {
 
 /// One of a card's listeners, as the frame shows it. The Mac refuses a pid of 1 or less and a port outside 1 to 65535
 /// (400 "unknown listener").
-public struct PanelListener: Equatable, Sendable {
+public struct PanelListener: Hashable, Sendable {
     public let pid: Int
     public let port: Int
     public let startedAt: Int
@@ -190,7 +199,75 @@ public enum PanelGitHubPage: String, Sendable {
     case repository, releases
 }
 
+/// What opened before the restore finished or stopped, including each pane left at a shell.
+public struct PanelWindowRestore: Equatable, Sendable {
+    public let windows: Int
+    public let panes: Int
+    public let resumed: Int
+    public let shells: [Shell]
+    public let stopped: String?
+
+    public struct Shell: Equatable, Sendable {
+        public let path: String?
+        public let reason: String
+    }
+
+    /// Every pane came back with its agent. Anything short of it is worth reading twice.
+    public var complete: Bool { stopped == nil && shells.isEmpty }
+
+    /// page.html's words for what a Restore did: what opened, each pane left a shell and why, and where it stopped.
+    public var words: String {
+        var said = ["\(PanelWords.counted(windows, "window")) and \(PanelWords.counted(panes, "pane")) opened, "
+            + "\(PanelWords.counted(resumed, "agent")) resumed."]
+        said += shells.map { "\($0.path ?? "A pane with no folder") stayed a shell: \($0.reason)." }
+        if let stopped { said.append("Stopped: \(stopped).") }
+        return said.joined(separator: " ")
+    }
+}
+
+extension PanelRequest where Answer == PanelWindowRestore {
+    public static func restoreWindows(offer: PanelWindowOfferID) -> Self {
+        let body = Data(jsonText(["offer": .text(offer.text)]).utf8)
+        return PanelRequest("POST", "/closed-windows/restore", body: body,
+                            replyLimit: PanelReplyLimit.inAWorker) { fields throws(PanelAnswerProblem) in
+            _ = try done(fields)
+            guard let windows = fields["windows"].flatMap(strictInt), windows >= 0,
+                  let panes = fields["panes"].flatMap(strictInt), panes >= 0,
+                  let resumed = fields["resumed"].flatMap(strictInt), (0...panes).contains(resumed),
+                  let shells = fields["shells"] as? [[String: Any]],
+                  fields["stopped"] is NSNull || fields["stopped"] is String else {
+                throw .unexpectedFields(fields.keys.sorted())
+            }
+            return PanelWindowRestore(windows: windows, panes: panes, resumed: resumed,
+                                      shells: try shells.map(shell), stopped: fields["stopped"] as? String)
+        }
+    }
+
+    private static func shell(_ row: [String: Any]) throws(PanelAnswerProblem) -> PanelWindowRestore.Shell {
+        guard let reason = row["reason"] as? String, row["path"] is NSNull || row["path"] is String else {
+            throw .unexpectedFields(row.keys.sorted())
+        }
+        return .init(path: row["path"] as? String, reason: reason)
+    }
+}
+
 extension PanelRequest where Answer == PanelDone {
+    public static func dismissWindows(offer: PanelWindowOfferID) -> Self {
+        post("/closed-windows/dismiss", ["offer": .text(offer.text)])
+    }
+
+    /// Leaves the questions of all sessions in this folder to the owner while on.
+    public static func leaveQuestions(of session: PanelSessionID, _ on: Bool) -> Self {
+        let fields: [String: JSONBody] = ["op": .text("leave"), "session": .text(session.text), "on": .flag(on)]
+        return PanelRequest("POST", "/taskmaster", body: Data(jsonText(fields).utf8), answer: done)
+    }
+
+    /// Asks the session to go back on one answer. Like the page, this shows a refusal without offering Stash.
+    public static func goBack(_ session: PanelSessionID, on answer: String) -> Self {
+        let fields: [String: JSONBody] = ["op": .text("go_back"), "session": .text(session.text), "id": .text(answer)]
+        return PanelRequest("POST", "/taskmaster", body: Data(jsonText(fields).utf8), answer: done)
+    }
+
     /// Brings the card's pane to the front in iTerm2.
     public static func focus(_ session: PanelSessionID) -> Self { action(session, "focus") }
 
@@ -199,6 +276,9 @@ extension PanelRequest where Answer == PanelDone {
 
     /// Reopens an exited agent's conversation where it ran.
     public static func resume(_ session: PanelSessionID) -> Self { action(session, "resume") }
+
+    /// Stashes the current draft without submitting it or replaying the refused action.
+    public static func stash(_ session: PanelSessionID) -> Self { action(session, "stash") }
 
     /// Types raw keys into the card's pane.
     public static func send(_ session: PanelSessionID, keys: String) -> Self { action(session, "send", text: keys) }
@@ -240,7 +320,7 @@ extension PanelRequest where Answer == PanelDone {
     private static func action(_ session: PanelSessionID, _ verb: String, text: String? = nil) -> Self {
         var fields: [String: JSONBody] = ["session_id": .text(session.text), "verb": .text(verb)]
         fields["text"] = text.map(JSONBody.text)
-        return post("/action", fields)
+        return PanelRequest("POST", "/action", body: Data(jsonText(fields).utf8), actionSession: session, answer: done)
     }
 
     /// Takes the release the panel offers: pulls it, runs install.sh and restarts the daemon.
@@ -275,12 +355,6 @@ extension PanelRequest where Answer == PanelDone {
         post("/github", ["page": .text(page.rawValue)], PanelReplyLimit.inAWorker)
     }
 
-    /// Sends `photo` to the Mac, which keeps it and puts its path into the prompt of `session`'s card: typed as an @
-    /// mention and a space for a photo of at most 256 KiB, else pasted; the owner adds the words and sends them.
-    public static func photo(_ session: PanelSessionID, _ photo: PanelPhoto) -> Self {
-        upload(session, photo, answer: done)
-    }
-
     /// A failure to draw a frame, for the daemon's log.
     public static func pageError(_ error: String) -> Self { post("/page-error", ["error": .text(error)]) }
 
@@ -290,20 +364,55 @@ extension PanelRequest where Answer == PanelDone {
     }
 }
 
+public enum PhotoSendAnswer: Equatable, Sendable {
+    case now, turnEnd
+    case notSent(String)
+
+    public var toast: String {
+        switch self {
+        case .now: "Photo sent"
+        case .turnEnd: "Photo held; it sends when Claude's turn ends"
+        case let .notSent(reason): "Photo typed, not sent: \(reason)"
+        }
+    }
+}
+
+extension PanelRequest where Answer == PhotoSendAnswer {
+    public static func photo(_ session: PanelSessionID, _ photo: PanelPhoto, words: PhotoWords = .empty) -> Self {
+        upload(session, photo, words: words) { fields throws(PanelAnswerProblem) in
+            _ = try done(fields)
+            switch fields["sent"] as? String {
+            case "now" where fields.count == 2: return .now
+            case "turn end" where fields.count == 2: return .turnEnd
+            case "no" where fields.count == 3:
+                if let reason = fields["reason"] as? String { return .notSent(reason) }
+            default: break
+            }
+            throw .unexpectedFields(fields.keys.sorted())
+        }
+    }
+}
+
 extension PanelRequest {
     private static func upload(_ session: PanelSessionID, _ photo: PanelPhoto,
-                               isShot: Bool = false,
+                               words: PhotoWords?,
                                answer: @escaping @Sendable ([String: Any]) throws(PanelAnswerProblem) -> Answer) -> Self {
-        let kind = isShot ? "&kind=shot" : ""
-        return PanelRequest("POST", "/photo?session=\(queryValue(session.text))\(kind)", body: photo.jpeg,
-                            contentType: "image/jpeg", replyLimit: PanelReplyLimit.photo, isShot: isShot, answer: answer)
+        var path = "/photo?session=\(queryValue(session.text))"
+        if let words {
+            path += "&send=1"
+            if !words.text.isEmpty { path += "&words=\(queryValue(words.text))" }
+        } else {
+            path += "&kind=shot"
+        }
+        return PanelRequest("POST", path, body: photo.jpeg, contentType: "image/jpeg",
+                            replyLimit: PanelReplyLimit.photo, isShot: words == nil, answer: answer)
     }
 }
 
 extension PanelRequest where Answer == ShotName {
     /// Uploads a camera shot. A named refusal lets the camera follow a path that may have landed.
     public static func shot(_ session: PanelSessionID, _ photo: PanelPhoto) -> Self {
-        upload(session, photo, isShot: true) { fields throws(PanelAnswerProblem) in
+        upload(session, photo, words: nil) { fields throws(PanelAnswerProblem) in
             _ = try done(fields)
             return try shotName(fields)
         }
@@ -425,6 +534,13 @@ extension PanelRequest where Answer == PanelSettings {
     }
 }
 
+extension PanelRequest where Answer == PanelTaskmasterWeek {
+    /// The taskmaster's recent decisions grouped by the folders where the sessions worked.
+    public static var taskmasterWeek: Self {
+        PanelRequest("GET", "/taskmaster", answer: PanelTaskmasterWeek.read)
+    }
+}
+
 extension PanelRequest where Answer == PanelPastReading {
     /// The History sessions as the Mac reads them now, which a reopen then names.
     public static var past: Self {
@@ -481,7 +597,7 @@ extension PanelListener {
     var fields: [String: JSONBody] { ["pid": .whole(pid), "port": .whole(port), "started_at": .whole(startedAt)] }
 }
 
-@Sendable private func done(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelDone {
+@Sendable func done(_ fields: [String: Any]) throws(PanelAnswerProblem) -> PanelDone {
     guard fields["ok"].flatMap(strictBool) == true else { throw .unexpectedFields(fields.keys.sorted()) }
     return PanelDone()
 }
@@ -523,7 +639,7 @@ enum JSONBody: Encodable, Sendable {
 
 /// `fields` as compact JSON, keys sorted, slashes as they are and each number in its shortest form, as the page's
 /// `JSON.stringify` writes them; its keys come in the page's order wherever the page's order is sorted.
-private func jsonText(_ fields: [String: JSONBody]) -> String {
+func jsonText(_ fields: [String: JSONBody]) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     // Safe: JSONEncoder refuses only a NaN or an infinity, and the one Double a body carries is a setting

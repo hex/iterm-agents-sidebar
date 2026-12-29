@@ -8,10 +8,13 @@ private let now = 1_796_000_000.0
 
 private func agent(_ id: String, _ state: PanelState?, depth: Int = 0, provider: String? = nil, unseen: Bool = false,
                    workingSince: Double? = nil, question: PanelQuestion? = nil,
-                   subagents: [PanelSubagent] = []) -> PanelRow {
-    PanelRow(sessionID: id, depth: depth, label: id, state: state, task: nil, model: "Opus 5", context: nil, branch: nil,
+                   subagents: [PanelSubagent] = [], task: PanelTask? = nil, blockedSince: Double? = nil,
+                   stopError: String? = nil, resumable: Bool = false,
+                   commands: [PanelCommand] = []) -> PanelRow {
+    PanelRow(sessionID: id, depth: depth, label: id, state: state, task: task, model: "Opus 5", context: nil, branch: nil,
              provider: provider, question: question, subagents: subagents, unseen: unseen,
-             workingSince: workingSince)
+             workingSince: workingSince, blockedSince: blockedSince, stopError: stopError,
+             resumable: resumable, commands: commands)
 }
 
 private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelRow] = []) -> PanelFrame {
@@ -19,7 +22,8 @@ private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelR
 }
 
 @Test func aCardsFaceFollowsItsStateAndHowLongItsTurnHasRun() {
-    #expect(CardFace(agent("a", .blocked), now: now) == .waiting)
+    #expect(CardFace(agent("a", .blocked), now: now) == .waiting(nil))
+    #expect(CardFace(agent("a", .blocked, blockedSince: now - 250), now: now) == .waiting("4m"))
     #expect(CardFace(agent("a", .working, workingSince: now - 1199), now: now) == .working)
     #expect(CardFace(agent("a", .working, workingSince: now - 1200), now: now) == .long("20m"))
     #expect(CardFace(agent("a", .idle, unseen: true), now: now) == .done)
@@ -29,24 +33,112 @@ private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelR
     #expect(CardFace(agent("a", nil), now: now) == nil)
 }
 
-// sidebar.placement: blocked is among the working there, a card that waits on you heads the phone's list; every
-// state but working and blocked rests, unknown and exited included.
+// The pill counts from the longest wait on the card, whoever waits.
+@Test func aCardCountsFromTheOldestWaitOnIt() {
+    let card = PanelCardRows(lead: agent("lead", .blocked, blockedSince: now - 90),
+                             teammates: [agent("mate", .blocked, depth: 1, blockedSince: now - 7300),
+                                         agent("done", .idle, depth: 1, blockedSince: now - 90_000)])
+    #expect(card.face(now: now) == .waiting("2h"))
+}
+
+// A turn that failed is no Done: the card rests with the error under its name, until the next turn starts.
+@Test func aTurnThatFailedLeavesItsCardIdleWithTheError() {
+    let failed = agent("a", .idle, unseen: true, stopError: "overloaded_error")
+    #expect(CardFace(failed, now: now) == .idle)
+    #expect(failed.failedTurn == "Turn failed: overloaded_error")
+    #expect(agent("a", .working, stopError: "overloaded_error").failedTurn == nil)
+    #expect(agent("a", .idle).failedTurn == nil)
+}
+
+// page.html's codexJobFailed: a job that failed or was cancelled ended, but did not finish.
+@Test func aCodexJobThatFailedIsNoFinishedChild() {
+    let job = { (phase: String, ended: Double?) in
+        PanelSubagent(name: nil, type: "review", model: nil, since: now - 200, ended: ended, provider: "codex", phase: phase)
+    }
+    let card = PanelCardRows(lead: agent("lead", .working, subagents: [
+        job("failed", now - 20), job("cancelled", now - 20), job("done", now - 20), job("reviewing", nil)]), teammates: [])
+    let children = card.children(settings: .panelDefaults, now: now)
+    #expect(children.map(\.kind) == [.subagent(.failed("failed")), .subagent(.failed("cancelled")), .subagent(.finished),
+                                     .subagent(.running)])
+    #expect(children.map(\.name) == ["Codex review", "Codex review", "Codex review", "Codex review"])
+    #expect(children.map(\.finished) == [false, false, true, false])
+}
+
+// The Mac resumes only an exited session it marks so.
+@Test func resumeIsOfferedOnlyWhereTheMacTakesIt() {
+    #expect(agent("a", .exited, resumable: true).offersResume)
+    #expect(!agent("a", .exited).offersResume)
+    #expect(!agent("a", .idle, resumable: true).offersResume)
+}
+
+@Test func aRestingCardOffersItsProjectsCommandsWhereTheOwnerWantsThem() {
+    let commands = ["test", "deploy", "lint", "seed", "docs"].map { PanelCommand(name: $0, description: nil) }
+    let resting = agent("a", .idle, commands: commands)
+    #expect(resting.cardCommands(.both) == commands)
+    #expect(resting.cardCommands(.card) == commands)
+    #expect(resting.cardCommands(.menu) == [])
+    #expect(resting.cardCommands(.off) == [])
+    #expect(agent("a", .working, commands: commands).cardCommands(.both) == [])
+    #expect(agent("a", .working, commands: commands).menuCommands(.menu) == commands)
+    #expect(resting.menuCommands(.card) == [])
+}
+
+// sidebar.placement: blocked is among the working there, a card that waits on you heads the phone's list, the longest
+// wait first; then what finished unseen; every state but working and blocked rests, unknown and exited included.
 @Test func theBucketsPutWhatWaitsFirstAndRestEveryStateButAWorkingOne() {
     let rows = [agent("lead", .working), agent("mate", .blocked, depth: 1), agent("w", .working),
                 agent("u", .unknown), agent("x", .exited), agent("i", .idle), agent("d", .idle, unseen: true),
-                agent("b", .blocked)]
+                agent("b", .blocked, blockedSince: now - 60), agent("oldest", .blocked, blockedSince: now - 900),
+                agent("failed", .idle, unseen: true, stopError: "overloaded_error")]
     let shell = agent("zsh", nil)
     let buckets = PanelBuckets(frame(rows, shells: [shell]), now: now)
-    #expect(buckets.sections.map(\.word) == ["Needs you", "Working", "Resting", "Sessions"])
-    #expect(buckets.sections.map { $0.cards.map(\.id) } == [["lead", "b"], ["w"], ["u", "x", "i", "d"], ["zsh"]])
+    #expect(buckets.sections.map(\.word) == ["Needs you", "Done", "Working", "Resting", "Sessions"])
+    #expect(buckets.sections.map { $0.cards.map(\.id) } == [["oldest", "b", "lead"], ["d", "failed"], ["w"],
+                                                            ["u", "x", "i"], ["zsh"]])
     #expect(buckets.card("lead")?.teammates.map(\.sessionID) == ["mate"])
+}
+
+@Test func aFinishedCardRestsWithTheOthersWhileTheMacDoesNotLiftIt() {
+    let still = PanelCardSettings(contextThreshold: 40, showBranch: true, showModel: true, showTask: true,
+                                  showTaskActivity: true, showTaskAge: true, showTaskBar: true, showAgents: true,
+                                  finishedWash: true, projectCommands: .both, finishedFirst: false)
+    let rows = [agent("i", .idle), agent("d", .idle, unseen: true)]
+    let buckets = PanelBuckets(PanelFrame(groups: [PanelGroup(name: "AGENTS", rows: rows)], cardSettings: still), now: now)
+    #expect(buckets.sections.map(\.word) == ["Resting"])
+    #expect(buckets.sections[0].cards.map(\.id) == ["i", "d"])
+}
+
+// The tray's arrows go down a card's teammates only from one of them; the cards' own order is the list's.
+@Test func aTeammateHasATrayOfItsOwnBesideItsLeads() {
+    let rows = [agent("atlas", .working), agent("tests", .working, depth: 1), agent("docs", .idle, depth: 1), agent("api", .idle)]
+    let buckets = PanelBuckets(frame(rows), now: now)
+    #expect(buckets.tray("docs")?.rows.lead.sessionID == "docs")
+    #expect(buckets.tray("docs")?.teammateOf == "atlas")
+    #expect(buckets.tray("atlas")?.rows.teammates.map(\.sessionID) == ["tests", "docs"])
+    #expect(buckets.tray("atlas")?.teammateOf == nil)
+    #expect(buckets.tray("gone") == nil)
+    #expect(buckets.neighbors(of: "atlas") == (nil, "api"))
+    #expect(buckets.neighbors(of: "tests") == ("atlas", "docs"))
+    #expect(buckets.neighbors(of: "docs") == ("tests", "api"))
+    #expect(buckets.neighbors(of: "api") == ("atlas", nil))
+}
+
+// A card that asks draws its question where its report goes, so most of what the settings change shows nothing on it.
+@Test func theSettingsPreviewIsTheFirstCardThatShowsAReportElseTheFirstCard() {
+    let report = PanelTask(title: "Add cache eviction", activity: nil, percent: nil, done: nil)
+    let untitled = PanelTask(title: nil, activity: nil, percent: nil, done: nil)
+    let rows = [agent("asks", .blocked, task: report), agent("untitled", .working, task: untitled),
+                agent("reports", .idle, task: report)]
+    #expect(PanelBuckets(frame(rows), now: now).previewCard?.id == "reports")
+    #expect(PanelBuckets(frame(Array(rows.prefix(2))), now: now).previewCard?.id == "asks")
+    #expect(PanelBuckets(frame([]), now: now).previewCard == nil)
 }
 
 // The daemon leaves provider out for Claude, its default, and for a shell, which has no state.
 @Test func onlyARowTheDaemonMarksAsAnAgentGetsAProviderMark() {
     #expect(PanelProviderMark.of(agent("c", .working)) == .claude)
     #expect(PanelProviderMark.of(agent("o", .idle, provider: "openai")) == .openai)
-    #expect(PanelProviderMark.of(agent("p", .working, provider: "omp")) == nil)
+    #expect(PanelProviderMark.of(agent("p", .working, provider: "omp")) == .omp)
     #expect(PanelProviderMark.of(agent("zsh", nil)) == nil)
 }
 
@@ -58,12 +150,12 @@ private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelR
                                          agent("idle-mate", .idle, depth: 1)])
     let off = PanelCardSettings(contextThreshold: 40, showBranch: true, showModel: true, showTask: true,
                                 showTaskActivity: true, showTaskAge: true, showTaskBar: true, showAgents: false,
-                                finishedWash: true)
+                                finishedWash: true, projectCommands: .both)
     #expect(card.children(settings: off, now: now) == [
-        PanelChild(name: "mate", model: "Opus 5", ran: "1m", kind: .teammate(.working)),
-        PanelChild(name: "idle-mate", model: "Opus 5", ran: nil, kind: .teammate(.idle))])
+        PanelChild(name: "mate", model: "Opus 5", ran: "1m", kind: .teammate(.working), session: "mate"),
+        PanelChild(name: "idle-mate", model: "Opus 5", ran: nil, kind: .teammate(.idle), session: "idle-mate")])
     #expect(card.children(settings: .panelDefaults, now: now).map(\.kind) == [
-        .subagent(finished: false), .subagent(finished: true), .teammate(.working), .teammate(.idle)])
+        .subagent(.running), .subagent(.finished), .teammate(.working), .teammate(.idle)])
     #expect(card.children(settings: .panelDefaults, now: now)[1].name == "Explore")
 }
 
@@ -76,7 +168,7 @@ private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelR
     #expect(card.waitingMates.first.map(PanelCardRows.waitingWords) == "mate is waiting on you")
     #expect(PanelCardRows(lead: agent("lead", .blocked), teammates: []).waitingMates.isEmpty)
     // page.html's compactState: a card whose teammate waits on you waits with it.
-    #expect(card.face(now: now) == .waiting)
+    #expect(card.face(now: now) == .waiting(nil))
     #expect(PanelCardRows(lead: agent("lead", .working), teammates: [agent("other", .working, depth: 1)]).face(now: now)
             == .working)
     #expect(PanelCardRows(lead: agent("zsh", nil), teammates: []).face(now: now) == nil)
@@ -133,7 +225,7 @@ private func frame(_ rows: [PanelRow], group: String = "AGENTS", shells: [PanelR
     #expect(buckets.card("s1")?.teammates.map(\.sessionID) == ["s2"])
     #expect(buckets.card("s1")?.lead.label == "beacon")
     #expect(buckets.card("s1")?.unreadableLead == frame.groups[0].unreadable.first)
-    #expect(buckets.card("s1")?.face(now: now) == .waiting)
+    #expect(buckets.card("s1")?.face(now: now) == .waiting(nil))
     #expect(buckets.unreadable.map(\.sessionID) == ["s1"])
 }
 
@@ -305,4 +397,16 @@ private func running(_ id: String, model: String?, provider: String? = nil, suba
             == PanelLimitHeadline(name: "spare", codex: false, active: false, window: nil))
     #expect(PanelLimits.headline(PanelFrame(groups: [], accounts: [], codex: PanelCodex(windows: [], reserve: nil)), now: now) == nil)
     #expect(PanelLimits.headline(PanelFrame(groups: []), now: now) == nil)
+}
+
+@Test func aCommandSaysWhatItDoesAndIsFoundByItsNameOrItsDescription() {
+    let test = PanelCommand(name: "test", description: "Runs the unit tests."), seed = PanelCommand(name: "db:seed", description: nil)
+    #expect(test.typed == "/test")
+    #expect(test.hint(typedInto: "web-shop") == "Runs the unit tests. Runs /test in web-shop.")
+    #expect(seed.hint(typedInto: "web-shop") == "Runs /db:seed in web-shop.")
+    #expect([test, seed].matching("SEED") == [seed])
+    #expect([test, seed].matching("/test") == [test])
+    #expect([test, seed].matching(" unit ") == [test])
+    #expect([test, seed].matching("") == [test, seed])
+    #expect([test, seed].matching("deploy") == [])
 }

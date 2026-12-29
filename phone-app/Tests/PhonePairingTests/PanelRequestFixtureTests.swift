@@ -4,6 +4,8 @@ import Foundation
 import Testing
 @testable import PhonePairing
 
+private let windowOffer = PanelWindowOfferID(String(repeating: "a", count: 64))!
+
 /// The bytes this app sends for each request. tests/test_phone_panel_requests.py checks each against the page's own code
 /// for it (its target, its keys, the values the page writes itself, the keys an answer types), admits and routes it
 /// through the daemon, and writes the daemon's answer, which eachAnswerTheDaemonGivesReadsAsTheAppExpectsIt reads.
@@ -20,12 +22,16 @@ private let fixtures: [(String, Sent)] = {
         ("action-close", bytes(.close(session))),
         ("action-resume", bytes(.resume(session))),
         ("action-send", bytes(.send(session, keys: "\n"))),
+        ("action-stash", bytes(.stash(session))),
         ("action-prompt", bytes(.prompt(session, text: PanelPrompt("/compact\n")!))),
         ("action-answer-pick", bytes(.answer(session, pick: PanelOption(2)!, question: "Which one?", step: .lone))),
         ("action-answer-set-step", bytes(.answer(session, pick: PanelOption(1)!, question: "Which one?", step: .question(0)))),
         ("action-answer-ticks", bytes(.answer(session, ticks: PanelTicks([3, 1])!, question: "Which one?", step: .question(1)))),
         ("action-answer-submit", bytes(.submit(session, question: "Which one?"))),
         ("action-answer-gate", bytes(.answer(session, gate: .yes, id: "toolu_01"))),
+        ("taskmaster-week", bytes(.taskmasterWeek)),
+        ("taskmaster-leave", bytes(.leaveQuestions(of: session, true))),
+        ("taskmaster-go-back", bytes(.goBack(session, on: "one"))),
         ("settings-read", bytes(.settings)),
         ("settings-save-one", bytes(.save(PanelSettingsChange([.toggle(.sound, false)])!))),
         ("settings-save-hand-order", bytes(.save(PanelSettingsChange([.order(.hand), .names(.handOrder, ["api", "web"])])!))),
@@ -48,6 +54,8 @@ private let fixtures: [(String, Sent)] = {
         ("untie", bytes(.untie(pane: "w0t0p0:SESSION"))),
         ("review", bytes(.review(pane: "w0t0p0:SESSION"))),
         ("github", bytes(.github(.releases))),
+        ("restore-windows", bytes(.restoreWindows(offer: windowOffer))),
+        ("dismiss-windows", bytes(.dismissWindows(offer: windowOffer))),
         ("rebuild", bytes(.rebuild)),
         ("page-error", bytes(.pageError("TypeError: x is undefined\npaint@panel"))),
     ]
@@ -71,8 +79,9 @@ private let pastRows = [
 /// not keep leaves the saved sheet different.
 private let everySetting: [PanelSetting] = {
     let offByDefault: Set<PanelToggle> = [.focusBlocked, .autoSwitch, .expandShells, .limitsFolded, .activityCache,
-                                          .links, .commitHeatmap, .codexMemoryNote]
-    let wholeNumbers: [PanelWholeNumber: Int] = [.contextThreshold: 55, .cpuThreshold: 250]
+                                          .links, .commitHeatmap, .codexMemoryNote, .taskmaster]
+    let wholeNumbers: [PanelWholeNumber: Int] = [.contextThreshold: 55, .cpuThreshold: 250,
+                                               .taskmasterSureness: 83, .taskmasterWait: 12]
     let numbers: [PanelNumber: Double] = [.volume: 0.7, .memoryThreshold: 4.5, .diskThreshold: 8,
                                           .lowDiskThreshold: 60, .uiScale: 1.3]
     let lists: [PanelNameList: [String]] = [.handOrder: ["api", "web"], .sheetFolds: ["limits"]]
@@ -81,10 +90,11 @@ private let everySetting: [PanelSetting] = {
         + PanelNumber.allCases.map { .number($0, numbers[$0]!) }
         + PanelNameList.allCases.map { .names($0, lists[$0]!) }
         + [.order(.attention), .providerMark(.corner), .shellFont(.mono), .cardStyle(.air), .cardAnatomy(.name),
-           .historyTab(.activity), .projectCommands(.menu)]
+           .historyTab(.activity), .projectCommands(.menu), .taskmasterModel(.haiku),
+           .taskmasterPrompt("Prefer the smaller change.\nYou may push “feature” branches.")]
 }()
 
-/// The settings a device may save, by kind, with each number's range and each choice's values.
+/// The settings a device may save, by kind, with each number's range, each choice's values and how long each text may be.
 private func settingsSchema() throws -> Data {
     let schema: [String: Any] = [
         "toggles": PanelToggle.allCases.map(\.rawValue),
@@ -102,8 +112,10 @@ private func settingsSchema() throws -> Data {
             "card_style": PanelCardStyle.allCases.map(\.rawValue),
             "card_anatomy": PanelCardAnatomy.allCases.map(\.rawValue),
             "history_tab": PanelHistoryTab.allCases.map(\.rawValue),
+            "taskmaster_model": PanelTaskmasterModel.allCases.map(\.rawValue),
             "project_commands": PanelProjectCommandsPlace.allCases.map(\.rawValue),
         ],
+        "texts": [PanelSetting.taskmasterPromptKey: PanelExtraPrompt.longest],
     ]
     return try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys, .prettyPrinted]) + Data("\n".utf8)
 }
@@ -116,14 +128,17 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
     let keys = everySetting.map(\.key)
     #expect(Set(keys).count == keys.count)
     #expect(keys.count == PanelToggle.allCases.count + PanelWholeNumber.allCases.count + PanelNumber.allCases.count
-        + PanelNameList.allCases.count + 7)
+        + PanelNameList.allCases.count + 9)
 }
 
 @Test func thePanelRequestFixturesAreTheBytesThisDeviceSends() throws {
     let folder = fixtureFolder.appendingPathComponent("panel-requests")
     if writing {
-        try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            where file.pathExtension == "http" {
+            try FileManager.default.removeItem(at: file)
+        }
     }
     for (name, sent) in fixtures {
         let file = folder.appendingPathComponent("\(name).http")
@@ -131,7 +146,7 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
         #expect(try Data(contentsOf: file) == sent.bytes, "\(name).http differs from what the app sends")
     }
     let written = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
-    #expect(written == fixtures.map { "\($0.0).http" }.sorted())
+    #expect(written == (fixtures.map { "\($0.0).http" } + ["photo"]).sorted())
 }
 
 @Test func theSettingsSchemaFixtureIsTheSettingsThisDeviceMaySave() throws {
@@ -177,6 +192,19 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     return Set(settings.values.keys)
 }
 
+@Test func stashAnswersKeepTheMacsWords() throws {
+    let request = PanelRequest.stash(PanelSessionID("s")!)
+    try expectAnswer("action-stash", request, PanelDone())
+    for (code, words) in [
+        ("nothing_to_stash", "no unsent text or photos confirmed in the prompt"),
+        ("stash_held", "your earlier stash comes back after your next message"),
+        ("not_claude", "only Claude Code can stash a draft"),
+    ] {
+        let reply = try answer("stash/\(code)")
+        #expect(request.read(reply) == .refused(.declined(words)))
+    }
+}
+
 @Test func eachAnswerTheDaemonGivesReadsAsTheAppExpectsIt() throws {
     let done = PanelDone()
     for name in ["action-focus", "action-close", "action-resume", "action-send", "action-prompt", "action-answer-pick",
@@ -189,9 +217,39 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
         try expectAnswer(name, PanelRequest.readAccounts, PanelAccountChange(id: "acct-2", name: "work"))
     }
     try expectAnswer("accounts-read", PanelRequest.readAccounts, PanelAccountChange(id: nil, name: "accounts"))
+    try expectAnswer("dismiss-windows", PanelRequest.dismissWindows(offer: windowOffer), done)
+    try expectAnswer("restore-windows", PanelRequest.restoreWindows(offer: windowOffer), PanelWindowRestore(
+        windows: 1, panes: 3, resumed: 1,
+        shells: [.init(path: "/tmp/project", reason: "typing refused"),
+                 .init(path: nil, reason: "no shell prompt after 10 s")],
+        stopped: "phone access changed"))
     try expectAnswer("tab-status", PanelRequest.handOverTabStatus, PanelHandOver(removed: 3))
     try expectAnswer("link", PanelRequest.link(from: PanelSessionID("a")!, to: PanelSessionID("b")!), .partnership)
     try expectAnswer("context", PanelRequest.context(PanelSessionID("s")!), PanelContextRead(json: Data(#"{"rows":[]}"#.utf8)))
+    let session = PanelSessionID("w0t0p0:SESSION")!
+    try expectAnswer("taskmaster-leave", PanelRequest.leaveQuestions(of: session, true), done)
+    try expectAnswer("taskmaster-go-back", PanelRequest.goBack(session, on: "one"), done)
+    let chosen = PanelTaskmasterWeek.Question(question: "Which approach?", option: "Small", sure: 86, reason: "It fits.")
+    let allowed = PanelTaskmasterWeek.Question(question: "Which approach?", option: "Small", sure: 86, reason: "It fits.",
+                                               rule: "You may push feature branches.")
+    let week = PanelTaskmasterWeek(days: 7, unread: 1, sessions: [
+        .init(folder: "/tmp/project", pane: session, decisions: [
+            .init(id: "one", at: 1789646399.5, outcome: .answered, code: nil, reason: nil, pane: session,
+                  questions: [allowed]),
+            .init(id: "two", at: 1789646398.5, outcome: .left, code: "word", reason: "Owner only.", pane: nil,
+                  questions: [.init(question: "Share it?", option: "Push", sure: nil, reason: nil)]),
+            .init(id: "three", at: 1789646397.5, outcome: .left, code: "set", reason: "Several questions.", pane: nil,
+                  questions: [.init(question: "Which file?", option: nil, sure: nil, reason: nil),
+                              .init(question: "Which folder?", option: nil, sure: nil, reason: nil)]),
+            .init(id: "four", at: 1789646396.5, outcome: .typing, code: nil, reason: nil, pane: nil,
+                  questions: [chosen]),
+        ]),
+        .init(folder: nil, pane: nil, decisions: [
+            .init(id: "five", at: 1789646395.5, outcome: .left, code: "gone", reason: "Session closed.", pane: nil,
+                  questions: [.init(question: "Where?", option: nil, sure: nil, reason: nil)]),
+        ]),
+    ])
+    try expectAnswer("taskmaster-week", PanelRequest.taskmasterWeek, week)
     try expectAnswer("past", PanelRequest.past, PanelPastReading(rows: pastRows))
     let report = PanelRequest.activity.read(try answer("activity"))
     guard case let .answered(read) = report else { Issue.record("activity reads as \(report)"); return }
@@ -199,7 +257,8 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     #expect(fields.keys.sorted() == activityKeys)
     let allKeys = Set(PanelToggle.allCases.map(\.rawValue) + PanelWholeNumber.allCases.map(\.rawValue)
         + PanelNumber.allCases.map(\.rawValue) + PanelNameList.allCases.map(\.rawValue)
-        + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands"])
+        + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands",
+           "taskmaster_model", "taskmaster_prompt"])
     #expect(settingKeys(PanelRequest.settings.read(try answer("settings-read"))) == allKeys)
     let one = PanelRequest.settings.read(try answer("settings-save-one"))
     #expect(settingKeys(one) == allKeys)
@@ -219,6 +278,7 @@ private let activityKeys = ["commit_problems", "commits", "conversations", "days
 
 /// How each refusal a request of this app can meet reads, by status and reason.
 private let refusalReadings: [String: PanelResult<PanelDone>] = [
+    "400 malformed body": .refused(.invalid("malformed body")),
     "400 malformed content length": .refused(.malformedContentLength),
     "400 malformed target": .refused(.invalid("malformed target")),
     "403 not paired": .refused(.notPaired),

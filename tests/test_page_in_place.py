@@ -25,13 +25,15 @@ STYLE_WRITERS = {
     "syncShimmer", "syncBreathe", "glide", "showOpenShell", "applyShellFont", "applyTerminalBackground", "applyScale",
     # a worktree stem's measured lengths and where a cut title's fade ends, written only when one changed
     "paintStems", "markCutEnd",
+    # the taskmaster's figure on the list, one node kept for good: its place, written only when that changed, and its turn
+    "placeWatcher", "faceWatcher",
     # the floating menu, the details card and its context breakdown, and the tooltip
     "openMenuAt", "refitMenu", "showCard", "moveCard", "ctxItemList", "breakdownBar", "tinted", "showTip",
     # FLIP's holders for what left, and the drag with its ghost, tether and landings
     "animateRows", "ghostOf", "moveDrag", "placeFixed", "placeRefusal", "drawTether", "seam", "unseam",
     "confirmLink", "stepLanding",
     # the settings sheet
-    "settingRow",
+    "settingRow", "wordsRow",
     # the pairing QR's module count, written on the live image only when it changed
     "paintPhone",
 }
@@ -40,7 +42,7 @@ LISTENER_OWNERS = {
     # the trampoline every built node's handlers run through
     "listen",
     # nodes made once, or on an event: the details card, the floating menu, the settings sheet, the offers
-    "paintBreakdown", "ctxOpener", "ctxDeferred", "menuFor", "settingSwitch", "settingRow", "settingsBody", "paintUninstall", "githubRow",
+    "paintBreakdown", "ctxOpener", "ctxDeferred", "menuFor", "settingSwitch", "settingRow", "wordsRow", "settingsBody", "paintUninstall", "githubRow",
     "paintVersion", "paintOffer",
 }
 

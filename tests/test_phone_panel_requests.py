@@ -17,6 +17,8 @@ import phone
 import phone_pairing
 import phone_ports
 import sidebar
+import taskmaster
+import taskmaster_duty
 from http_wire import status_line
 from page_source import function
 from test_phone_pairing import access_at, confirmed_phone
@@ -41,6 +43,8 @@ REPORTED_AT = 1789646400
 #: Where the History rows' folders read, in place of the test's own temporary folder, so the answer is the same on
 #: every run and the app's reopen fixtures can name its rows.
 HISTORY_ROOT = "/tmp"
+#: Pairing stays on the Mac. The folder list changes through /taskmaster alone.
+MAC_ONLY = {"phone_access", "phone_networks", "taskmaster_left"}
 
 
 def listener(element, event):
@@ -83,6 +87,8 @@ def literals(fields):
 
 #: The text of the page's code for each request: the function or handler that sends it.
 SOURCES = {
+    "readTaskmasterWeek": function(PAGE, "readTaskmasterWeek"), "postTaskmaster": function(PAGE, "postTaskmaster"),
+    "refusalLine": function(PAGE, "refusalLine"),
     "act": function(PAGE, "act"), "prompt": function(PAGE, "prompt"), "answerRows": function(PAGE, "answerRows"),
     "tickRows": function(PAGE, "tickRows"), "gateRows": function(PAGE, "gateRows"),
     "addAccount": function(PAGE, "addAccount"), "switchButton": function(PAGE, "switchButton"),
@@ -93,6 +99,7 @@ SOURCES = {
     "postUntie": function(PAGE, "postUntie"), "postReview": function(PAGE, "postReview"),
     "openGithub": function(PAGE, "openGithub"), "render": function(PAGE, "render"),
     "takeRelease": function(PAGE, "takeRelease"), "takeOffer": function(PAGE, "takeOffer"),
+    "dismissOffer": function(PAGE, "dismissOffer"),
     "rebuild": listener("reload", "contextmenu"), "push": function(PAGE, "push"),
 }
 #: Fixture -> (method, path, the page code that sends it, the keys of its body the page leaves undefined there, which
@@ -103,12 +110,16 @@ SENT = {
     "action-close": ("POST", "/action", "act", {"text"}),
     "action-resume": ("POST", "/action", "act", {"text"}),
     "action-send": ("POST", "/action", "act", set()),
+    "action-stash": ("POST", "/action", "refusalLine", set()),
     "action-prompt": ("POST", "/action", "prompt", set()),
     "action-answer-pick": ("POST", "/action", "act", set()),
     "action-answer-set-step": ("POST", "/action", "act", set()),
     "action-answer-ticks": ("POST", "/action", "act", set()),
     "action-answer-submit": ("POST", "/action", "act", set()),
     "action-answer-gate": ("POST", "/action", "act", set()),
+    "taskmaster-week": ("GET", "/taskmaster", "readTaskmasterWeek", set()),
+    "taskmaster-leave": ("POST", "/taskmaster", "postTaskmaster", set()),
+    "taskmaster-go-back": ("POST", "/taskmaster", "postTaskmaster", set()),
     "settings-read": ("GET", "/settings", "push", set()),
     "settings-save-one": ("POST", "/settings", "push", set()),
     "settings-save-hand-order": ("POST", "/settings", "push", set()),
@@ -120,6 +131,8 @@ SENT = {
     "update": ("POST", "/update", "takeRelease", set()),
     "statusline": ("POST", "/statusline", "takeOffer", set()),
     "tab-status": ("POST", "/tab-status", "takeOffer", set()),
+    "restore-windows": ("POST", "/closed-windows/restore", "takeOffer", set()),
+    "dismiss-windows": ("POST", "/closed-windows/dismiss", "dismissOffer", set()),
     "rebuild": ("POST", "/rebuild", "rebuild", set()),
     "context": ("POST", "/context", "readContext", set()),
     "past": ("GET", "/past", "readPast", set()),
@@ -266,6 +279,42 @@ def written(path, data):
     assert path.read_bytes() == data, f"{path.name} differs: WRITE_PANEL_ANSWERS=1 writes it afresh"
 
 
+class ReportDuty(taskmaster_duty.Duty):
+    """The real activity reading at the fixture's date, with the same stable paths as History."""
+
+    def activity(self, now):
+        week = super().activity(REPORTED_AT)
+        for session in week["sessions"]:
+            if session["folder"] is not None:
+                assert session["folder"] == self.folder(SESSION)
+                session["folder"] = HISTORY_ROOT + "/project"
+        return week
+
+
+def taskmaster_report(folder):
+    project = str(folder / "history/project")
+    duty = ReportDuty(record=folder / "decisions", hook_state=folder / "hooks", links_root=folder / "links",
+                      settings=lambda: {}, away=lambda: False, standing=lambda pane: None,
+                      act=None, changed=lambda: None, log=lambda line: None)
+    duty.cards = {SESSION: {"session_id": SESSION, "conversation": "work", "path": project}}
+    snapshot = taskmaster.Snapshot("refs/agents-sidebar/taskmaster/sample", "abc", project, "topic", "def", "main", "123")
+    chosen = [{"question": "Which approach?", "option": "Small", "sure": 86,
+               "effect": "undoable", "reason": "It fits."}]
+    duty.record.append(taskmaster.Entry("five", REPORTED_AT - 4.5, "closed", "left", [{"question": "Where?"}],
+                                        None, "gone", "Session closed."))
+    duty.record.append(taskmaster.Entry("four", REPORTED_AT - 3.5, "work", "typing", chosen, snapshot))
+    duty.record.append(taskmaster.Entry("three", REPORTED_AT - 2.5, "work", "left",
+                                        [{"question": "Which file?"}, {"question": "Which folder?"}],
+                                        None, "set", "Several questions."))
+    duty.record.append(taskmaster.Entry("two", REPORTED_AT - 1.5, "work", "left",
+                                        [{"question": "Share it?", "option": "Push"}], None, "word", "Owner only."))
+    allowed = [chosen[0] | {"effect": "owner", "rule": "You may push feature branches."}]
+    duty.record.append(taskmaster.Entry("one", REPORTED_AT - 0.5, "work", "answered", allowed, snapshot))
+    with duty.record.path.open("ab") as stream:
+        stream.write(b'{"id":\n')
+    return duty
+
+
 class Recorder:
     """A daemon whose every effect records its call and answers as the real one does when it acts."""
 
@@ -285,6 +334,12 @@ class Recorder:
             link_fn=self.effect("/link", {"partnership": {"id": "p"}}), github_fn=self.effect("/github"),
             untie_fn=self.effect("/untie"), review_fn=self.effect("/review"), reopen_fn=self.effect("/reopen"),
             stop_port_fn=self.effect("/stop-port"), open_port_fn=self.effect("/open-port"),
+            restore_fn=self.effect("/closed-windows/restore", {
+                "windows": 1, "window_ids": ["window-0"], "panes": 3, "resumed": 1,
+                "shells": [{"path": "/tmp/project", "reason": "typing refused"},
+                           {"path": None, "reason": "no shell prompt after 10 s"}],
+                "stopped": "phone access changed"}),
+            dismiss_fn=self.effect("/closed-windows/dismiss"),
             rebuild_fn=self.effect("/rebuild"), log_fn=self.effect("/page-error"), past_fn=read_history,
             # The report itself, of folders with no logs, at one moment.
             activity_fn=lambda days: activity.report(logs, logs, days, REPORTED_AT, {}, datetime.timezone.utc))
@@ -329,19 +384,26 @@ def test_each_request_carries_the_keys_and_target_the_page_sends(name):
     # The page's own target, its token aside.
     page_targets = [re.sub(r"[?&]token=\$\{encodeURIComponent\(TOKEN\)\}", "", found)
                     for found in re.findall(r"fetch\(`([^`]+)`", code)]
-    if source == "takeOffer":
-        assert f'endpoint: "{path}"' in PAGE
+    if source in ("takeOffer", "dismissOffer"):
+        dismiss = source == "dismissOffer"
+        entry = offer_entry("/closed-windows/restore" if dismiss else path)
+        assert page_targets == (["${offer.dismiss}"] if dismiss else ["${offer.endpoint}"])
+        if dismiss:
+            assert f'dismiss: "{path}"' in entry
+        if "names:" in entry:
+            assert "JSON.stringify(named)" in code
+            assert "{offer: snapshot.closed_windows.offer}" in entry
+            assert json.loads(body) == {"offer": "a" * 64}
+        else:
+            assert body == b""
+        return
     elif source == "sendPortAct":
         assert page_targets == ["${path}"] and f'sendPortAct("{path}"' in PAGE
     else:
         assert path in page_targets
-    if method == "GET" or source in ("takeRelease", "takeOffer", "rebuild"):
+    if method == "GET" or source in ("takeRelease", "rebuild"):
         assert body == b""
-        if source == "takeOffer":
-            # takeOffer posts a body only for an offer whose entry names what it acts on.
-            assert "names:" not in offer_entry(path)
-        else:
-            assert "JSON.stringify" not in code or source == "push"
+        assert "JSON.stringify" not in code or source == "push"
         return
     if source == "push":
         # The change itself is the body; the schema test checks its keys and values.
@@ -349,6 +411,12 @@ def test_each_request_carries_the_keys_and_target_the_page_sends(name):
         assert f"body: JSON.stringify({change})" in code
         return
     fields = stringified_fields(code)[0]
+    if source == "postTaskmaster":
+        assert fields == [("...act", "...act"), ("session", "sessionId")]
+        op = {"taskmaster-leave": "leave", "taskmaster-go-back": "go_back"}[name]
+        site = PAGE if op == "leave" else function(PAGE, "goBack")
+        literal, = re.findall(rf'postTaskmaster\([^,]+,\s*(\{{op: "{op}"[^}}]*\}})', site)
+        fields = stringified_fields(f"JSON.stringify({literal})")[0] + fields[1:]
     sent = json.loads(body)
     assert sorted(sent) == sorted({key for key, _ in fields} - undefined)
     assert {key: sent[key] for key in literals(fields)} == literals(fields)
@@ -377,6 +445,8 @@ async def test_the_daemon_admits_and_routes_each_request_and_its_answer_is_writt
         asker = phone_pairing.FromPhone(env.access, pairing.pairing_id, env.access.generation)
         (tmp_path / "daemon").mkdir()
         recorder = Recorder(tmp_path / "daemon", monkeypatch)
+        if target == "/taskmaster":
+            recorder.app.duty = taskmaster_report(tmp_path / "daemon")
         reply = recorder.route(method, target, body, asker)
         # As Server.answer reads it: an answer's reply comes once its keys are typed.
         status, content_type, answer = await reply if asyncio.iscoroutine(reply) else reply
@@ -402,6 +472,21 @@ def test_the_submit_step_the_app_sends_is_the_one_the_page_draws_for_a_sets_subm
     assert steps == [json.loads(json.loads(fixture("action-answer-submit")[3])["text"])["step"]]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, reason", [
+    ("nothing_to_stash", "no unsent text or photos confirmed in the prompt"),
+    ("stash_held", "your earlier stash comes back after your next message"),
+    ("not_claude", "only Claude Code can stash a draft"),
+])
+async def test_stash_refusals_are_written_for_the_app(tmp_path, monkeypatch, code, reason):
+    app = Recorder(tmp_path, monkeypatch).app
+    app.action_fn = lambda *args: finished(sidebar.AnswerRefused(code, reason))
+    method, target, _, body = fixture("action-stash")
+    status, content_type, answer = await app.route(method, target, body, sidebar.FROM_MAC)
+    assert status == 409 and json.loads(answer)["code"] == code
+    written(ANSWERS / "stash" / f"{code}.http", await relayed(status, content_type, answer))
+
+
 def test_every_answer_written_is_one_the_app_sends_a_request_for():
     assert sorted(path.stem for path in ANSWERS.glob("*.http")) == sorted(SENT)
 
@@ -410,7 +495,7 @@ def test_every_answer_written_is_one_the_app_sends_a_request_for():
 async def test_the_save_of_every_setting_a_device_may_save_keeps_each_value_it_names(tmp_path, monkeypatch):
     _, target, head, body = fixture("settings-save-every-key")
     sent = json.loads(body)
-    assert set(sent) == set(sidebar.DEFAULT_SETTINGS) - {"phone_access", "phone_networks"}
+    assert set(sent) == set(sidebar.DEFAULT_SETTINGS) - MAC_ONLY
     # Each value differs from the default, so a key the daemon did not keep would leave the sheet different.
     assert [key for key, value in sent.items() if sidebar.DEFAULT_SETTINGS[key] == value] == []
     async with access_at(tmp_path, monkeypatch) as env:
@@ -427,7 +512,7 @@ async def test_the_save_of_every_setting_a_device_may_save_keeps_each_value_it_n
 def test_the_settings_a_device_may_save_are_the_daemons_with_their_types_ranges_and_choices():
     schema = json.loads((FIXTURES / "panel-settings.json").read_text())
     defaults = {key: value for key, value in sidebar.DEFAULT_SETTINGS.items()
-                if key not in ("phone_access", "phone_networks")}
+                if key not in MAC_ONLY}
     assert sorted(schema["toggles"]) == sorted(key for key, value in defaults.items() if isinstance(value, bool))
     assert {key: tuple(bounds) for key, bounds in schema["whole_numbers"].items()} == {
         key: sidebar.SETTING_RANGES[key] for key, value in defaults.items()
@@ -435,7 +520,11 @@ def test_the_settings_a_device_may_save_are_the_daemons_with_their_types_ranges_
     assert {key: tuple(bounds) for key, bounds in schema["numbers"].items()} == {
         key: sidebar.SETTING_RANGES[key] for key, value in defaults.items() if isinstance(value, float)}
     assert sorted(schema["name_lists"]) == sorted(key for key, value in defaults.items() if isinstance(value, list))
-    assert {key: tuple(values) for key, values in schema["choices"].items()} == sidebar.SETTING_CHOICES
+    assert {key: tuple(values) for key, values in schema["choices"].items()} == {
+        key: values for key, values in sidebar.SETTING_CHOICES.items() if key not in MAC_ONLY}
+    assert schema["texts"] == sidebar.SETTING_LONGEST
+    assert sorted(schema["texts"]) == sorted(key for key, value in defaults.items()
+                                             if isinstance(value, str) and key not in sidebar.SETTING_CHOICES)
 
 
 def worker_routes():

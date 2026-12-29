@@ -42,7 +42,8 @@ def status(name, detail=None):
 
 
 def ready(window=None, ended=None, phones=()):
-    return {"status": "ready", "detail": None, "window": window, "ended": ended, "phones": list(phones)}
+    return {"status": "ready", "detail": None, "window": window, "ended": ended, "phones": list(phones),
+            "push": {"phones": 0, "keys": [], "sender": False, "error": None}}
 
 
 def request(state="pending"):
@@ -98,6 +99,17 @@ PHONES = [
 PAIR = ["Pair another device", True]
 RESET_ASK = "Reset this Mac's identity…"
 RESET = [RESET_ASK, True]
+
+
+def registered_phone(*warning, sender=True, keys=("sandbox",), error=None):
+    state = ready(phones=PHONES[2:])
+    state["push"] = {"phones": 1, "keys": list(keys), "sender": sender, "error": error}
+    words = ["Old iPhone", "· Seen just now", "Forget", *warning, "Pair another device", RESET_ASK]
+    return state, words, [["Forget", True], PAIR, RESET]
+
+
+NO_SENDER = ["No notifications to your devices: agents-push is not installed.",
+             "Run ./install.sh again. It needs swiftc, from Xcode's command line tools."]
 STATES = {
     "off": (status("off"), [OFF_NOTE], []),
     "checking": (status("checking"), [], []),
@@ -143,6 +155,13 @@ STATES = {
                          [["Forget", False]]),
     "suspended_other": (status("suspended", {"cause": "the disk fell off"}), ["Suspended: the disk fell off."], []),
     "ready_no_phones": (ready(), ["Pair a device"], [["Pair a device", True]]),
+    "push_no_sender": registered_phone(*NO_SENDER, sender=False),
+    "push_no_key": registered_phone("No notifications to your devices: this Mac has no push key.",
+                                    "Add one with ./install-push-key.sh.", keys=()),
+    "push_failed": registered_phone("The last notification could not be sent.", "InvalidProviderToken",
+                                    error="InvalidProviderToken"),
+    "push_no_sender_and_error": registered_phone(*NO_SENDER, sender=False, error="InvalidProviderToken"),
+    "push_ready": registered_phone(),
     "unmade_qr": (ready({"qr": {"unmade": "CoreImage drew nothing"}, "closes_at": NOW + 102, "request": None}),
                   ["The pairing code could not be drawn: CoreImage drew nothing", "Closes in 1:42"], []),
     "request": (ready(asking()), ["Work iPhone asks to pair", "482 913", "Allow only if this number matches your device",
@@ -438,8 +457,9 @@ def test_the_open_window_draws_the_qr_as_wide_as_whole_modules_fit_with_its_coun
     assert window["qr"]["natural"] == side
     # The 334 px slot fits five px per module of the 57-module code: 285 px, square.
     assert (window["slot"], modules) == (334, 57)
-    assert window["qr"]["drawn"] == 285
-    assert window["qr"]["tall"] == 285
+    # Chrome gives a box's size as the difference of two positions, off by 0.0001 px far down the sheet.
+    assert round(window["qr"]["drawn"], 2) == 285
+    assert round(window["qr"]["tall"], 2) == 285
     assert window["qr"]["rendering"] == "pixelated"
     assert window["ticking"] is True
 

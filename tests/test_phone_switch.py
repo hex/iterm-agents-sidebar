@@ -40,8 +40,8 @@ from test_phone_tailnet import status_script
 
 TOKEN = "panel-token-placeholder"
 OFF = {"status": "off", "detail": None, "window": None, "ended": None, "phones": []}
-#: GET /phone while off: the row, and no network, since nothing is read.
-OFF_PAGE = {**OFF, "network": None}
+#: GET /phone while off: the row, no network, since nothing is read, and no phone, key or sender for notices.
+OFF_PAGE = {**OFF, "network": None, "push": {"phones": 0, "keys": [], "sender": False, "error": None}}
 
 
 async def settled(predicate, seconds=5):

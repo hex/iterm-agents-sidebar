@@ -64,9 +64,11 @@ class Session:
 
 
 class App:
-    def __init__(self, *sessions):
-        self.sessions = {s.session_id: s for s in sessions}
-        self.terminal_windows = [type("W", (), {"tabs": [type("T", (), {"sessions": list(self.sessions.values())})()]})()]
+    """One tab with `sessions` in view, and `hidden` behind the one that is maximized."""
+    def __init__(self, *sessions, hidden=()):
+        self.sessions = {s.session_id: s for s in (*sessions, *hidden)}
+        self.terminal_windows = [type("W", (), {"tabs": [type("T", (), {
+            "sessions": list(sessions), "minimized_sessions": list(hidden)})()]})()]
 
     def get_session_by_id(self, sid):
         return self.sessions.get(sid)

@@ -160,7 +160,7 @@ async def test_a_stream_opened_during_a_rebuild_starts_with_the_last_complete_fr
         await inside.wait()
         try:
             assert sorted(set(complete) - set(bridge.latest)) == ["codex", "links", "partners", "statusline",
-                                                                  "terminal_background"]
+                                                                  "taskmaster", "terminal_background"]
             with connected(str(env.folder / "daemon.sock")) as client:
                 client.sendall(b"GET /live HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
                 opened = await asyncio.to_thread(first_live_frame, client)

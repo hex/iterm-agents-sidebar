@@ -65,12 +65,29 @@ struct PanelLimitsPage<Status: View>: View {
                     .foregroundStyle(ink.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let error = frame.switching?.error {
+                Text(verbatim: "accounts hidden: \(error)")
+                    .panelFont(10, mono: true)
+                    .foregroundStyle(ink.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, px(4))
+                    .accessibilityIdentifier("limits.error")
+            }
+            let auto = list.count > 1 ? frame.cardSettings?.autoSwitch : nil
+            if auto != nil || frame.switching?.last != nil || frame.switching?.exhausted.isEmpty == false {
+                PanelAccountSwitching(switching: frame.switching, auto: auto, settingsRev: frame.settingsRev, now: now,
+                                      ink: ink, actions: actions)
+            }
             ForEach(Array(list.enumerated()), id: \.offset) { _, account in
                 LimitsSourceCard(source: .account(account, offersSwitch: account.offersSwitch(among: list)), now: now,
                                  ink: ink, actions: actions)
             }
+            // A Mac with no stored account shows Claude's windows as its sessions read them.
+            let read = PanelLimits.sessionWindows(frame, now: now)
+            if !read.isEmpty { LimitsSourceCard(source: .sessions(read), now: now, ink: ink, actions: actions) }
             if frame.accounts != nil {
-                PanelAccountsFoot(loginToAdd: frame.loginToAdd, actions: actions).padding(.horizontal, px(4))
+                PanelAccountsFoot(loginToAdd: frame.loginToAdd, lacksLogin: frame.lacksLogin, actions: actions)
+                    .padding(.horizontal, px(4))
             }
             if let codex = frame.codex, !codex.meters.isEmpty {
                 LimitsSourceCard(source: .codex(codex), now: now, ink: ink, actions: actions)
@@ -86,6 +103,8 @@ struct LimitsSourceCard: View {
         /// A Claude account, and whether its card offers the Switch to it.
         case account(PanelAccount, offersSwitch: Bool)
         case codex(PanelCodex)
+        /// Claude's windows as the Mac's sessions read them, with no account stored.
+        case sessions([PanelWindow])
     }
 
     let source: Source
@@ -118,8 +137,15 @@ struct LimitsSourceCard: View {
                             PanelDottedRule(ink: ink).padding(.horizontal, px(-10)).padding(.top, px(6))
                         }
                 }
+            case let .sessions(windows):
+                AccountLine(name: "Claude", codex: false, active: false, ink: ink).panelLine(22, alignment: .leading)
+                Text("As its sessions last read it").panelFont(10, mono: true).foregroundStyle(ink.dim)
+                    .padding(.bottom, px(2))
+                ForEach(Array(windows.enumerated()), id: \.offset) { _, window in
+                    MeterRow(window: window, now: now, ink: ink)
+                }
             case let .codex(codex):
-                AccountLine(name: "Codex", codex: true, active: false, ink: ink).panelLine(22, alignment: .leading)
+                AccountLine(name: "Codex", codex: true, active: false, ink: ink, model: codex.model).panelLine(22, alignment: .leading)
                 ForEach(Array(codex.windows.enumerated()), id: \.offset) { _, window in
                     MeterRow(window: window, now: now, ink: ink)
                 }

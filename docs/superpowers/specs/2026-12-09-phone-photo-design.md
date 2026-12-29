@@ -290,6 +290,9 @@ view shows the typed path anyway, since it shows the same pane.
 
 ### 2. What is typed: `@"<path>"` and one space, or a paste of the path, never Enter
 
+Changed for **Send photo** on 2026-12-20 by [the photo send design](2026-12-20-phone-photo-sends-design.md):
+it now submits after the photo. The camera's **Put in prompt** still never presses Enter.
+
 For a photo of at most 262,144 bytes, the Mac types `@`, the photo's
 absolute path in double quotes and one space, as one stroke
 (one `async_send_text`). For a larger photo, which Claude Code would not

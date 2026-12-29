@@ -27,7 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sidebar import LEFT, RIGHT, answer_keys, next_answered, still_answered  # noqa: E402
+from sidebar import LEFT, RIGHT, answer_click, answer_keys, next_answered, still_answered  # noqa: E402
+from taskmaster_duty import Hand  # noqa: E402
 
 SET = [{"header": "Colour", "question": "Pick a colour", "options": ["Red", "Green", "Blue"], "multi": False},
        {"header": "Size", "question": "Pick a size", "options": ["Small", "Large"], "multi": False}]
@@ -52,6 +53,21 @@ def walk(*clicks, provider=None, asked=None):
 
 def test_each_step_types_its_pick_and_submit_types_one():
     assert walk((2, 0), (1, 1), (1, "submit")) == [[LEFT, LEFT, "2"], [LEFT, LEFT, RIGHT, "1"], [RIGHT, RIGHT, "1"]]
+
+
+def test_only_the_taskmaster_can_walk_an_untouched_pick_one_set_in_one_click():
+    standing = dict(ASKED, set=[SET[0], dict(SET[1], preview=True)])
+    hand = Hand(lambda: None)
+    text = json.dumps({"picks": [2, 1], "question": ASKED["question"]})
+    assert answer_click(text, standing, None).code == "malformed"
+    assert answer_click(text, standing, None, hand=object()).code == "malformed"
+    assert answer_click(text, standing, None, hand=hand) == [LEFT, LEFT, "2", "1", "\r", "1"]
+    assert answer_click(text, standing, next_answered(standing, None), hand=hand).code == "answered"
+    multi = dict(ASKED, set=[SET[0], dict(SET[1], multi=True)])
+    assert answer_click(text, multi, None, hand=hand).code == "not_an_option"
+    for picks in ([2], [2, 1, 1], [2, 3], [True, 1]):
+        bad = json.dumps({"picks": picks, "question": ASKED["question"]})
+        assert answer_click(bad, standing, None, hand=hand).code == "not_an_option"
 
 
 def test_each_step_with_previews_types_its_pick_then_enter_and_submit_types_one():

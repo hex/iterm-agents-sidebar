@@ -16,6 +16,44 @@ public enum PanelWords {
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
+    /// A count of things: "1 window", "2 windows".
+    public static func counted(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
+
+    /// A sum as page.html gives it: "$4.21".
+    public static func dollars(_ sum: Double) -> String { String(format: "$%.2f", sum) }
+
+    /// A path on the Mac with the home folder it starts in as "~".
+    public static func atHome(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count > 3, parts[0].isEmpty, parts[1] == "Users" else { return path }
+        return "~/" + parts.dropFirst(3).joined(separator: "/")
+    }
+
+    /// A size as page.html gives it: "6.2 GB".
+    public static func gigabytes(_ value: Double) -> String { String(format: "%.1f GB", value) }
+
+    /// A count of tokens, short: "1.2M", "120k", "840".
+    public static func tokens(_ count: Double) -> String {
+        if count >= 1e6 { return String(format: "%.1fM", count / 1e6) }
+        return count >= 1e3 ? "\(whole(jsRound(count / 1e3)))k" : "\(whole(count))"
+    }
+
+    /// A count in at most three figures, as page.html's shortCount: 999, 1.2k, 84M, 7.5B.
+    public static func short(_ count: Int) -> String {
+        guard count >= 1000 else { return String(count) }
+        for (size, unit) in [(1e3, "k"), (1e6, "M"), (1e9, "B")] {
+            let tenths = jsRound(Double(count) / (size / 10))
+            let shown = tenths < 100 ? tenths / 10 : jsRound(Double(count) / size)
+            if shown < 1000 || unit == "B" {
+                return (shown.rounded() == shown ? "\(whole(shown))" : String(format: "%.1f", shown)) + unit
+            }
+        }
+        preconditionFailure("every count has a unit")
+    }
+
+    /// A count of minutes in a sentence: "1 minute", "10 minutes".
+    public static func minutes(_ count: Int) -> String { count == 1 ? "1 minute" : "\(count) minutes" }
+
     /// JavaScript's Math.round: halves go up, toward positive infinity.
     private static func jsRound(_ value: Double) -> Double { (value + 0.5).rounded(.down) }
 

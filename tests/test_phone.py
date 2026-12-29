@@ -173,10 +173,11 @@ def test_pairing_port_never_takes_a_client_certificate():
 
 
 PANEL_ROUTES = {
-    ("GET", "/settings"): "DATA", ("GET", "/past"): "DATA", ("GET", "/activity"): "DATA",
+    ("GET", "/settings"): "DATA", ("GET", "/taskmaster"): "DATA", ("GET", "/past"): "DATA", ("GET", "/activity"): "DATA",
     ("GET", "/live"): "LIVE",
     **{("POST", path): "ACTION" for path in (
-        "/settings", "/action", "/accounts", "/update", "/statusline", "/tab-status",
+        "/settings", "/taskmaster", "/action", "/accounts", "/update", "/statusline", "/tab-status",
+        "/closed-windows/restore", "/closed-windows/dismiss",
         "/context", "/reopen", "/link", "/untie", "/review", "/stop-port", "/open-port",
         "/github", "/rebuild", "/page-error")},
 }

@@ -301,7 +301,7 @@ def test_an_answer_is_not_typed_into_a_remote_pane_that_fails_its_checks(monkeyp
     asyncio.run(b.act("abc", "answer", json.dumps({"pick": 1, "question": "Which one?"}), sidebar.FROM_MAC))
     assert b.app.pane.typed == [] and b.answered == {}
     assert (tmp_path / "daemon.log").read_text().split(" ", 2)[2] == (
-        "answer refused abc the agent's title has gone from the pane\n")
+        "answer refused abc remote_pane\n")
 
 
 def test_a_notices_reply_is_not_typed_into_a_remote_pane(monkeypatch, tmp_path):
@@ -619,7 +619,7 @@ def test_a_card_click_types_nothing_into_a_row_no_longer_waiting(monkeypatch, tm
     click = json.dumps({"pick": 2, "question": "Which icon?"})
     asyncio.run(b.act("abc", "answer", click, sidebar.FROM_MAC))
     assert b.app.pane.typed == [] and b.answered == {}
-    assert log_lines(tmp_path) == [f"answer refused abc {click!r}"]
+    assert log_lines(tmp_path) == ["answer refused abc no_question"]
 
 
 def test_a_card_click_types_its_digit_into_a_row_waiting_on_that_question(monkeypatch, tmp_path):
@@ -665,7 +665,7 @@ async def test_a_double_click_types_once_though_the_first_is_still_typing(monkey
                          b.act("abc", "answer", click, sidebar.FROM_MAC))
     assert b.app.pane.typed == ["2"]
     # The second waits for the first's typing to end, then finds the question answered.
-    assert log_lines(tmp_path) == ["answer abc: no draft report", "answer abc '2'", f"answer refused abc {click!r}"]
+    assert log_lines(tmp_path) == ["answer abc: no draft report", "answer abc '2'", "answer refused abc answered"]
 
 
 # --- broadcast input --------------------------------------------------------

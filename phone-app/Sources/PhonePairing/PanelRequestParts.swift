@@ -2,12 +2,38 @@
 // ABOUTME: below 1, no ticks, a save of nothing): a session id, a prompt, an option, ticks and a save, each a failable init.
 import Foundation
 
+/// The identity of one offer of closed windows, as layout.IDENTITY accepts it.
+public struct PanelWindowOfferID: Hashable, Sendable {
+    public let text: String
+
+    public init?(_ text: String) {
+        guard text.utf8.count == 64, text.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        self.text = text
+    }
+}
+
 /// A card's session id as the frame names it. The Mac refuses an empty one (400 "unknown verb").
 public struct PanelSessionID: Hashable, Sendable {
     public let text: String
 
     public init?(_ text: String) {
         guard !text.isEmpty else { return nil }
+        self.text = text
+    }
+}
+
+/// The empty message asks the Mac to submit the photo alone.
+public struct PhotoWords: Equatable, Sendable {
+    public static let limit = 500
+    public static let empty = PhotoWords("")!
+    public let text: String
+
+    public init?(_ text: String) {
+        guard text.count <= Self.limit, text.utf8.count <= 2000,
+              text.unicodeScalars.first != "/",
+              !text.unicodeScalars.contains(where: { $0.value < 32 || (127...159).contains($0.value) })
+        else { return nil }
         self.text = text
     }
 }

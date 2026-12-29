@@ -1,0 +1,71 @@
+{
+  "frame": {
+    "disk": {"free_gb": 12, "by": [{"session_id": "s-luna", "gb": 12.3}, {"session_id": "s-ask", "gb": 4.1}]},
+    "hosts": [{"host": "studio", "local": true, "agents": 5}, {"host": "air", "agents": 1},
+              {"host": "mini", "agents": 1, "reported": 1789479940, "reason": "mini is not connected"}],
+    "links": [{"id": "l1", "from": "s-luna", "to": "s9", "from_label": "cache", "to_label": "web-shop", "state": "sent",
+               "reason": null, "waits": "s9"}]
+  },
+  "accounts": {
+    "last_switch": {"at": 1789476400, "to": "work", "why": "spare reached 90%", "auto": true},
+    "next_switch": {"near": true, "why": "5-hour at 91%", "to": "spare"},
+    "exhausted": [{"model": "Fable", "resets_at": 1789487200, "account_id": "acct-2", "account": "spare"}]
+  },
+  "card_settings": {"auto_switch": true},
+  "rows": {
+    "s-luna": {
+      "provider": "claude", "model": "Opus 5.6", "effort": "high", "started_at": 1789468400, "colour": "blue",
+      "title": "cache", "remote": "on", "context_readable": true,
+      "partner": {"side": "upper", "with": "s-review"},
+      "ports": [{"port": 5173, "addresses": ["*"], "pid": 4242, "program": "vite", "kind": "js", "started_at": 1789468800},
+                {"port": 5432, "addresses": ["127.0.0.1"], "pid": 4243, "program": "postgres", "kind": "other", "started_at": 1789468800},
+                {"port": 8000, "addresses": ["127.0.0.1"], "pid": 4244, "program": "serve.py", "kind": "python", "started_at": 1789479000}],
+      "details": {"model": "Opus 5.6 (1M context)", "cost": 4.206, "lines_added": 1204, "lines_removed": 340, "thinking": true, "fast_mode": false,
+                  "beyond_200k": false, "cache_hit": 96.6, "cache_cold_at": 1789480200, "recache": null},
+      "commits": [0, 4, 0, 11, 17, 0, 0, 3, 0, 22, 8, 0, 0, 0, 0, 6, 15, 41, 2, 0, 0, 9, 18, 0, 5, 7, 0, 0, 0, 0, 3, 12, 28, 6, 0,
+                  18, 8, 44, 0, 5, 0, 0, 5, 0, 9, 16, 0, 0, 0, 0, 21, 6, 3, 18, 0, 3, 12, 0, 0, 18, 45, 3, 0, 6, 16, 5, 0, 9, 0, 0,
+                  21, 42, 12, 18, 6, 0, 0, 16, 6, 31, 0, 2, 0, 7],
+      "tasks": [
+        {"id": "1", "status": "in_progress", "subject": "Write the eviction tests", "doing": "Writing the eviction tests"},
+        {"id": "2", "status": "pending", "subject": "Read the size limit from config.toml", "doing": ""},
+        {"id": "3", "status": "pending", "subject": "Say the limit in the docs", "doing": ""}],
+      "tasks_done": 4,
+      "shells": [{"label": "npm test", "command": "npm test -- --watch=false"},
+                 {"label": "npm run dev", "command": "npm run dev -- --port 5173"}],
+      "crons": [{"id": "a", "schedule": "*/10 * * * *", "recurring": true, "prompt": "check the deploy",
+                 "next": 1789480480, "when": "every 10 min"}],
+      "heavy": ["memory", "disk"],
+      "usage": {"memory": {"gb": 6.2, "top": "node"},
+                "disk": {"gb": 12.3, "top": "target", "rest_gb": 0.4, "paths": [
+                  {"path": "/work/cache/target", "where": "/work/cache", "gb": 11.9, "at": 1789479000}]}}
+    },
+    "s-ask": {"state": "working", "question": null, "working_since": 1789479400},
+    "s-mate": {
+      "colour": "green",
+      "task": {"title": "Test the eviction", "activity": "Running the suite", "percent": 60, "done": false,
+               "reported_at": 1789479950}
+    }
+  },
+  "more": [
+    {"session_id": "s-review", "label": "cache-review", "state": "idle", "depth": 0, "provider": "claude", "rested": 1,
+     "partner": {"side": "lower", "with": "s-luna"}, "partner_of": "s-luna", "idle_since": 1789479000,
+     "task": {"title": "Review the eviction change", "activity": "Read the diff", "percent": 60, "done": false,
+              "reported_at": 1789479000}},
+    {"session_id": "s-tree", "label": "web-shop-search", "state": "idle", "depth": 0, "provider": "claude",
+     "worktree_of": "s9", "branch": "feat/search", "idle_since": 1789478000, "rested": 2,
+     "task": {"title": "Search by category", "activity": "Complete", "percent": 100, "done": true, "reported_at": 1789479000}},
+    {"session_id": "s-mini", "label": "nightly", "state": "working", "depth": 0, "provider": "claude", "host": "mini",
+     "working_since": 1789479700, "model": "Opus 5.6",
+     "subagents": [
+       {"name": "read the logs", "type": null, "model": null, "since": 1789479710, "ended": 1789479900},
+       {"name": "find the slow test", "type": null, "model": null, "since": 1789479710, "ended": 1789479910},
+       {"name": "check the cache", "type": null, "model": null, "since": 1789479710, "ended": 1789479920},
+       {"name": "compare the runs", "type": null, "model": null, "since": 1789479710, "ended": 1789479930}]},
+    {"session_id": "s-omp", "label": "notes", "state": "idle", "depth": 0, "provider": "omp", "topic": "Tidy the notes",
+     "idle_since": 1789479900,
+     "subagents": [
+       {"name": "sort the folders", "type": null, "model": "Sonnet 5.6", "since": 1789479600, "ended": null, "depth": 0,
+        "context": 62, "cost": 0.38, "doing": "Moving the drafts"},
+       {"name": "check the links", "type": null, "model": "Haiku 5.5", "since": 1789479800, "ended": null, "depth": 1}]}
+  ]
+}

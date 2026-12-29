@@ -43,11 +43,11 @@ async def test_a_phones_answer_is_answered_200_once_its_keys_are_in_the_pane(tmp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("session_id, click, reason, code, logged", [
-    ("idle", pick(1), "no question is waiting", "no_question", f"answer refused idle {pick(1)!r}"),
+    ("idle", pick(1), "no question is waiting", "no_question", "answer refused idle no_question"),
     ("asking", pick(1, "Which colour?"), "another question stands now", "replaced",
-     f"answer refused asking {pick(1, 'Which colour?')!r}"),
+     "answer refused asking replaced"),
     ("remote", pick(1), "the agent's title has gone from the pane", "remote_pane",
-     "answer refused remote the agent's title has gone from the pane"),
+     "answer refused remote remote_pane"),
     ("closed", pick(1), "the session has gone", "session_gone", "answer on closed: gone"),
 ], ids=["no question", "replaced", "remote rule", "session gone"])
 async def test_a_refusal_reaches_the_phone_with_the_daemons_status_and_words(
