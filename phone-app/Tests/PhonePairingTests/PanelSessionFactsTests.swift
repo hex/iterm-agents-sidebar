@@ -4,14 +4,14 @@ import Testing
 
 @Test func theDetailsPageListsWhatTheMacKnowsOfASession() {
     let row = PanelRow(sessionID: "a", depth: 0, label: "cache", state: .idle, task: nil, model: "Fable 5.1", context: 40,
-                       branch: "feat/cache", provider: "claude", title: "cache",
+                       branch: "feat/cache", provider: "claude", title: "cache", path: "~/work/cache",
                        facts: PanelSessionFacts(model: "Fable 5.1 (1M context)", sessionName: "Eviction work", effort: "xhigh",
                                                 thinking: true, fast: false, beyond200k: true, cost: 4.206,
                                                 linesAdded: 1204, linesRemoved: 340, startedAt: 1000, cacheHit: 96.6,
                                                 cacheColdAt: 12760))
     #expect(row.details(now: 12520).map { "\($0.name): \($0.value)" } == [
         "Session name: Eviction work", "Model: Fable 5.1 (1M context)", "Effort: Extra high, thinking", "Cost: $4.21",
-        "Lines: +1,204 −340", "Up: 3h 12m", "Prompt cache: 97%, warm for 4m", "Conversation: Past 200k tokens", "Branch: feat/cache", "Tab title: cache"])
+        "Lines: +1,204 −340", "Up: 3h 12m", "Prompt cache: 97%, warm for 4m", "Conversation: Past 200k tokens", "Folder: ~/work/cache", "Branch: feat/cache", "Tab title: cache"])
     #expect(row.detailsFigure(now: 12520) == "$4.21 · 3h")
 }
 

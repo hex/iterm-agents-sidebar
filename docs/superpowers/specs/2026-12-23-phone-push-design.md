@@ -94,7 +94,8 @@ Mac only over Tailscale. Without it the answer fails and says so.
    posts over HTTP/2 (URLSession). This adds no dependency: Python's standard library has none of
    the three. APNs refuses tokens renewed more often than every 20 minutes, so the program hands the
    token back on its standard output, and the gateway keeps it in memory for 40 minutes and passes it
-   in again. A Mac with no `swiftc` has no `agents-push`, and Mobile access's row says so.
+   in again. A Mac with no `swiftc` has no `agents-push`, and the phone's switch says so.
+   Mobile access's row says it while a device is registered.
 4. In clear, Apple sees the device token, the app, the time, the size and "A session needs you".
    The seal covers the notice kind and id, session name and id, text, question id and buttons.
 5. The push carries a collapse id, the session's id hashed with the key in the push record file, so
@@ -190,7 +191,8 @@ keeps that one while the session waits.
 
 `kind` is required. For `"finished"`, `question` is null, `buttons` is empty and `text` is
 `"Finished"` or `"Turn failed: <error>"` with the row's `stop_error`. Both kinds use the card label as the title.
-For `"asks"`, `pick` is `"yes"`, `"no"` or a number from 1 to 4. `buttons` is empty where the table above says none.
+For `"asks"`, a question the taskmaster left to the owner has `Left to you: <reason>` on a line above it in `text`, the
+reason on one line of at most 200 characters. `pick` is `"yes"`, `"no"` or a number from 1 to 4. `buttons` is empty where the table above says none.
 
 **`POST /notice`**, daemon to gateway on `gateway.sock`: the notice. The answer comes within 40 s:
 

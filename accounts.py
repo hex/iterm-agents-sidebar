@@ -1433,13 +1433,15 @@ class AccountMeters:
     copied into the panel's item when Claude Code has rotated it, and never
     refreshed. Inactive accounts are refreshed through the per-account gate
     when their access token is about to expire or is refused, once per reading;
-    a refused refresh marks the login dead in the store.
+    a refused refresh marks the login dead in the store. `log` takes a line for
+    each usage reading refused with a 429.
     """
 
-    def __init__(self, store_path, service, live_item, claude_json, claude_dir=None):
+    def __init__(self, store_path, service, live_item, claude_json, claude_dir=None, log=print):
         self.store_path, self.service = store_path, service
         self.live_item, self.claude_json = live_item, claude_json
         self.claude_dir = claude_dir or os.path.join(os.path.expanduser("~"), ".claude")
+        self.log = log
         self.states = {}
         #: Account id -> email, read from its login block once and kept for names.
         self.emails = {}
@@ -1561,6 +1563,9 @@ class AccountMeters:
                 outcome, usage = self._read_inactive(account["id"], now)
             self.states[account["id"]] = record(self.states.get(account["id"]), outcome, usage, now,
                                                 active=account is active)
+            if outcome == "rate_limited":
+                self.log(f"usage reading refused with 429: {_name(account, self.emails[account['id']])}"
+                         f"{' (active)' if account is active else ''}, held {RATE_LIMIT_HOLD_SECONDS // 60} min")
         outlook = (switch_outlook(active["id"], self.states, accounts, now, self.models, self.recent)
                    if active else None)
         self._snapshot = meters_snapshot(load_store(self.store_path), self.states,

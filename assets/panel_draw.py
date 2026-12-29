@@ -50,6 +50,27 @@ def marks():
 MARK = marks()
 
 
+#: The taskmaster's inks in the dark theme, page.html's --hood-off, --hood-on,
+#: --tm-on-bg and --tm-on-ink, and the rules under #taskmaster for its parts.
+HOOD_OFF, HOOD_ON, ON_BADGE, ON_BADGE_INK = "#8e8e93", "#30d158", "#30d158", "#06240e"
+HOOD_PARTS = {False: {"hood": HOOD_OFF, "inside": "#1c1c1e", "face": "#c7c7cc", "visor": "#55555a"},
+              True: {"hood": HOOD_ON, "inside": "#1c1c1e", "face": "#f7f7fa", "visor": "#f7f7fa"}}
+
+
+def hood(x, y, on, size=18):
+    """The foot bar's taskmaster, its shapes read out of page.html's button,
+    its top-left at (x, y)."""
+    button = re.search(r'<button id="taskmaster".*?</button>', PAGE.read_text(), re.S).group(0)
+    shapes = dict(re.findall(r'<(?:path|rect) class="(\w+)" (.*?)/>', button))
+    tags = dict((name, kind) for kind, name in re.findall(r'<(path|rect) class="(\w+)"', button))
+    A(f'  <g transform="translate({x},{y}) scale({size/24:.4f})">')
+    for part in ("hood", "inside", "face"):
+        A(f'    <{tags[part]} {shapes[part]} fill="{HOOD_PARTS[on][part]}"/>')
+    A(f'    <{tags["mouth"]} {shapes["mouth"]} fill="none" stroke="#1c1c1e" stroke-width="0.8" stroke-linecap="round"/>')
+    A(f'    <{tags["visor"]} {shapes["visor"]} fill="{HOOD_PARTS[on]["visor"]}"/>')
+    A('  </g>')
+
+
 def esc(t):
     return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 

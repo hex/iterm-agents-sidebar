@@ -123,6 +123,12 @@ public struct PanelTaskmasterLine: Equatable, Sendable {
 }
 
 extension PanelCardRows {
+    public func shows(_ choice: PanelTaskmaster.Choice) -> Bool {
+        ([lead] + waitingMates).contains { row in
+            row.state == .blocked && row.sessionID == choice.session && row.question?.id == choice.question
+        }
+    }
+
     /// A line for each of the card's sessions the taskmaster answered in since its owner's last prompt there, its own
     /// first; a teammate's names it.
     public var taskmasterLines: [PanelTaskmasterLine] {
@@ -139,10 +145,11 @@ extension PanelCardRows {
 }
 
 extension PanelBuckets {
-    /// The card the taskmaster's figure sits on, by its id: the one it decides for, else the first that asks and is not
-    /// left to its owner, else the first agent's card. None while it is off.
+    /// The figure sits with its choice, then with the question it decides, then on the first card that asks
+    /// and is not left to its owner, else on the first agent's card. None while it is off.
     public func taskmasterSeat(_ taskmaster: PanelTaskmaster?) -> String? {
         guard let taskmaster, taskmaster.on else { return nil }
+        if let choice = taskmaster.choice, let chosen = card(holding: choice.session) { return chosen.id }
         let agents = sections.flatMap(\.cards).filter { $0.lead.state != nil }
         let deciding = taskmaster.deciding.flatMap { card(holding: $0) }
         return (deciding ?? agents.first(where: \.asksTaskmaster) ?? agents.first)?.id

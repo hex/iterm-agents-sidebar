@@ -363,6 +363,7 @@ def test_a_task_card_names_its_session_on_the_top_line_and_never_shows_the_name_
         agent("h1", "heron-sync", "working", now, **working, path="/work/heron", task={"title": "Merge edits", **report}),
         agent("l1", "lark", "working", now, **working),
         agent("w1", "wren", "working", now, **working, path="/work/wren-repo"),
+        agent("a1", "~", "working", now, **working, path="~"),
         agent("d1", "dove", "idle", now, idle_since=now - 40, unseen=True,
               task={"title": "Ship it", "done": True, "reported_at": now - 50}),
         agent("f1", "finch", "idle", now, idle_since=now - 40, unseen=True, path="/work/finch-repo",
@@ -374,7 +375,7 @@ def test_a_task_card_names_its_session_on_the_top_line_and_never_shows_the_name_
     seen = look(probe_path, tmp_path, {"groups": [{"name": "AGENTS", "rows": rows}]}, {"card_anatomy": "task"}, TOP)
     stem = seen.pop("stemMeetsFork")
     said = {key: text for key, (text, _, _) in seen.items()}
-    assert said == {"q1": "quartz-relay", "h1": "heron-sync · heron", "l1": "", "w1": "wren-repo",
+    assert said == {"q1": "quartz-relay", "h1": "heron-sync · heron", "l1": "", "w1": "wren-repo", "a1": "",
                     "d1": "", "f1": "finch-repo", "m1": "maple-site", "m2": "search"}
     # A line that says nothing stands as tall as one that says something, so the card keeps its height.
     assert seen["l1"][1:] == seen["w1"][1:]

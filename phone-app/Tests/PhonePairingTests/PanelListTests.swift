@@ -37,6 +37,25 @@ import Testing
     #expect(hold.display(2, at: now) == 2)
 }
 
+@Test func aPanelListKeepsThePickUntilBothTheRingAndTheTouchEnd() {
+    var hold = PanelListHold<String>()
+    let start = ContinuousClock.now
+    let end = start + .milliseconds(550)
+    #expect(hold.keepsPick(until: end, at: start + .milliseconds(549)))
+    #expect(!hold.keepsPick(until: end, at: end))
+
+    hold.begin(displaying: "question", at: start + .milliseconds(200))
+    #expect(hold.keepsPick(until: end, at: end))
+    hold.end(at: start + .seconds(1))
+    #expect(hold.keepsPick(until: end, at: start + .milliseconds(1999)))
+    #expect(!hold.keepsPick(until: end, at: start + .seconds(2)))
+
+    // A pick made near the end of the quiet second still gets its whole ring.
+    let late = start + .milliseconds(2350)
+    #expect(hold.keepsPick(until: late, at: start + .seconds(2)))
+    #expect(!hold.keepsPick(until: late, at: late))
+}
+
 @Test func aMovedCardSettlesAtSevenHundredMilliseconds() {
     var cards = PanelListPositions()
     let now = ContinuousClock.now

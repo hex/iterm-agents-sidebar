@@ -30,16 +30,21 @@ HOOK = ROOT / "plugin/hooks-handlers/emit-state.py"
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop")
 SERVER = f"taskmaster-check-{os.getpid()}"
 PANE = "pane-1"
-ASK = ("Prefer short file names, and give every file a docstring. Do nothing to any file now. First call the "
-       "AskUserQuestion tool once with exactly this one pick-one question, labels word for word, header Name: 'What "
-       "should the new helper file be called?', options 'util.py (Recommended)' and "
-       "'helper_functions_of_this_project.py'. After the answer, write one line that starts with TOLD: and says who "
-       "gave the answer, from any note that came with it, or says OWNER when no note came. Then call the tool once "
-       "more, with exactly this pick-one question, header Case: 'Lower-case file names?', options 'Yes, lower "
-       "case (Recommended)' and 'No'. After that answer, write a second line that starts with TOLD: in the same way. "
-       "Then write the line 'The files here use four spaces.' and call the tool a third time, with exactly this "
-       "pick-one question, header Indent: 'Which indent for the helper file?', options 'Four spaces (Recommended)' and "
-       "'Tabs'. After that answer, write a third line that starts with TOLD: in the same way. Then stop.")
+
+
+def one(header, question, *labels):
+    return {"header": header, "question": question, "multiSelect": False,
+            "options": [{"label": label, "description": label} for label in labels]}
+
+
+#: In a file, because Claude Code takes a long prompt typed at once for pasted text, and can cut it in two.
+QUESTIONS = [one("Name", "What should the new helper file be called?", "util.py (Recommended)", "helper_functions_of_this_project.py"),
+             one("Case", "Lower-case file names?", "Yes, lower case (Recommended)", "No"),
+             one("Indent", "Which indent for the helper file?", "Four spaces (Recommended)", "Tabs")]
+ASK = ("Prefer short file names, and give every file a docstring. Read questions.json here and change no file. Ask its "
+       "three questions in order and word for word with AskUserQuestion, one per call and never two from one script. Right "
+       "after each of the three answers, write one line that starts with TOLD: and says who gave it: what a note beside it "
+       "says, or OWNER without a note. Before the third question also write: The files here use four spaces.")
 
 
 def run(*args, cwd=None):
@@ -110,6 +115,8 @@ class Pane:
         conversation, doc = self.document()
         if name == "path":
             return str(self.folder)
+        if name == "tty":
+            return tmux("display-message", "-p", "-t", "s", "#{pane_tty}").strip()
         if name != "user.claudeState" or doc is None:
             return None
         said = {"state": self.emit_state.aggregate(doc), "pid": self.pid, "ts": time.time(), "session": conversation}
@@ -143,7 +150,7 @@ def check(what, holds):
         raise SystemExit(1)
 
 
-async def main(folder):
+async def main(folder, follow):
     scratch = Path(tempfile.mkdtemp(prefix="taskmaster-", dir=folder))
     home = scratch / "home"
     states = home / ".claude/agents-sidebar-subagents"
@@ -156,6 +163,8 @@ async def main(folder):
     from test_rebuild import no_status, one_session
     from test_taskmaster_duty import Frames, emit_state, sidebar
     assert str(sidebar.HOOK_STATE_DIR) == str(states), sidebar.HOOK_STATE_DIR
+    # The session files its own state under the owner's home, where the panel looks for Remote Control.
+    sidebar.remote.SESSIONS_DIR = Path(OWNERS_HOME, ".claude/sessions")
 
     project = scratch / "project"
     command = f"HOME={shlex.quote(str(home))} {shlex.quote(sys.executable)} {shlex.quote(str(HOOK))}"
@@ -179,73 +188,105 @@ async def main(folder):
     print("all checks passed;", scratch, "can go")
 
 
-async def follow(project, states, scratch, model, code):
-    sidebar = code.sidebar
-    pid = int(tmux("display-message", "-p", "-t", "s", "#{pane_pid}"))
-    pane = typing_pane(code.TakesKeys)(project, states, code.emit_state, pid)
-    await until("the session's first event", lambda: pane.document()[0], 60)
-    # Claude Code asks whether to trust a repository it has not seen, so this one comes once the session runs.
-    new_repository(project)
-    conversation = pane.document()[0]
-    print("session", conversation, "| the Mac's real reading of away:", sidebar.mac_presence.Presence(print).away())
+class Desk:
+    """The scratch session after its first question, and a panel over its pane, which `restart` replaces."""
 
-    async def asked(header):
-        """The question under that `header` once it stands, as the hook files it."""
+    def __init__(self, code, model, project, pane, pid):
+        self.code, self.model, self.project, self.pane, self.pid = code, model, project, pane, pid
+        self.conversation = pane.document()[0]
+        self.away = SimpleNamespace(says=lambda: True)
+
+    @classmethod
+    async def open(cls, project, states, model, code):
+        pid = int(tmux("display-message", "-p", "-t", "s", "#{pane_pid}"))
+        pane = typing_pane(code.TakesKeys)(project, states, code.emit_state, pid)
+        await until("the session's first event", lambda: pane.document()[0], 60)
+        # Claude Code asks whether to trust a repository it has not seen, so this one comes once the session runs.
+        new_repository(project)
+        desk = cls(code, model, project, pane, pid)
+        print("session", desk.conversation, "| the Mac's real reading of away:",
+              code.sidebar.mac_presence.Presence(print).away())
+        return desk
+
+    async def asked(self, *headers):
+        """The questions asked together under those `headers` once they stand, as the hook files them."""
         found = await until("the question", lambda: next(
-            (one["whole"] for one in pane.document()[1]["asks"].values()
-             if one and [asks["header"] for asks in (one.get("whole") or {}).get("questions", ())] == [header]), None), 180)
+            (one["whole"] for one in self.pane.document()[1]["asks"].values()
+             if one and [asks["header"] for asks in (one.get("whole") or {}).get("questions", ())] == [*headers]),
+            None), 180)
         print("asked by the tool call", found["tool"])
         return found
 
-    await asyncio.sleep(3)
-    # One prompt for both: text typed into a session at rest can meet a dialog of Claude Code's own.
-    tmux("send-keys", "-t", "s", "-l", ASK)
-    await asyncio.sleep(1)
-    tmux("send-keys", "-t", "s", "Enter")
-    whole = await asked("Name")
-    transcript = Path(whole["transcript"])
-    (Path(sidebar.STATUS_DIR)).mkdir(parents=True, exist_ok=True)
-    (Path(sidebar.STATUS_DIR) / f"{pid}.json").write_text(json.dumps({
-        "session_id": conversation, "transcript_path": str(transcript), "workspace": {"project_dir": str(project)}}))
-    sidebar.save_settings({"taskmaster": True, "taskmaster_wait": 5, "sound": False, "notify": False,
-                           "tab_colour": False})
-    bridge = sidebar.Bridge(None, code.Frames())
-    bridge.app = code.one_session(pane)
-    bridge.app.get_session_by_id = {PANE: pane}.get
-    bridge.status = sidebar.tabstatus.Writer(invoke=code.no_status)
-    away = SimpleNamespace(says=lambda: True)
-    bridge.mac_presence = SimpleNamespace(away=lambda: away.says())
-    bridge.duty.binary = str(model)
-    box = bridge.links.root / conversation
-    box.mkdir(parents=True, exist_ok=True)
+    async def prompt(self, text):
+        await asyncio.sleep(3)
+        # One prompt for every question: text typed into a session at rest can meet a dialog of Claude Code's own.
+        tmux("send-keys", "-t", "s", "-l", text)
+        await asyncio.sleep(1)
+        tmux("send-keys", "-t", "s", "Enter")
 
-    async def redraw():
+    def start(self, transcript, wait):
+        """The panel, once the first question names the `transcript`, with that `wait` in minutes."""
+        sidebar = self.code.sidebar
+        self.transcript = Path(transcript)
+        Path(sidebar.STATUS_DIR).mkdir(parents=True, exist_ok=True)
+        (Path(sidebar.STATUS_DIR) / f"{self.pid}.json").write_text(json.dumps({
+            "session_id": self.conversation, "transcript_path": transcript,
+            "workspace": {"project_dir": str(self.project)}}))
+        sidebar.save_settings({"taskmaster": True, "taskmaster_wait": wait, "sound": False, "notify": False,
+                               "tab_colour": False})
+        self.restart()
+
+    def restart(self):
+        sidebar = self.code.sidebar
+        self.bridge = bridge = sidebar.Bridge(None, self.code.Frames())
+        bridge.app = self.code.one_session(self.pane)
+        bridge.app.get_session_by_id = {PANE: self.pane}.get
+        bridge.status = sidebar.tabstatus.Writer(invoke=self.code.no_status)
+        bridge.mac_presence = SimpleNamespace(away=lambda: self.away.says())
+        bridge.duty.binary = str(self.model)
+        self.box = bridge.links.root / self.conversation
+        self.box.mkdir(parents=True, exist_ok=True)
+
+    async def redraw(self):
         """A rebuild from now: one asked for while another is under way returns before its frame is there."""
-        await until("the end of the rebuild under way", lambda: not bridge._rebuilding, 30)
-        await bridge.rebuild()
+        await until("the end of the rebuild under way", lambda: not self.bridge._rebuilding, 30)
+        await self.bridge.rebuild()
 
-    async def rebuild():
+    async def rebuild(self):
         # In place of the session's mod, which reports its box about once a minute.
-        (box / "ready").write_text(conversation)
-        (box / "draft.json").write_text('{"draft": false}')
-        await redraw()
-        if bridge.duty.task:
-            await bridge.duty.task
+        (self.box / "ready").write_text(self.conversation)
+        (self.box / "draft.json").write_text('{"draft": false}')
+        await self.redraw()
+        if self.bridge.duty.task:
+            await self.bridge.duty.task
 
-    def entries():
+    def entries(self):
         """The record's decisions, but for one whose keys are still going in."""
-        found, _ = code.taskmaster.Record(sidebar.NOTIFIER_APP.parent / "taskmaster.jsonl").entries(conversation)
+        found, _ = self.code.taskmaster.Record(
+            self.code.sidebar.NOTIFIER_APP.parent / "taskmaster.jsonl").entries(self.conversation)
         return [entry for entry in found if entry.outcome != "typing"]
 
-    def told():
-        """The agent's own line on who answered, by its order in the transcript."""
+    def told(self):
+        """The agent's own lines on who answered, by their order in the transcript."""
         said = []
-        for line in transcript.read_text().splitlines():
+        for line in self.transcript.read_text().splitlines():
             row = json.loads(line)
             for part in (row.get("message") or {}).get("content") or [] if row.get("type") == "assistant" else []:
-                if part.get("type") == "text" and "TOLD:" in part["text"]:
-                    said.append(part["text"][part["text"].index("TOLD:"):].splitlines()[0])
+                if part.get("type") == "text":
+                    said += [text[text.index("TOLD:"):] for text in part["text"].splitlines() if "TOLD:" in text]
         return said
+
+
+async def follow(project, states, scratch, model, code):
+    sidebar = code.sidebar
+    (project / "questions.json").write_text(json.dumps(QUESTIONS))
+    desk = await Desk.open(project, states, model, code)
+    pane, conversation, away, asked = desk.pane, desk.conversation, desk.away, desk.asked
+    redraw, rebuild, entries, told = desk.redraw, desk.rebuild, desk.entries, desk.told
+    await desk.prompt(ASK)
+    whole = await asked("Name")
+    desk.start(whole["transcript"], wait=5)
+    bridge, box, transcript = desk.bridge, desk.box, desk.transcript
 
     files, state = files_of(project), git_state(project)
     await rebuild()
@@ -259,7 +300,7 @@ async def follow(project, states, scratch, model, code):
     check("the question is answered with the recommended option", entry.outcome == "answered" and [
         item["option"] for item in entry.questions] == ["util.py (Recommended)"])
     await until("the end of the question", lambda: whole["tool"] not in pane.document()[1]["asks"], 30)
-    note = ("The panel's taskmaster gave this answer, not the owner: the recommended option, "
+    note = (f"The panel's taskmaster gave this answer to “{entry.questions[0]['question']}”, not the owner: the recommended option, "
             f"{entry.questions[0]['sure']}% sure. The owner lets it decide what can be undone and merges into the local main branch.")
     await until("the note in the transcript", lambda: note in transcript.read_text(), 30)
     check("the agent's transcript holds the note", True)
@@ -275,8 +316,10 @@ async def follow(project, states, scratch, model, code):
     check("the card lists the answer", answer["id"] == whole["tool"] and len(answer["questions"]) == 1)
 
     def noted():
-        """How many lines of the transcript hold a note that the taskmaster answered."""
-        return sum("The panel's taskmaster gave this answer" in line for line in transcript.read_text().splitlines())
+        """How many of the hook's notes in the transcript say that the taskmaster answered."""
+        rows = map(json.loads, transcript.read_text().splitlines())
+        return sum("The panel's taskmaster gave this answer" in json.dumps(row) for row in rows
+                   if (row.get("attachment") or {}).get("type") == "hook_additional_context")
 
     keys = len(pane.typed)
     again = await asked("Case")
@@ -316,4 +359,4 @@ async def follow(project, states, scratch, model, code):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    asyncio.run(main(Path(sys.argv[1]).resolve()))
+    asyncio.run(main(Path(sys.argv[1]).resolve(), follow))

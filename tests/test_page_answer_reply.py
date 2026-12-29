@@ -66,7 +66,7 @@ const click = (row, label) => {
 };
 """
 FUNCTIONS = ("act", "prompt", "settleAnswer", "questionOf", "forgetQuestionsGone", "cardQuestion", "answerParts", "on", "cardSettled",
-             "answerRows", "tickRows", "gateRows", "refusalLine", "statusLine")
+             "choiceFor", "answerRows", "tickRows", "gateRows", "refusalLine", "statusLine")
 
 
 def run(body):

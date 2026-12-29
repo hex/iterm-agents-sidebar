@@ -112,26 +112,41 @@ extension PanelMark.Glyph {
 
 // MARK: - On the list
 
-/// Where the card is that the figure sits on, in the list's own space.
+/// The card sets the figure's distance from the right, even when it sits on an answer.
 private struct TaskmasterSeat: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
+    struct Value {
+        var card: Anchor<CGRect>?
+        var answer: Anchor<CGRect>?
+    }
 
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = value ?? nextValue()
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.card = value.card ?? next.card
+        value.answer = value.answer ?? next.answer
     }
 }
 
 extension View {
     /// Marks the card the taskmaster's figure sits on.
     func taskmasterSeat(_ taken: Bool) -> some View {
-        anchorPreference(key: TaskmasterSeat.self, value: .bounds) { taken ? $0 : nil }
+        transformAnchorPreference(key: TaskmasterSeat.self, value: .bounds) { seat, bounds in
+            if taken { seat.card = bounds }
+        }
+    }
+
+    func taskmasterAnswer(_ chosen: Bool) -> some View {
+        anchorPreference(key: TaskmasterSeat.self, value: .bounds) { .init(answer: chosen ? $0 : nil) }
     }
 
     /// Draws the figure on the marked card of the list, its feet over the card's top edge; it goes to the next card it
     /// sits on in one hop. It scrolls with the cards and takes no touch.
     func taskmasterFigure(_ taskmaster: PanelTaskmaster?, on seat: String?, ink: PanelInk) -> some View {
-        overlayPreferenceValue(TaskmasterSeat.self) { card in
-            if let taskmaster, let seat, let card { TaskmasterOnCard(taskmaster: taskmaster, seat: seat, card: card, ink: ink) }
+        overlayPreferenceValue(TaskmasterSeat.self) { anchors in
+            if let taskmaster, let seat, let card = anchors.card {
+                TaskmasterOnCard(taskmaster: taskmaster, seat: seat, card: card, answer: anchors.answer, ink: ink)
+            }
         }
     }
 }
@@ -140,16 +155,19 @@ private struct TaskmasterOnCard: View {
     let taskmaster: PanelTaskmaster
     let seat: String
     let card: Anchor<CGRect>
+    let answer: Anchor<CGRect>?
     let ink: PanelInk
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         GeometryReader { list in
             let edge = list[card]
+            let top = still ? edge.minY : (answer.map { list[$0].minY } ?? edge.minY)
             // page.html's figure is 28 by 32 pixels, 28 in from the card's right edge, and rises 27 over its top.
             TaskmasterIcon(mood: .init(taskmaster), ink: ink, unit: px(28) / 24, seated: true)
-                .offset(x: edge.maxX - px(56), y: edge.minY - px(27))
+                .offset(x: edge.maxX - px(56), y: top - px(27))
                 .animation(still ? nil : .spring(duration: 0.42, bounce: 0.3), value: seat)
+                .animation(still ? nil : .spring(duration: 0.42, bounce: 0.3), value: answer != nil)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

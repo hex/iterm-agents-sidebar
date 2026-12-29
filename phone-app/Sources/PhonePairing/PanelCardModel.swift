@@ -324,7 +324,8 @@ public struct PanelBuckets: Sendable {
     /// The rows the app could not read, every group's, each with why.
     public let unreadable: [PanelUnreadableRow]
 
-    public init(_ frame: PanelFrame, now: Double, text: String = "", chip: PanelFindChip = .all) {
+    public init(_ frame: PanelFrame, now: Double, text: String = "", chip: PanelFindChip = .all,
+                holding: PanelCardRows? = nil) {
         let words = text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         filtering = !words.isEmpty || chip != .all
         // With the Mac's Lift its card first off, a finish you have not seen rests with the others.
@@ -333,7 +334,11 @@ public struct PanelBuckets: Sendable {
         var waiting: [PanelCardRows] = [], finished: [PanelCardRows] = []
         var working: [PanelCardRows] = [], resting: [PanelCardRows] = []
         var stateless: [(group: String, card: PanelCardRows)] = []
-        for group in frame.groups {
+        var groups = frame.groups
+        if holding != nil, !groups.contains(where: { $0.name == "AGENTS" }) {
+            groups.append(PanelGroup(name: "AGENTS", rows: []))
+        }
+        for group in groups {
             // A teammate (depth 1) belongs to the lead row above it. A row that could not be read stays with that
             // card when its depth reads as a teammate's. A lead that could not be read and says it waits on you is a
             // card of its own, its teammates under it; any other ends the card, since the teammates under it may be
@@ -366,7 +371,18 @@ public struct PanelBuckets: Sendable {
                 position += 1
             }
             skipUnread()
-            for card in cards.map({ $0.placed(in: frame) }) {
+            // Keep the answering card in its waiting bucket while the pick pulses, even if its session closes.
+            if let holding, group.name == "AGENTS", !cards.contains(where: { $0.id == holding.id }) {
+                cards.append(holding)
+            }
+            for current in cards {
+                let card: PanelCardRows
+                if let holding, holding.id == current.id {
+                    guard group.name == "AGENTS" else { continue }
+                    card = holding
+                } else {
+                    card = current.placed(in: frame)
+                }
                 guard words.isEmpty || card.matches(words) else { continue }
                 // A lead whose teammate waits on you waits with it.
                 let face = card.face(now: now)
@@ -480,7 +496,7 @@ public enum PanelFindChip: String, CaseIterable, Sendable {
 private extension PanelCardRows {
     func matches(_ words: [String]) -> Bool {
         let fields = ([lead] + teammates).flatMap { row in
-            [row.label, row.title, row.path, row.branch, row.model, row.task?.title]
+            [row.label, row.title, row.folderName, row.branch, row.model, row.task?.title]
         }
         let text = (fields.compactMap { $0 } + unreadableMates.compactMap(\.label))
             .joined(separator: "\n").lowercased()

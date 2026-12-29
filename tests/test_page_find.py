@@ -31,7 +31,7 @@ FRAME = {"groups": [
 
 
 def find(text, state=None, frame=FRAME):
-    script = re.search(r"\nconst IS_EXCEPTION = .*\n", PAGE).group(0) + function(PAGE, "unseenFinish") + function(PAGE, "cardBucket") + function(PAGE, "findCards") + (
+    script = re.search(r"\nconst IS_EXCEPTION = .*\n", PAGE).group(0) + function(PAGE, "unseenFinish") + function(PAGE, "folderName") + function(PAGE, "cardBucket") + function(PAGE, "cardsOf") + function(PAGE, "findCards") + (
         f"const frame = {json.dumps(frame)};"
         f"const out = findCards(frame, {json.dumps(text)}, {json.dumps(state)});"
         "console.log(JSON.stringify({same: out.snapshot === frame, counts: out.counts,"
@@ -55,6 +55,8 @@ def test_text_matches_any_field_of_any_row_of_a_card_and_keeps_the_card_whole_an
     # Every word must appear somewhere on the card, in any order.
     assert find("opus webhooks")["groups"] == [["AGENTS", ["api", "api-mate"]]]
     assert find("opus storefront")["groups"] == []
+    # A folder's own name, not the folders above it: those would keep every session that lives in one place.
+    assert find("work")["groups"] == []
 
 
 def test_a_state_keeps_the_agent_cards_in_it_and_drops_plain_terminals():
@@ -62,11 +64,11 @@ def test_a_state_keeps_the_agent_cards_in_it_and_drops_plain_terminals():
     assert find("", "blocked")["groups"] == [["AGENTS", ["api", "api-mate"]]]
     assert find("", "working")["groups"] == [["AGENTS", ["web"]]]
     assert find("", "exited")["groups"] == [["AGENTS", ["old"]]]
-    assert find("work", "idle")["groups"] == [["AGENTS", ["docs"]]]
+    assert find("handbook", "idle")["groups"] == [["AGENTS", ["docs"]]]
 
 
 def test_the_counts_are_of_the_cards_the_text_matches_whatever_state_is_picked():
-    assert find("work", "exited")["counts"] == {"all": 3, "blocked": 1, "working": 1, "idle": 1, "exited": 0}
+    assert find("r", "exited")["counts"] == {"all": 3, "blocked": 1, "working": 1, "idle": 1, "exited": 0}
 
 
 def test_a_finish_you_have_not_seen_answers_to_no_state_chip():

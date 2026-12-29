@@ -224,6 +224,8 @@ struct PanelInk {
     var hoodOff: Color { color(dark ? 0x8e8e93 : 0x8a8a90) }
     var onBadge: Color { color(dark ? 0x30d158 : 0x1a7f37) }
     var onBadgeInk: Color { color(dark ? 0x0b2912 : 0xffffff) }
+    var taskmasterPick: Color { color(dark ? 0x30d158 : 0x17752f) }
+    var taskmasterPickInk: Color { color(dark ? 0x06240e : 0xffffff) }
     /// A worktree's fork mark.
     var worktree: Color { color(dark ? 0xc79bea : 0xa15bd6) }
     static let claude = Color(.sRGB, red: 0xd9 / 255, green: 0x77 / 255, blue: 0x57 / 255)

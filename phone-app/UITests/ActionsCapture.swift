@@ -8,11 +8,15 @@ final class ActionsCapture: XCTestCase {
     private static let terminal = ["light": "#fdf6e3", "dark": "#151728"]
     /// A pick-any question on atlas, for the ticks.
     private static let ticks = #"{"question": "Which caches?", "options": ["Redis", "Memcached", "None"], "multi": true, "more": 0}"#
+    /// A question with the id that the taskmaster's choice names.
+    private static let stores = #"{"question": "Redis or SQLite?", "options": ["Redis (Recommended)", "SQLite"], "multi": false, "more": 0, "id": "toolu_ask"}"#
     /// Each state: its launch, and the question it stands on atlas in place of the fixture's, as JSON.
     private static let states: [(name: String, launch: [String: String], question: String?)] = [
         ("taskmasterList", [:], nil),
         ("taskmasterOff", [:], nil),
         ("taskmasterDeciding", [:], nil),
+        ("taskmasterChoosing", [:], stores),
+        ("taskmasterChosen", [:], stores),
         ("taskmasterFilter", [:], nil),
         ("taskmasterTray", ["CAPTURE_TRAY": "s-luna"], nil),
         ("taskmasterMenu", ["CAPTURE_TRAY": "s-luna"], nil),
@@ -138,7 +142,8 @@ final class ActionsCapture: XCTestCase {
             }
             if state.name.hasPrefix("taskmaster") {
                 frame = Self.answered(frame, "s-luna", on: state.name != "taskmasterOff",
-                                      deciding: state.name == "taskmasterDeciding" ? "s-ask" : nil)
+                                      deciding: state.name == "taskmasterDeciding" ? "s-ask" : nil,
+                                      typed: ["taskmasterChoosing": false, "taskmasterChosen": true][state.name])
             }
             if Self.paned.contains(state.name) { frame = Self.inPane(frame, "s9") }
             if Self.onlyWaiting.contains(state.name) { frame = Self.waiting(frame) }
@@ -233,8 +238,9 @@ final class ActionsCapture: XCTestCase {
     }
 
     /// The frame with the taskmaster on or off, waiting ten minutes, the card it decides for, and two questions it answered
-    /// on session `id`'s row, which is a Claude Code session here: the taskmaster answers no other.
-    private static func answered(_ frame: [String: Any], _ id: String, on: Bool, deciding: String?) -> [String: Any] {
+    /// on session `id`'s row, which is a Claude Code session here: the taskmaster answers no other. With `typed`, it chose
+    /// the first option on atlas, and `typed` says whether its key is in.
+    private static func answered(_ frame: [String: Any], _ id: String, on: Bool, deciding: String?, typed: Bool?) -> [String: Any] {
         var frame = frame
         let answers: [[String: Any]] = [
             ["id": "toolu_1", "at": 1789479120,
@@ -253,7 +259,8 @@ final class ActionsCapture: XCTestCase {
                 return row.merging(["provider": "claude", "model": "Fable 5.1", "taskmaster": ["answers": answers]]) { $1 }
             }]) { $1 }
         }
-        frame["taskmaster"] = ["on": on, "wait": 10, "deciding": deciding ?? NSNull()] as [String: Any]
+        let choice = typed.map { ["session": "s-ask", "question": "toolu_ask", "pick": 1, "typed": $0] as [String: Any] }
+        frame["taskmaster"] = ["on": on, "wait": 10, "deciding": deciding ?? NSNull(), "choice": choice ?? NSNull()] as [String: Any]
         return frame
     }
 
@@ -347,6 +354,13 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(any("panel.taskmaster").waitForExistence(timeout: 10), "\(name) has no hood")
             XCTAssertEqual(any("panel.taskmaster").value as? String,
                            ["taskmasterList": "On", "taskmasterOff": "Off", "taskmasterDeciding": "On, deciding on a question"][state])
+        case "taskmasterChoosing", "taskmasterChosen":
+            XCTAssertTrue(any("panel.answer").waitForExistence(timeout: 10), "\(name) shows no answers")
+            XCTAssertEqual(labels("panel.answer").filter { $0.hasSuffix(", the taskmaster's choice") },
+                           ["Redis (Recommended), the taskmaster's choice"])
+            guard state == "taskmasterChosen" else { break }
+            any("panel.answer").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertFalse(any("tray.answer").waitForExistence(timeout: 2), "\(name) opens the tray from an answered row")
         case "taskmasterFilter":
             XCTAssertTrue(any("panel.find.filter").waitForExistence(timeout: 10), "\(name) has no filter")
             any("panel.find.filter").tap()

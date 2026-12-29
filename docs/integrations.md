@@ -15,10 +15,11 @@ gateway has none. The README has the short version.
 | `~/.claude/skills/agents-sidebar` | A copy of `plugin/`, the state hook. Claude Code runs this copy, not the checkout, so after editing `plugin/` run `./install.sh` again |
 | `~/.local/bin/agents-sidebar` | A link to the checkout's `agents-sidebar` command. The install creates the directory, says so when your `PATH` lacks it, and leaves a file of that name alone unless that file is a link |
 | `~/.local/share/agents-sidebar/Agents.app` | The app that posts the macOS notices. It needs `swiftc`; without it the install warns and builds nothing. macOS asks once to allow its notifications |
+| `~/.local/share/agents-sidebar/agents-push` | The program that sends notifications to a paired device, with its source's sha256 beside it. It needs `swiftc`; without it the install warns and keeps an earlier build |
 | `~/.claude/settings.json` | The statusline bridge, below |
 | `~/.codex/hooks.json` and `~/.codex/config.toml` | The Codex hooks and the task tools' MCP server, below |
 | `~/.omp/agent/extensions/agents-sidebar.ts` | The omp extension, below. A profile or a moved agent directory puts it elsewhere |
-| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per Claude Code session: the files of linked cards, below, and in every session the mod's reports of whether its prompt box holds unsent text or phone photos alone, its word that it checks prompts, the prompt the daemon is typing there with the mod's answer on it, and the camera's shot files |
+| `~/.claude/agents-sidebar-links` | A folder only you can open, with one folder per Claude Code session: the files of linked cards, below, and in every session the mod's reports of whether its prompt box holds unsent text or phone photos alone, its word that it checks prompts, the prompt the daemon is typing there with the mod's answer on it, the camera's shot files, and for a moment `taskmaster-<tool call id>.json`, for the hook's note that the taskmaster gave an answer |
 | `~/.local/share/agents-sidebar/python/<sha256>` | The phone gateway's Python, CPython 3.12.16 from python-build-standalone. When that Python is not there yet, the install downloads it, about 25 MB that unpack to 73 MB, from the address in `gateway-runtime.pin` and checks it against the sha256 there. A failed fetch or check stops the install before it changes anything else |
 | `~/.local/share/agents-sidebar/gateway/<digest>` | A copy of the gateway's files, and `current`, a link to the copy launchd runs |
 | `~/Library/LaunchAgents/com.hexul.agents-sidebar.gateway.plist` | The gateway's LaunchAgent, with `RunAtLoad` and `KeepAlive`: the install loads it, and launchd starts the gateway then, at each login, and again whenever it stops |
@@ -350,7 +351,9 @@ paired devices sent and their camera shots, in `phone-shots`. When `agents-sideb
 `~/Library/Application Support` is a link, not a folder, or not yours,
 uninstall leaves it, and the `photos` line says so. A gateway still loaded
 after the 10 seconds keeps its files, the photos and camera shots, the paired devices, this
-Mac's phone key and `gateway.log`, and the `gateway` line names all but the shots; the
+Mac's phone key, the devices registered for notifications, the copies of your Apple push
+keys, `agents-push` and `gateway.log`. The `gateway` line does not name the shots, the
+registered devices, the push keys or `agents-push`. The
 uninstall runs its other steps and exits with status 1, and running
 `./uninstall.sh` from the checkout once more tries again. Started from
 Settings, it writes that line to its log, and the card does not change.
@@ -406,7 +409,8 @@ back with `defaults delete com.googlecode.iterm2 MinimalSelectedTabUnderlineProm
 With **Keep my account logins** or `--keep-accounts`, it leaves
 `~/.config/agents-sidebar/accounts.json` and its Keychain items, any saved
 API keys among them. Other files in that directory still go, including
-account locks, the paired devices and this Mac's phone key. The command
+account locks, the paired devices, this Mac's phone key and the copies of your
+Apple push keys. The command
 reports where it kept the logins.
 
 It leaves the `writable_roots` entry in `~/.codex/config.toml`, the
@@ -438,7 +442,7 @@ what it wrote before the extension stays in place (the gateway's Python and
 copy, the AutoLaunch script, the state hook plugin, the links folder, the
 `agents-sidebar` command, the statusline bridge with an earlier
 `apiKeyHelper` taken out, and the Codex hooks and `config.toml` entries).
-It never reaches what comes after: the notifier app, the gateway's
+It never reaches what comes after: the notifier app, `agents-push`, the gateway's
 LaunchAgent and `current` link, and the daemon start, so a gateway an
 earlier install started keeps running its old copy. Run the install again
 once `omp-extension.sh` can write the extension.

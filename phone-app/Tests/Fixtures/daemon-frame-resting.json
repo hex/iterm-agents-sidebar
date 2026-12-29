@@ -33,6 +33,7 @@
      "depth": 0,
      "label": "web-shop",
      "link_refusal": "linking is off in Settings",
+     "path": "/Users/x/web-shop",
      "position": "t1",
      "question": {
       "id": "gate-1",
@@ -74,6 +75,7 @@
      "label": "cache",
      "link_refusal": "linking is off in Settings",
      "model": "Fable 5.1",
+     "path": "/Users/x/cache",
      "position": "t2",
      "remote": null,
      "session_id": "s-cache",
@@ -100,6 +102,7 @@
      "depth": 0,
      "label": "old-api",
      "link_refusal": "linking is off in Settings",
+     "path": "/Users/x/old-api",
      "position": "t3",
      "remote": null,
      "resumable": true,

@@ -113,6 +113,24 @@ private func rows(_ row: String) -> String {
     #expect(try frame(answered("7")).groups.first?.rows == [])
 }
 
+@Test func theFrameCarriesTheTaskmastersChoiceOnlyWhileItStands() throws {
+    let choosing = try frame(#"{"groups":[],"taskmaster":{"on":true,"wait":0,"deciding":null,"choice":{"session":"s2","question":"q1","pick":2,"typed":false}}}"#)
+    let option = try #require(PanelOption(2))
+    #expect(choosing.taskmaster == PanelTaskmaster(on: true, wait: 0, deciding: nil,
+                                                 choice: .init(session: "s2", question: "q1", pick: option, typed: false)))
+    let empty = PanelTaskmaster(on: true, wait: 0, deciding: nil, choice: nil)
+    #expect(try frame(#"{"groups":[],"taskmaster":{"on":true,"wait":0,"deciding":null,"choice":null}}"#).taskmaster == empty)
+    #expect(try frame(#"{"groups":[],"taskmaster":{"on":true,"wait":0,"deciding":null}}"#).taskmaster == empty)
+}
+
+@Test func theTaskmastersOptionsStartAtOne() throws {
+    let read = try frame(#"{"groups":[],"taskmaster":{"on":true,"wait":0,"choice":{"session":"s2","question":"q1","pick":0,"typed":true}}}"#)
+    #expect(read.taskmaster == nil)
+    #expect(read.unreadableSections == [
+        PanelUnreadableSection(name: "taskmaster", refusal: .wrongType(path: "taskmaster.choice.pick", expected: "an option number from 1", value: "0")),
+    ])
+}
+
 @Test func aTaskmasterTheAppCannotReadIsSetAsideAndNamed() throws {
     let read = try frame(#"{"groups":[],"taskmaster":{"on":"yes","wait":10,"deciding":null}}"#)
     #expect(read.taskmaster == nil)

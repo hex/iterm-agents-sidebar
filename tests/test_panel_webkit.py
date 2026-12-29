@@ -28,6 +28,11 @@ PROBE = r"""
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 
+// WebKit's own switch for its tests, in no public header.
+@interface WKWebView (OcclusionDetection)
+- (void)_setWindowOcclusionDetectionEnabled:(BOOL)enabled;
+@end
+
 // argv: url, panels, script. Every panel loads url; once all have, the last
 // runs script, and each message it posts to `result` is printed until DONE.
 // Says it is key, as the iTerm2 window holding the Toolbelt is while you use
@@ -81,6 +86,8 @@ int main(int argc, char **argv) {
         for (int i = 0; i < count; i++) {
             WKWebView *panel = [[WKWebView alloc] initWithFrame:NSMakeRect(380 * i, 0, 380, 600) configuration:config];
             panel.navigationDelegate = probe;
+            // WebKit runs no animation frame in a window another app covers, so it is told not to look.
+            [panel _setWindowOcclusionDetectionEnabled:NO];
             [probe.panels addObject:panel];
             [window.contentView addSubview:panel];
             [panel loadRequest:[NSURLRequest requestWithURL:url]];

@@ -23,9 +23,18 @@ public struct PanelListHold<Value> {
         self.release = nil
     }
 
+    private func heldValue(at now: ContinuousClock.Instant) -> Value? {
+        if let release, now >= release { return nil }
+        return held
+    }
+
+    /// An answered question stays solid while its card is under a finger or its ring is still running.
+    public func keepsPick(until ringEnd: ContinuousClock.Instant, at now: ContinuousClock.Instant) -> Bool {
+        now < ringEnd || heldValue(at: now) != nil
+    }
+
     public func display(_ live: Value, at now: ContinuousClock.Instant) -> Value {
-        if let release, now >= release { return live }
-        return held ?? live
+        heldValue(at: now) ?? live
     }
 }
 

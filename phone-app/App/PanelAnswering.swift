@@ -81,6 +81,9 @@ struct PanelAnswers: View {
     let surface: Surface
     @Environment(\.panelCardSettled) private var cardSettled
     @Environment(\.panelButtonsHidden) private var answersHidden
+    @Environment(\.panelTaskmaster) private var taskmaster
+    @Environment(\.taskmasterPulse) private var pulse
+    @Environment(\.accessibilityReduceMotion) private var still
     /// Closes the sheet once the Mac took an answer that ends the question, whether or not these rows are still
     /// drawn by then; nil in the iPad's column, where the menu stays and the rows give way to it.
     let onQuestionEnded: (() -> Void)?
@@ -103,6 +106,15 @@ struct PanelAnswers: View {
     }
 
     private var pending: PanelAnswerMark? { actions?.answering[row.sessionID] }
+
+    /// A set's pick belongs only to its first step. A tap can already have taken the phone to another step.
+    private var choice: PanelTaskmaster.Choice? {
+        guard surface == .card, taskmaster?.on == true, let choice = pulse?.picks[row.sessionID] ?? taskmaster?.choice,
+              choice.session == row.sessionID, choice.question == row.question?.id,
+              case let .pick(options, _, step) = asked, step == .lone || step == .question(0),
+              choice.pick.number <= options.count else { return nil }
+        return choice
+    }
 
     @ViewBuilder private var rows: some View {
         switch asked {
@@ -173,12 +185,14 @@ struct PanelAnswers: View {
     }
 
     @ViewBuilder private func answerLabel(key: String?, label: String, tick: Bool? = nil,
-                                          out: Bool = false, picked: Bool = false) -> some View {
+                                          out: Bool = false, picked: Bool = false, chosen: Bool = false) -> some View {
         switch surface {
         case .card:
+            let solid = chosen && choice?.typed == true
+            let ground = solid ? ink.taskmasterPick : chosen ? ink.hoodOn.opacity(0.42) : ink.blockedText.opacity(0.14)
             HStack(alignment: .firstTextBaseline, spacing: px(7)) {
-                if let key { Text(key).foregroundStyle(ink.blockedText) }
-                Text(label).foregroundStyle(ink.fg).panelLineLimit(1)
+                if let key { Text(key).foregroundStyle(solid ? ink.taskmasterPickInk : chosen ? ink.fg : ink.blockedText) }
+                Text(label).foregroundStyle(solid ? ink.taskmasterPickInk : ink.fg).panelLineLimit(1)
                 Spacer(minLength: 0)
                 if let tick {
                     Image(systemName: tick ? "checkmark.square.fill" : "square").foregroundStyle(ink.blockedText)
@@ -188,7 +202,13 @@ struct PanelAnswers: View {
             .panelFont(11.5, .medium)
             .padding(.horizontal, px(9))
             .frame(minHeight: 44)
-            .background(ink.blockedText.opacity(0.14), in: .rect(cornerRadius: px(6)))
+            .background(ground, in: .rect(cornerRadius: px(6)))
+            .overlay {
+                RoundedRectangle(cornerRadius: px(6))
+                    .strokeBorder(ink.hoodOn.opacity(chosen && !solid ? 1 : 0), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+            .animation(still ? nil : .easeOut(duration: 0.16), value: chosen)
             .contentShape(.rect)
         case .tray:
             HStack(spacing: 12) {
@@ -234,20 +254,29 @@ struct PanelAnswers: View {
                         _ action: @escaping () -> Void) -> some View {
         let picked = spent && mark?.picked == id
         let out = pending?.picked == id
+        let chosen = choice.map { String($0.pick.number) == id } ?? false
+        let typed = choice?.typed == true
+        let seated = chosen && choice == taskmaster?.choice && !still
+        let ringing = chosen && pulse?.ringing == true && choice == pulse?.taskmaster.choice
         return Button {
-            guard surface == .tray || cardSettled() else { return }
+            guard !typed, surface == .tray || cardSettled() else { return }
             action()
         } label: {
-            answerLabel(key: key, label: label, out: out, picked: picked)
+            answerLabel(key: key, label: label, out: out, picked: picked, chosen: chosen)
         }
         .buttonStyle(.plain)
-        .disabled(spent || !ready || pending != nil)
-        .opacity((spent || !ready) && !picked ? 0.5 : 1)
+        // A disabled plain button dims its label. A typed answer has its own ink, and takes the tap without an action:
+        // let through, it would open the card's tray.
+        .disabled(!typed && (spent || !ready || pending != nil))
+        .opacity(typed ? (chosen ? 1 : 0.5) : (spent || !ready) && !picked ? 0.5 : 1)
+        .animation(still ? nil : .easeOut(duration: 0.24), value: typed && !chosen)
+        .modifier(TaskmasterSwell(start: ringing ? pulse?.start : nil, green: ink.hoodOn))
+        .taskmasterAnswer(seated)
         .overlay(alignment: .top) { if divided { rule } }
-        .accessibilityLabel(label)
+        .accessibilityLabel(chosen ? "\(label), the taskmaster's choice" : label)
         .accessibilityValue(out ? "Sending" : picked ? "Sent" : "")
         .accessibilityIdentifier(surface == .card ? "panel.answer" : "tray.answer")
-        .accessibilityHidden(answersHidden)
+        .accessibilityHidden(answersHidden || typed)
     }
 
     private func tick(_ number: Int, label: String, spent: Bool, divided: Bool) -> some View {
@@ -265,6 +294,43 @@ struct PanelAnswers: View {
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(surface == .card ? "panel.tick" : "tray.tick")
         .accessibilityHidden(answersHidden)
+    }
+}
+
+/// The row grows for 45% of the swell and settles for the rest. The ring runs on after it.
+private struct TaskmasterSwell: ViewModifier {
+    let start: ContinuousClock.Instant?
+    let green: Color
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(paused: start == nil)) { _ in
+            let elapsed = start?.duration(to: .now) ?? TaskmasterPulse.duration
+            let progress = min(1, elapsed / TaskmasterPulse.duration)
+            let remaining = (1 - progress) * (1 - progress)
+            let spread = CGFloat(10 * (1 - remaining))
+            content
+                .overlay {
+                    if start != nil {
+                        RoundedRectangle(cornerRadius: px(6) + spread)
+                            .strokeBorder(green.opacity(0.9 * remaining), lineWidth: spread)
+                            .padding(-spread)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .scaleEffect(scale(at: elapsed))
+        }
+    }
+
+    private func scale(at elapsed: Duration) -> CGFloat {
+        let time = min(1, elapsed / Duration.milliseconds(360))
+        if time < 0.45 {
+            let remaining = 1 - time / 0.45
+            return 1.035 - 0.035 * CGFloat(remaining * remaining)
+        }
+        // Slip just under the resting size before settling.
+        let t = (1 - time) / 0.55
+        return 1 + 0.035 * CGFloat(t * t * (2 * t - 1))
     }
 }
 

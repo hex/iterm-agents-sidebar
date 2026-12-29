@@ -1249,6 +1249,33 @@
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lit-ink) 45%, transparent);
   }
   li.line.card > .answers > .answer.recommended .answer-n { color: var(--rec-ink); }
+  /* The option the taskmaster chose, lit as if hovered until its key goes in,
+     then solid with a swell and a ring while the others fade as after a
+     click. Its words keep their weight, so none is cut. */
+  li.line.card > .answers > button.answer.choosing:not(:disabled) {
+    background: color-mix(in srgb, var(--hood-on) 42%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--hood-on);
+  }
+  li.line.card > .answers > .answer.choosing .answer-n { color: var(--fg); }
+  li.line.card > .answers > .answer.chosen {
+    position: relative; background: var(--tm-on-bg); box-shadow: none; color: var(--tm-on-ink); font-weight: 500;
+  }
+  li.line.card > .answers > .answer.chosen .answer-n { color: var(--tm-on-ink); }
+  @media (prefers-reduced-motion: no-preference) {
+    li.line.card > .answers:has(> :is(.choosing, .chosen)) > .answer {
+      transition: background-color .16s ease-out, box-shadow .16s ease-out, color .12s, opacity .24s ease-out;
+    }
+    li.line.card > .answers > .answer.chosen { animation: chosen-swell .36s cubic-bezier(.34,1.35,.5,1); }
+    li.line.card > .answers > .answer.chosen::after {
+      content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+      animation: chosen-ring .55s ease-out;
+    }
+  }
+  @keyframes chosen-swell { 45% { transform: scale(1.035); } }
+  @keyframes chosen-ring {
+    from { opacity: .9; box-shadow: 0 0 0 0 var(--hood-on); }
+    to { opacity: 0; box-shadow: 0 0 0 10px var(--hood-on); }
+  }
   /* A pick-any option: a box before its number, filled once ticked. */
   li.line.card > .answers > .answer.tick::before {
     content: ""; flex: none; align-self: center; width: 9px; height: 9px; border-radius: 3px;
@@ -3575,6 +3602,11 @@ function taskCardRecency(row, now = Date.now() / 1000) {
   return `Updated ${age} ago`;
 }
 
+// The name of the folder a row's session stands in, "" while its path is unread.
+function folderName(row) {
+  return row.path?.split("/").filter(Boolean).at(-1) ?? "";
+}
+
 // Built before reconciliation, so these nodes survive the next frame in the
 // same way as the name-first stack. Children and compact faces never enter here.
 // `serene`: a Serenity card, which has no clock, and whose words under the bar
@@ -3597,7 +3629,7 @@ function taskCard(button, row, serene) {
   // its folder when that is another word. Over the name itself it keeps only
   // a folder that differs, so the name never shows twice; empty, it keeps
   // its height.
-  const dir = row.path?.split("/").filter(Boolean).at(-1) || "";
+  const dir = folderName(row);
   const other = dir !== row.label ? dir : "";
   const named = title !== row.label;
   const folder = el("card-folder");
@@ -3606,7 +3638,7 @@ function taskCard(button, row, serene) {
   if (named) folder.classList.add("named");
   if (said.textContent || fork) folder.append(metaIcon(fork ? "fork" : "folder"));
   if (said.textContent) folder.append(said);
-  folder.title = [row.path, row.label].filter(Boolean).join("\n");
+  folder.title = [...new Set([row.path, row.label])].filter(Boolean).join("\n");
   if (fork) { folder.classList.add("fork"); folder.title = `${fork.title}\n${folder.title}`; }
   identity.append(folder);
   const tag = run.querySelector(".ptag");
@@ -5181,6 +5213,38 @@ function listHoldsBack() {
   return true;
 }
 
+// The taskmaster's choice as last drawn, and how long the ring runs that ends
+// it (chosen-ring). The question closes a moment after its key is in, so the
+// frames that follow wait for the ring.
+let choiceDrawn = null;
+const RING_MS = 550;
+const choiceIs = (one, other) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+const cardDraws = choice => [...document.querySelectorAll("#groups .answers:has(> :is(.choosing, .chosen))")]
+  .some(({_row: row}) => row?.session_id === choice.session && row.question.id === choice.question);
+function choicePainted(snapshot) {
+  const choice = snapshot.taskmaster?.choice;
+  if (choiceIs(choice, choiceDrawn)) return;
+  choiceDrawn = choice ?? null;
+  if (MOTION.matches && choice?.typed && cardDraws(choice)) {
+    listHoldUntil = Math.max(listHoldUntil, performance.now() + RING_MS);
+  }
+}
+
+// While the list holds still, the choice shows on the cards as they are drawn:
+// it moves none of them. An option whose key is in stays lit until the list
+// is painted again, since its question is about to close.
+function paintChoice(snapshot) {
+  const {on, choice} = snapshot.taskmaster ?? {};
+  if (choiceIs(choice, choiceDrawn) || (!choice && choiceDrawn.typed)) return;
+  for (const answers of document.querySelectorAll("#groups .answers:not(:has(> .chosen))")) {
+    if (answers._row) morph(answers, optionRows(answers._row, compact));
+  }
+  // As it comes or goes, the figure changes the room over the first card.
+  if (on && !watcher.hidden) placeWatcher();
+  // A choice on a question no card draws yet shows, and rings, with the next paint.
+  if (!choice || cardDraws(choice)) choicePainted(snapshot);
+}
+
 // Once the list settles, a resting pointer holds only the same question,
 // the card's own or at compact width a teammate's. Answered anywhere or
 // replaced by another, there is nothing left to aim at.
@@ -5278,6 +5342,16 @@ let refusedFrame = null;
 function frameIsStale(frame) {
   return !!dropped && performance.now() - droppedAt < STALE_FRAME_MS
     && JSON.stringify(frame.hand_order || []) !== JSON.stringify(dropped);
+}
+
+// A group's rows as its cards hold them: each a lead row and the teammates under it.
+function cardsOf(rows) {
+  const cards = [];
+  for (const row of rows) {
+    if (row.depth && cards.length) cards.at(-1).push(row);
+    else cards.push([row]);
+  }
+  return cards;
 }
 
 // The daemon's _blocks: a row starts a block unless it is a teammate or a
@@ -6191,6 +6265,7 @@ function render(snapshot, arrived = false, now = false) {
   if (!now && holdsBack(snapshot)) {
     heldFrame = snapshot;
     heldArrived = heldArrived || arrived;
+    paintChoice(snapshot);
     return;
   }
   arrived = arrived || heldArrived;
@@ -6231,6 +6306,7 @@ function paintAll(snapshot) {
   fitMeta();
   paintStems();
   placeWatcher();
+  choicePainted(snapshot);
   paintVersion();
   paintRepository();
   paintOffers(snapshot);
@@ -6394,6 +6470,13 @@ function answerParts(mark, label) {
           Object.assign(document.createElement("span"), {className: "answer-label", textContent: label})];
 }
 
+// The taskmaster's choice on the question a card shows, or null. A set carries
+// that of its first question.
+function choiceFor(row, asked) {
+  const choice = LATEST.taskmaster?.choice;
+  return choice?.session === row.session_id && choice.question === row.question.id && !asked.step ? choice : null;
+}
+
 // A button per option under a question card; a click types that option's
 // number, and the daemon types it only onto the question it was drawn for.
 // A multi-select question takes ticks (tickRows) where the daemon knows its
@@ -6406,15 +6489,17 @@ function answerRows(row) {
   const spent = row.question.set ? asked.spent
                                  : picked && picked.question === asked.question;
   const posting = answering.has(row.session_id);
+  const choice = choiceFor(row, asked);
   asked.options.forEach((label, i) => {
     const option = document.createElement(asked.multi ? "div" : "button");
     // Claude Code marks the option it suggests by ending its label so.
-    option.className = "answer" + (/\(recommended\)\s*$/i.test(label) ? " recommended" : "");
+    option.className = "answer" + (/\(recommended\)\s*$/i.test(label) ? " recommended" : "")
+                     + (choice?.pick !== i + 1 ? "" : choice.typed ? " picked chosen" : " choosing");
     option.title = asked.multi ? `${label} (several can be picked: answer in the terminal)` : label;
     option.append(...answerParts(String(i + 1), label));
     if (!asked.multi) {
       option.type = "button";
-      option.disabled = !!spent || posting;
+      option.disabled = !!spent || posting || !!choice?.typed;
       if (spent && picked.pick === i + 1) option.classList.add("picked");
       on(option, "click", (event, self) => {
         if (!cardSettled(self)) return;
@@ -8653,25 +8738,39 @@ function decisionLine(decision, el) {
   return [line, more];
 }
 
+// What the panel can answer a waiting row with: its question's options, a
+// gate's Yes and No, or nothing.
+function answersOffered(row) {
+  if (row.remote_refusal) return null;
+  if (row.question?.options?.length && PICKED_ON_CARD.includes(row.provider || "claude")) return "options";
+  return row.question?.tool && row.question.id && GATE_YES_KEY[row.provider || "claude"] ? "gate" : null;
+}
+
+// The options of a question as a card shows them, with the row they answer.
+function optionRows(row, shortCards) {
+  const answers = answerRows(row);
+  // At compact width the green already says it; the title keeps the words.
+  if (shortCards) {
+    for (const label of answers.querySelectorAll(".answer.recommended .answer-label")) {
+      label.textContent = label.textContent.replace(/\s*\(recommended\)\s*$/i, "");
+    }
+  }
+  answers._row = row;
+  return answers;
+}
+
 // Under a waiting card, the buttons that answer the gate of `row`: the card's
 // own session, or at compact width a waiting teammate, so a click answers
 // whichever of them asked.
 function offerAnswers(li, row, shortCards) {
+  const offered = answersOffered(row);
+  if (offered) li.classList.add("asking");
   if (row.remote_refusal) {
     const refused = remoteRefusalLine(row);
     if (refused) li.append(refused);
-  } else if (row.question?.options?.length && PICKED_ON_CARD.includes(row.provider || "claude")) {
-    li.classList.add("asking");
-    const answers = answerRows(row);
-    // At compact width the green already says it; the title keeps the words.
-    if (shortCards) {
-      for (const label of answers.querySelectorAll(".answer.recommended .answer-label")) {
-        label.textContent = label.textContent.replace(/\s*\(recommended\)\s*$/i, "");
-      }
-    }
-    li.append(answers);
-  } else if (row.question?.tool && row.question.id && GATE_YES_KEY[row.provider || "claude"]) {
-    li.classList.add("asking");
+  } else if (offered === "options") {
+    li.append(optionRows(row, shortCards));
+  } else if (offered === "gate") {
     li.append(gateRows(row));
   }
 }
@@ -9041,11 +9140,13 @@ function listen(el, type) {
 const resuming = new WeakSet();
 
 // ------------------------------------------------- the taskmaster on the list
-// While it is on, the taskmaster sits on the list: on the card it decides for,
-// else on the first that asks you something, else on the first of all. It
+// While it is on, the taskmaster sits on the list: on the option it chose, else
+// on the card it decides for, else on the first that asks you something, else on the first of all. A
+// teammate's question counts on its lead's card. It
 // turns its face to the pointer while that moves over the panel, and down to
 // its card otherwise. Every few seconds it blinks, and while it decides the
-// footer's light runs along its visor. Reduce motion keeps it still.
+// footer's light runs along its visor. Reduce motion keeps it still, and on
+// the edge of a card.
 const watcher = Object.assign(document.createElement("div"), {id: "tm-watch", hidden: true});
 watcher.dataset[OWNER] = "watch";
 watcher.setAttribute("aria-hidden", "true");
@@ -9076,10 +9177,14 @@ function watcherFigure() {
 }
 
 function placeWatcher() {
-  const {on, deciding} = LATEST.taskmaster ?? {};
+  const {on, deciding, choice} = LATEST.taskmaster ?? {};
   const cards = on ? [...document.querySelectorAll("#groups li.line.card")].filter(li => li.querySelector(":scope > button.row.agent")) : [];
-  const at = cards.find(li => li.dataset.key === deciding)
-    ?? cards.find(li => li.classList.contains("asking") && !cardRow(li).taskmaster_left) ?? cards[0];
+  // From the frame: a card's lines are not all rows, and a Serenity card leaves a teammate out.
+  const held = new Map(LATEST.groups.flatMap(group => cardsOf(group.rows)).map(rows => [rows[0].session_id, rows]));
+  const rowsOn = li => held.get(li.dataset.key) ?? [];
+  const asks = row => IS_EXCEPTION(row.state) && answersOffered(row);
+  const at = cards.find(li => rowsOn(li).some(row => row.session_id === (choice?.session ?? deciding)))
+    ?? cards.find(li => !rowsOn(li)[0]?.taskmaster_left && rowsOn(li).some(asks)) ?? cards[0];
   watcher.hidden = !at;
   watcher.classList.toggle("deciding", Boolean(deciding));
   if (!at) { watcherTop = null; return; }
@@ -9091,7 +9196,9 @@ function placeWatcher() {
   const missing = Math.max(0, WATCHER_RISE - (cards[0].offsetTop - groups.offsetTop - height));
   if (missing !== height) watcher.style.height = missing + "px";
   const figure = watcher.firstChild;
-  const top = at.offsetTop - watcher.offsetTop - WATCHER_RISE;
+  const option = MOTION.matches && at.querySelector(":scope > .answers > :is(.choosing, .chosen)");
+  const edge = option ? at.offsetTop + at.clientTop + option.offsetTop : at.offsetTop;
+  const top = edge - watcher.offsetTop - WATCHER_RISE;
   if (top === watcherTop) return;
   figure.style.top = top + "px";
   if (watcherTop === null) faceWatcher(null);
@@ -9181,14 +9288,9 @@ function findCards(snapshot, text, state) {
   const counts = {all: 0, blocked: 0, working: 0, idle: 0, exited: 0};
   const groups = [];
   for (const group of snapshot.groups) {
-    const cards = [];
-    for (const row of group.rows) {
-      if (row.depth && cards.length) cards.at(-1).push(row);
-      else cards.push([row]);
-    }
     const agents = group.name === "AGENTS";
-    const kept = cards.filter(card => {
-      const said = card.flatMap(row => [row.label, row.title, row.path, row.branch, row.model, row.task?.title])
+    const kept = cardsOf(group.rows).filter(card => {
+      const said = card.flatMap(row => [row.label, row.title, folderName(row), row.branch, row.model, row.task?.title])
                        .filter(Boolean).join("\n").toLowerCase();
       if (!words.every(word => said.includes(word))) return false;
       const bucket = agents ? cardBucket(card) : null;
@@ -9313,12 +9415,10 @@ function subagentTitle(sub) {
 // Listeners no card holds never reach the frame.
 function cardPorts(rows) {
   const cards = new Map();
-  let lead = null;
-  for (const row of rows) {
-    if (!row.depth || !lead) lead = row;
-    if (row.ports?.length) cards.set(lead.session_id, [...(cards.get(lead.session_id) || []), ...row.ports]);
+  for (const card of cardsOf(rows)) {
+    const listed = card.flatMap(row => row.ports ?? []).sort((a, b) => a.port - b.port || a.pid - b.pid);
+    if (listed.length) cards.set(card[0].session_id, listed);
   }
-  for (const listed of cards.values()) listed.sort((a, b) => a.port - b.port || a.pid - b.pid);
   return cards;
 }
 // The popover open under a card's chip, "ports" for its listeners or "disk"
@@ -9785,7 +9885,7 @@ function buildGroups(snapshot) {
       const run = Object.assign(document.createElement("span"), {className: "run"});
       run.append(row.label);
       run.dataset.name = row.label;
-      label.title = row.path ? `${row.label}\n${row.path}` : row.label;
+      label.title = [...new Set([row.label, row.path])].filter(Boolean).join("\n");
       label.append(run);
       const twin = twins.get(row.session_id);
       const remote = row.remote === "on";

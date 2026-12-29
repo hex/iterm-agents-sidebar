@@ -51,6 +51,7 @@ class Node {
   buttons() { return [...(this.tag === "button" ? [this.text()] : []), ...this.children.flatMap(c => c.buttons())]; }
 }
 const document = {createElement: tag => new Node(tag)};
+const LATEST = {groups: []};
 """
 
 
@@ -59,7 +60,8 @@ def under_card(row):
     page = PAGE.read_text(encoding="utf-8")
     names = re.findall(r"^const (?:pickedAnswers|answering|PICKED_ON_CARD|TICKED_ON_CARD|GATE_YES_KEY) = .*;$", page, re.M)
     script = "\n".join([DOM, *names, *(function(page, name) for name in (
-        "statusLine", "remoteRefusalLine", "cardQuestion", "answerParts", "on", "answerRows", "offerAnswers")),
+        "statusLine", "remoteRefusalLine", "cardQuestion", "answerParts", "on", "choiceFor", "answerRows", "optionRows", "answersOffered",
+        "offerAnswers")),
         f"const li = new Node('li'); offerAnswers(li, {json.dumps(row)}, false);",
         "console.log(JSON.stringify({asking: li.classes.includes('asking'), text: li.text(), buttons: li.buttons()}));"])
     return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)

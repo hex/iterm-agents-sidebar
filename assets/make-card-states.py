@@ -32,8 +32,8 @@ def progress(x, top, done, words):
 
 
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
-  f'aria-label="Five cards, Card anatomy Task first and Provider badge Group by provider, each naming its session on the first line over a task title '
-  f'and wearing its agent\'s mark on the model: one amber with a Waiting for you pill, its question and a button per answer, '
+  f'aria-label="Five cards, Card anatomy Task first and Provider badge Group by provider, three naming their session on the first line over a task title and two with the name as the title, '
+  f'each wearing its agent\'s mark on the model: one amber with a Waiting for you pill, its question and a button per answer, '
   f'one at work with a Working pill, its task as the title, how long since it reported and a bar with the percent, '
   f'one grey with an Idle pill, one washed green with a Done badge and a full bar, and one at work for 25 minutes with a warm Long pill">')
 A('  <title>What a card says</title>')

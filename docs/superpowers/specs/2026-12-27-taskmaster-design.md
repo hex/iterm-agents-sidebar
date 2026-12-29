@@ -1,7 +1,7 @@
 # Taskmaster: a waiting question gets the recommended answer while the owner is away
 
 Status: approved by the owner 2026-12-27. Instant, with the owner at the Mac too, and the
-extra prompt ruled 2026-12-28.
+extra prompt ruled 2026-12-28. Questions asked together ruled 2026-12-29.
 
 ## What it does
 
@@ -60,19 +60,23 @@ All of these hold:
    sessions in one folder share it.
 2. The session is a Claude Code session on this Mac, and its card can answer the
    question today. Codex and omp wait, and so does a subagent's question.
-3. The agent asks one question, a pick-one with one option marked recommended.
-   Several questions asked together stay with the owner (ruled 2026-12-27): they
-   may have answered some in the terminal, no event says which, and the keys would
-   take those answers back.
+3. Each question the agent asks is a pick-one with one option marked recommended.
+   Several asked together get all their answers or none, under
+   [two conditions more](#questions-asked-together).
 4. The question has stood for the wait set in Settings, and the Mac is locked or has had no
    input for two minutes. Phone notifications use the same rule. At the setting
    Instant neither holds: the question is taken up as soon as it is asked, with the
    owner at the Mac too (ruled 2026-12-28).
 5. The session has had fewer than three taskmaster answers in a row. An answer
-   or a prompt from the owner starts the count again.
+   or a prompt from the owner starts the count again. Questions asked together count
+   as one answer (ruled 2026-12-29).
 6. None of it is owner-only.
 7. The model is at least as sure as set in Settings, and does not ask to leave
    the question to the owner.
+
+A question left to an owner who is away reaches the phone once more, with the reason, in
+place of the notification that came when it was asked (ruled 2026-12-29). None comes for
+a question the owner's own switches leave, nor once a key went in, which may still land.
 
 Right before the key, the panel reads again whether the taskmaster is on, the folder
 is not left to the owner, the owner is still away unless the wait is Instant, 5 holds and no other prompt, such as
@@ -82,6 +86,30 @@ the conversation shows that the question got the option the panel picked: a ques
 closes also when the owner picks another, dismisses it or ends the session. A prompt box
 that holds unsent text, or that the panel cannot read, leaves the question to the
 owner.
+
+## Questions asked together
+
+Ruled 2026-12-29, in place of the ruling of 2026-12-27 that they stay with the owner. The
+reason for that one was that the owner may have answered some in the terminal: no event
+says which, and the keys start at the first, so they took back the owner's own pick in 4 of 6
+probes. Two conditions answer it, and what cannot be read counts as not met:
+
+1. **Nobody has used the session's terminal since the questions came.** macOS keeps when a
+   terminal was last read. Every key moves that time, from the Mac, a phone's terminal, ssh or the
+   card, and it outlives the client that sent the key and a restart of the panel. In a
+   real session a set left alone had no read in 11 minutes, and a pick from a client that then left
+   stayed on record. Looking counts as using: a pane that gains or loses focus reads too.
+2. **Remote Control is off in the session.** Whether an answer from the Claude app shows in the
+   terminal is not measured.
+
+The model judges each question alone, and the least sure one decides. The keys go in as one
+walk, half a second for four questions. A pick by the owner in that moment is not
+seen; the answers in the conversation then differ, they do not count as the taskmaster's, and
+the agent hears that the panel cannot tell who gave them.
+
+The owner ruled this with the replay's numbers at hand. At 80%, with the words of today's
+checks, the taskmaster settles 12 of 59 sets, 10 of them as the owner did, and 29 of 96 lone
+questions, 28 as the owner did.
 
 ## What stays with the owner
 
@@ -149,10 +177,10 @@ since a snapshot cannot take that back.
 The plugin's `PostToolUse` hook can already add a note beside a tool's result.
 Beside a question the taskmaster answered, it adds:
 
-> The panel's taskmaster gave this answer, not the owner: the recommended option,
-> 86% sure. The owner lets it decide what can be undone and merges into the local
-> main branch. It is not the owner's word for a push, a release, a deletion,
-> spending, credentials or a message.
+> The panel's taskmaster gave this answer to “Which icon?”, not the owner: the
+> recommended option, 86% sure. The owner lets it decide what can be undone and
+> merges into the local main branch. It is not the owner's word for a push, a
+> release, a deletion, spending, credentials or a message.
 
 The answer itself looks like any answer from the card. When the hook finds the
 answer but cannot tell who gave it, it says that instead of staying silent.
@@ -232,7 +260,7 @@ A right-click opens what it did in the last 7 days (ruled 2026-12-28, version D 
 its round): a drawer like Settings, a card a project folder, a line a decision
 with its outcome and time. A click on a line opens the question whole, the model's
 reason and, while the conversation is open in a pane, the same Go back as on the
-card. Only this Mac's panel can read it, as with the settings.
+card. A paired phone can read it too, as with the settings.
 
 When on, the same figure sits on the list (ruled 2026-12-28, the first look of its
 round with the moves of the fourth): on the card it decides for, else on the first
@@ -277,12 +305,13 @@ lit middle of the visor: a rect at 9.3 10, 5.4 by 3.3, corners 1.65
 | Model | Opus; Fable, Sonnet and Haiku to pick from |
 | How sure it must be | 80%, from 60% to 95% in steps of 5 |
 | How long a question waits first | 10 minutes; Instant, 5, 15 and 30 minutes, 1 and 2 hours to pick from |
+| Extra prompt | empty, up to 2,000 characters |
 
-Both are a slider with every stop named under it (ruled 2026-12-28, version F of its
+Sureness and wait are sliders with every stop named under them (ruled 2026-12-28, version F of its
 round). The other sliders in Settings name their two ends (version E).
 
-Model, sureness and wait are settings by the owner's ruling (2026-12-27). Only this
-Mac changes them, as with mobile access. One replay covers waits of over 10
+Model, sureness and wait are settings by the owner's ruling (2026-12-27). This Mac
+and a paired phone can change them. One replay covers waits of over 10
 minutes, a second one waits of 5 to 10. None covers Instant, so how often it is right
 there is not known. The three in a row and the 50 snapshots are fixed.
 
@@ -291,8 +320,6 @@ there is not known. The three in a row and the 50 snapshots are fixed.
 - Carrying on until everything is done. That takes a judge of finished turns,
   and the replay says nothing about one. It needs a trial of its own.
 - Free-text answers, pick-any questions, Codex and omp.
-- Several questions asked together. Their answers need the panel to know that the
-  owner has not begun them, from a phone's terminal and after a restart too.
 
 ## Checks before it ships
 

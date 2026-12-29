@@ -72,10 +72,10 @@ struct PanelTaskmasterFactsTests {
                  provider: nil, question: asks ? .gate(tool: "Bash", summary: nil, id: "t") : nil, leftToOwner: left)
     }
 
-    private func seat(_ rows: [PanelRow], on: Bool = true, deciding: String? = nil) -> String? {
+    private func seat(_ rows: [PanelRow], on: Bool = true, deciding: String? = nil, choice: PanelTaskmaster.Choice? = nil) -> String? {
         let frame = PanelFrame(groups: [PanelGroup(name: "AGENTS", rows: rows),
                                         PanelGroup(name: "SESSIONS", rows: [row("shell", nil)])],
-                               taskmaster: PanelTaskmaster(on: on, wait: 10, deciding: deciding))
+                               taskmaster: PanelTaskmaster(on: on, wait: 10, deciding: deciding, choice: choice))
         return PanelBuckets(frame, now: 0).taskmasterSeat(frame.taskmaster)
     }
 
@@ -91,6 +91,19 @@ struct PanelTaskmasterFactsTests {
         // A teammate's question is on its lead's card.
         #expect(seat([row("first", .working), row("lead", .working), row("mate", .blocked, asks: true, depth: 1)]) == "lead")
         #expect(seat([row("first", .working), row("lead", .working), row("mate", .working, depth: 1)], deciding: "mate") == "lead")
+    }
+
+    @Test func theFigureSitsOnTheCardHoldingTheChoiceAheadOfTheFirstQuestion() throws {
+        func second(depth: Int) -> PanelRow {
+            PanelRow(sessionID: "second", depth: depth, label: "second", state: .blocked, task: nil, model: nil,
+                     context: nil, branch: nil, provider: "claude",
+                     question: .choice(question: "Which?", options: ["One", "Two"], more: 0, id: "q"))
+        }
+        let first = row("first", .blocked, asks: true)
+        let option = try #require(PanelOption(1))
+        let choice = PanelTaskmaster.Choice(session: "second", question: "q", pick: option, typed: false)
+        #expect(seat([first, second(depth: 0)], choice: choice) == "second")
+        #expect(seat([first, row("lead", .working), second(depth: 1)], choice: choice) == "lead")
     }
 
     @Test func aCardOffersToKeepItsQuestionsWhileThatChangesSomething() {

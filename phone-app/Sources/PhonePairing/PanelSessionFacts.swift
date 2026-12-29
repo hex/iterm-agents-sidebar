@@ -85,6 +85,9 @@ public struct PanelDetail: Equatable, Sendable {
 }
 
 extension PanelRow {
+    /// The name of the folder its session stands in, nil while the Mac has not read the path.
+    var folderName: String? { path?.split(separator: "/").last.map(String.init) }
+
     /// What the Details page lists, a fact the Mac does not have taking no line.
     public func details(now: Double) -> [PanelDetail] {
         var lines: [PanelDetail] = []
@@ -107,6 +110,7 @@ extension PanelRow {
             return "\(PanelWords.whole(hit.rounded()))%\(holds)"
         })
         if facts.beyond200k { add("Conversation", "Past 200k tokens") }
+        add("Folder", path)
         add("Branch", branch)
         add("Tab title", title)
         return lines

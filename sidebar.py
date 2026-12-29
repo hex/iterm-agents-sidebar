@@ -750,7 +750,7 @@ def answer_keys(text, standing, answered, provider=None):
     return None if isinstance(keys, AnswerRefused) else keys
 
 
-def answer_click(text, standing, answered, provider=None):
+def answer_click(text, standing, answered, provider=None, *, hand=None):
     """A click on a card's answer button -> the keys to type, or AnswerRefused saying why none are.
 
     The page sends the option's number and the question it drew the button
@@ -764,6 +764,8 @@ def answer_click(text, standing, answered, provider=None):
     card's question; elsewhere the card's next click answers the question
     after it. A pick-one question takes the keys `option_keys` gives; a
     multi-select question takes its ticks as a list, typed by `ticked_keys`.
+    Only the taskmaster's Hand may submit all picks together, starting
+    before the card has answered any step and ending with Submit.
 
     The keys come back as a list, each typed as its own write, led by the
     arrows that take the pane to the question the click was meant for. A
@@ -781,13 +783,17 @@ def answer_click(text, standing, answered, provider=None):
         return MALFORMED_ANSWER
     if not isinstance(standing, dict):
         return NO_QUESTION
+    walk = "picks" in request
+    if walk and (not isinstance(hand, taskmaster_duty.Hand) or provider not in (None, "claude")
+                 or set(request) != {"picks", "question"} or not standing.get("set")):
+        return MALFORMED_ANSWER
     if "gate" in request:
         if "tool" not in standing:
             return AnswerRefused("no_gate", "no permission prompt is waiting")
         key = gate_keys(request, standing, answered, provider)
         return key if isinstance(key, AnswerRefused) else [key]
     try:
-        pick, meant = request["pick"], request["question"]
+        pick, meant = request["picks" if walk else "pick"], request["question"]
     except KeyError:
         return MALFORMED_ANSWER
     if "options" not in standing:
@@ -796,6 +802,17 @@ def answer_click(text, standing, answered, provider=None):
         return AnswerRefused("replaced", "another question stands now")
     questions = standing.get("set") or [standing]
     typed = _typed(standing, answered)
+    if walk:
+        if typed:
+            return ANSWERED_FROM_CARD
+        if (not isinstance(pick, list) or len(pick) != len(questions) or len(questions) < 2
+                or any(one.get("multi") or type(number) is not int or not 1 <= number <= len(one["options"])
+                       for one, number in zip(questions, pick))):
+            return AnswerRefused("not_an_option", "not one of the question's options")
+        keys = at_step(questions, 0)
+        for one, number in zip(questions, pick):
+            keys.extend(option_keys(one, number))
+        return keys + ["1"]
     if typed > len(questions) or (typed == len(questions) and "set" not in standing):
         return ANSWERED_FROM_CARD
     expected = typed if typed < len(questions) else "submit"
@@ -1693,6 +1710,8 @@ def snapshot(sessions, order="terminal", group_by_provider=False, now=None, hand
             "label": label,
             "position": position(session, panes_in_tab, many_windows),
         }
+        if resolved:
+            row["path"] = tilde_path(resolved)
         # jobName is honest for a plain shell -- nvim really is what that
         # terminal is doing. For an agent it names the foreground MCP child, so
         # showing it would imply something false. An idle shell has no
@@ -6302,7 +6321,8 @@ class Bridge:
             record=NOTIFIER_APP.parent / "taskmaster.jsonl", hook_state=HOOK_STATE_DIR, links_root=self.links.root,
             settings=load_settings, away=lambda: self.mac_presence.away(),
             standing=lambda pane: standing_question(find_row(self.latest, pane)), act=self.act,
-            changed=lambda: asyncio.ensure_future(self.rebuild_or_report()), log=self.log)
+            changed=lambda: asyncio.ensure_future(self.rebuild_or_report()),
+            show=lambda said: self._set_on_frame(taskmaster=said), log=self.log)
         #: Session -> time Ctrl+S went out, at the hook's turn_started resolution.
         self.stashed = {}
         #: session id -> the lock that its card's answers, prompts, keys sent and phone photos take, so they type one at a
@@ -6367,15 +6387,19 @@ class Bridge:
 
     def _phone_changed(self):
         """The gateway's presence connected, spoke or ended, so the Settings row's phone access may have
-        changed: the frame says so at once, with a number only. Between rebuilds that frame is latest, which
+        changed: the frame says so at once, with a number only."""
+        self.phone_rev += 1
+        self._set_on_frame(phone_rev=self.phone_rev)
+
+    def _set_on_frame(self, **fields):
+        """Put `fields` on the frame and push it without a rebuild. Between rebuilds that frame is latest, which
         holds what was set on it since the last one; during a rebuild it is the last complete frame, since
         latest then holds a half-built list. Not before the first rebuild lands, whose empty list would pass
         for an answer."""
-        self.phone_rev += 1
-        self.latest["phone_rev"] = self.phone_rev
+        self.latest.update(fields)
         if self._complete is None:
             return
-        self._complete = dict(self.latest) if not self._frame_under_way else {**self._complete, "phone_rev": self.phone_rev}
+        self._complete = dict(self.latest) if not self._frame_under_way else {**self._complete, **fields}
         self._push_frame()
 
     async def invoke_function(self, name, args):
@@ -6609,6 +6633,7 @@ class Bridge:
                         # that terminal's foreground runs when it is not the
                         # agent: text typed into the pane would go there.
                         "agent_pid": pid,
+                        "agent_tty": resources[pid][3] if pid in resources else None,
                         "tty": tty or None,
                         # The pane's id on this Mac's default tmux server, which a phone's terminal attaches to;
                         # None for a pane of another server, whose number names another pane there.
@@ -6905,6 +6930,7 @@ class Bridge:
         if self.unseen.front is not None:
             rows = [dict(row, unseen=True) if row["session_id"] == self.unseen.front else row for row in rows]
         app.push.update(rows, conversations, settings)
+        app.push.explain(self.duty.left(settings))
         if (app.phone_proxy and app.push.due(time.monotonic())
                 and (self.presence_read is None or self.presence_read.done())):
             self.presence_read = asyncio.create_task(self.check_away())
@@ -6913,6 +6939,8 @@ class Bridge:
         reading = await asyncio.to_thread(self.mac_presence.reading)
         if reading is None:
             return
+        # The owner can take a question from the taskmaster while the reading is under way.
+        self.server.sidebar.push.explain(self.duty.left(await asyncio.to_thread(load_settings)))
         for notice in self.server.sidebar.push.start(reading.away, time.monotonic(), last_input=reading.last_input):
             if notice.finished_at is not None and notice.session_id == self.unseen.front:
                 self.unseen.sids.add(notice.session_id)
@@ -8394,7 +8422,7 @@ class Bridge:
                 self.log("answer refused", session_id[:8], refusal.code)
                 return refusal
             text = click.text()
-        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"))
+        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"), hand=hand)
         # Asked before the click is remembered: a key a remote pane may not
         # take now leaves the question open to the next click.
         if isinstance(keys, AnswerRefused):
@@ -8410,22 +8438,33 @@ class Bridge:
         # Remembered before the typing, as `resume` holds its click: each click
         # is its own task, and a second one lands in the pauses between strokes.
         before = self.answered.get(session_id)
-        self.answered[session_id] = next_answered(standing, before)
+        if hand and "set" in standing:
+            self.answered[session_id] = {**standing, "typed": len(standing["set"]) + 1}
+        else:
+            self.answered[session_id] = next_answered(standing, before)
         landed = Landed()
+
+        async def check_hand():
+            hand.typed = landed.count > 0
+            await hand.check()
+
         try:
             refused = await self.type_all(session, session_id, keys, asker, landed,
-                                          before_write=check_notice if click else hand.check if hand else None)
+                                          before_write=check_notice if click else check_hand if hand else None)
         finally:
             if click and (landed.count or landed.unanswered):
                 click.notice.spent = True
             if hand and (landed.count or landed.unanswered):
                 hand.typed = True
+                hand.whole = landed.count + landed.unanswered == len(keys)
             # Only a click that typed nothing is forgotten: keys already in the pane belong to this answer,
             # and a next click would type over them. Counted as they land, since a phone's Forget cancels
             # this task in a pause between two keys; a key sent and not yet answered may be in the pane too.
-            if landed.count == 0 and not landed.unanswered and before is None:
+            # A Hand's walk cut short is forgotten as well: the card's first step goes back to the first question.
+            forgotten = landed.count == 0 and not landed.unanswered or hand and "set" in standing and not hand.whole
+            if forgotten and before is None:
                 self.answered.pop(session_id, None)      # a rebuild may have dropped it meanwhile
-            elif landed.count == 0 and not landed.unanswered:
+            elif forgotten:
                 self.answered[session_id] = before
         if refused is None:
             self.log("answer", session_id[:8], "notice" if click else repr("".join(keys)))
@@ -9053,7 +9092,8 @@ async def main(connection):
 
     claude_dir, claude_json = accounts.claude_paths(os.environ, str(Path.home()), os.path.exists)
     meters = accounts.AccountMeters(accounts.STORE_PATH, accounts.PANEL_SERVICE,
-                                    accounts.live_item(), claude_json, claude_dir=claude_dir)
+                                    accounts.live_item(), claude_json, claude_dir=claude_dir,
+                                    log=lambda line: bridge.log(line))
 
     def open_github(page, check):
         # The browser that opens takes the keyboard.

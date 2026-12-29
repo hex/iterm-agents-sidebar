@@ -295,7 +295,7 @@ def taskmaster_report(folder):
     project = str(folder / "history/project")
     duty = ReportDuty(record=folder / "decisions", hook_state=folder / "hooks", links_root=folder / "links",
                       settings=lambda: {}, away=lambda: False, standing=lambda pane: None,
-                      act=None, changed=lambda: None, log=lambda line: None)
+                      act=None, changed=lambda: None, show=lambda said: None, log=lambda line: None)
     duty.cards = {SESSION: {"session_id": SESSION, "conversation": "work", "path": project}}
     snapshot = taskmaster.Snapshot("refs/agents-sidebar/taskmaster/sample", "abc", project, "topic", "def", "main", "123")
     chosen = [{"question": "Which approach?", "option": "Small", "sure": 86,

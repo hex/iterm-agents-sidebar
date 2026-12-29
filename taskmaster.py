@@ -56,15 +56,14 @@ def qualify(questions):
     """Keep the original order because the card takes one-based option numbers."""
     if not isinstance(questions, list) or not questions:
         raise Left("malformed", "There is no question set.")
-    if len(questions) > 1:
-        # No event says which of them the owner has answered in the terminal, and the keys would take those back.
-        raise Left("set", "The agent asked several questions at once.")
     result = []
     for item in questions:
         if (not isinstance(item, dict) or not nonempty(item.get("header"))
                 or not nonempty(item.get("question")) or not isinstance(item.get("multiSelect"), bool)
                 or not isinstance(item.get("options"), list) or not 2 <= len(item["options"]) <= 4):
             raise Left("malformed", "The question or its choices are incomplete.")
+        if any(other.question == item["question"] for other in result):
+            raise Left("malformed", "Two questions have the same text, so their answers cannot be told apart.")
         if item["multiSelect"]:
             raise Left("multi", "The question allows several answers.")
         options = []

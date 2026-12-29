@@ -36,7 +36,8 @@ not guesswork:
     PostToolUse                            -> working, closes its own gate;
                                               after a Claude REPL ends, a child
                                               rechecks outstanding keyed gates
-                                              for results or a turn-ending Esc
+                                              for results, a turn-ending Esc or
+                                              the script's stop at its time limit
     PostToolUseFailure, PermissionDenied   -> closes its own gate
     other events with a gate open          -> close each gate whose tool's
                                               result the transcript holds
@@ -154,7 +155,7 @@ def blank_state():
             "last_tool_agent": None, "last_tool_ran": False, "turn_started": None, "idle_since": None, "reminded": 0, "question": None, "asks": {},
             "tool_calls": {}, "permission_seen": False,
             "background": [], "running": {}, "plan": [], "crons": None, "crons_at": None,
-            "compact_trigger": None}
+            "compact_trigger": None, "last_script": None, "replies": {}}
 
 
 def live_agents(doc):
@@ -296,6 +297,13 @@ def describe_subagents(doc, transcript_path):
 #: while a gate is open.
 RESULT_SCAN_BYTES = 1024 * 1024
 
+#: How long before a script's end, as its hook saw it, the row for its stop may
+#: be dated: that hook can start late on a busy machine.
+STOP_ROW_SECONDS = 30
+
+#: How the error result of a script stopped at its time limit begins.
+TIME_LIMIT = re.compile(r"Stopped at the \S+ limit while the (\S+) call was waiting")
+
 #: Claude Code files Esc after the REPL hooks return. Only the detached child waits.
 RECHECK_SECONDS = 3.0
 
@@ -369,25 +377,65 @@ def _results_in(path, keys, tail=None):
     return found
 
 
+def stopped_at_limit(doc, tail):
+    """The gated tool that went when Claude Code stopped its REPL script at the time limit. -> set of at most one id.
+
+    No hook fires for that tool and its id is filed nowhere: the script's own
+    error result names only its kind. Every gate opened while the script ran is
+    still on record, so the only one of that kind among them is the tool it
+    waited for. Of two, neither can be told to be the one, and both stay.
+    """
+    script = doc.get("last_script")
+    if not script:
+        return set()
+    for line in tail.splitlines():
+        if b'"repl-error-' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+            if entry.get("type") != "user" or entry.get("isSidechain"):
+                continue
+            filed = datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+            stops = [TIME_LIMIT.match(part["content"]) for part in entry["message"]["content"]
+                     if part.get("type") == "tool_result" and part["tool_use_id"].startswith("repl-error-")]
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError):
+            # A cut line, or a result of another shape, names no stopped script.
+            continue
+        if filed < script["ended"] - STOP_ROW_SECONDS:
+            continue
+        for stop in filter(None, stops):
+            waiting = [key for key, opened in doc["gates"].items()
+                       if script["started"] <= opened <= script["ended"]
+                       and not (doc.get("gate_agents") or {}).get(key)
+                       and (doc["tool_calls"].get(key) or {}).get("name") == stop[1]]
+            if len(waiting) == 1:
+                return set(waiting)
+    return set()
+
+
 def answered_tools(doc, transcript_path, session_tail=None):
-    """The gated tools whose result the transcript already holds. -> set of tool ids.
+    """The gated tools whose end the transcript already holds. -> set of tool ids.
 
     Claude Code can end a gated tool without any hook: a prompt it times out
     itself, as for a teammate that cannot prompt, is filed as an error result
     and nothing more. That result is the tool's own end, as good as its
-    PostToolUse. A subagent's tool files its result in its own transcript.
+    PostToolUse. A subagent's tool files its result in its own transcript. A
+    tool whose REPL script was stopped at its time limit has no result at all.
     """
     keyed = [key for key in doc.get("gates") or {} if key != UNKEYED]
     if not keyed or not transcript_path:
         return set()
     session = _session_root(transcript_path) + ".jsonl"
+    if session_tail is None:
+        session_tail = _transcript_tail(session)
     by_file = {}
     for key in keyed:
         agent = (doc.get("gate_agents") or {}).get(key)
         path = _subagent_file(transcript_path, agent, ".jsonl") if agent else session
         by_file.setdefault(path, []).append(key)
     return {key for path, keys in by_file.items()
-            for key in _results_in(path, keys, session_tail if path == session else None)}
+            for key in _results_in(path, keys, session_tail if path == session else None)} \
+        | stopped_at_limit(doc, session_tail)
 
 
 #: The most of each part of a question the state carries. A notice shows less
@@ -597,6 +645,8 @@ def apply_event(doc, event, payload, said, codex=False, answered=(), interrupted
            "crons": doc.get("crons"),
            "crons_at": doc.get("crons_at"),
            "compact_trigger": doc.get("compact_trigger"),
+           "last_script": doc.get("last_script"),
+           "replies": dict(doc.get("replies") or {}),
            "stop_failure": doc.get("stop_failure")}
     now = round(time.time(), 3)
 
@@ -639,6 +689,7 @@ def apply_event(doc, event, payload, said, codex=False, answered=(), interrupted
         doc["last_tool"] = None
         doc["running"] = {}
         doc["tool_calls"] = {}
+        doc["replies"] = {}
         doc["permission_seen"] = False
         if event == "SessionStart":
             # Background tasks and scheduled prompts live in the process, and
@@ -686,7 +737,17 @@ def apply_event(doc, event, payload, said, codex=False, answered=(), interrupted
         # vanishes while Claude waits is the failure.
         key = payload.get("tool_use_id")
         if key:
+            # A turn's end empties the running tools and the gates together, so
+            # a start still on record means no gate since then was dropped.
+            started = doc["running"].get(key)
+            if payload.get("tool_name") == "REPL" and started and not payload.get("agent_id"):
+                doc["last_script"] = {"started": started, "ended": now}
             close_gate(doc, key)
+            response = payload.get("tool_response")
+            answers = response.get("answers") if isinstance(response, dict) else None
+            if payload.get("tool_name") == "AskUserQuestion" and answers and isinstance(answers, dict):
+                # A question a script asks gets its line in the transcript only once the script ends.
+                doc["replies"][key] = {"at": now, "answers": answers}
 
     if event == "PermissionRequest":
         doc["permission_seen"] = True
@@ -863,6 +924,8 @@ def read_state(session_id):
                         if isinstance(doc.get("crons_at"), (int, float)) else None,
             "compact_trigger": doc.get("compact_trigger")
                                if isinstance(doc.get("compact_trigger"), str) else None,
+            "last_script": doc.get("last_script") if isinstance(doc.get("last_script"), dict) else None,
+            "replies": doc.get("replies") if isinstance(doc.get("replies"), dict) else {},
             "stop_failure": doc.get("stop_failure") if isinstance(doc.get("stop_failure"), dict) else None}
 
 
@@ -1133,7 +1196,7 @@ TYPED_SECONDS = 30
 
 
 def _taskmaster_marker(path):
-    """What the panel filed about its taskmaster's key: None without a file, {} for one that cannot be read."""
+    """What the panel filed about its taskmaster's keys: None without a file, {} for one that cannot be read."""
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as fh:
             marker = json.load(fh)
@@ -1144,12 +1207,18 @@ def _taskmaster_marker(path):
     return marker if isinstance(marker, dict) else {}
 
 
-def taskmaster_note(session_id, payload):
-    """What the agent hears when the panel's taskmaster answered its question, or None when the owner did.
+def _in_quotes(text, limit=None):
+    """`text` on one line in curly quotes that nothing inside it ends."""
+    line = " ".join(text.split()).translate(str.maketrans({'"': "'", "“": "‘", "”": "’"}))
+    return "“" + (clip(line, limit) if limit else line) + "”"
 
-    The panel files a marker under the question's tool id before the
-    taskmaster's key and takes it back when the key did not land, so without
-    one the answer is the owner's. One that does not settle it is said to the
+
+def taskmaster_note(session_id, payload):
+    """What the agent hears when the panel's taskmaster answered its questions, or None when the owner did.
+
+    The panel files a marker under the tool id of the call that asks before
+    the taskmaster's first key and takes it back when no key landed, so without
+    one the answers are the owner's. One that does not settle it is said to the
     agent, never guessed. The note is said once: its marker goes.
     """
     tool = payload.get("tool_use_id")
@@ -1170,17 +1239,27 @@ def taskmaster_note(session_id, payload):
         pass  # It names this one call, so one left behind speaks for no other.
     response = payload.get("tool_response")
     answers = response.get("answers") if isinstance(response, dict) else None
+    asked = list(answers) if isinstance(answers, dict) else []
+    several = len(asked) > 1
+    # One script can ask many times, and the agent gets every note at its end, so each names its questions.
+    to = " to " + " ".join(_in_quotes(question, 100) for question in asked) if asked else ""
     sure, at = marker.get("sure"), marker.get("at")
     if (marker.get("state") == "typed" and answers and marker.get("answers") == answers
             and type(at) in (int, float) and time.time() - at <= TYPED_SECONDS
             and type(sure) is int and 0 <= sure <= 100):
-        said = f"The panel's taskmaster gave this answer, not the owner: the recommended option, {sure}% sure."
-        rule = marker.get("rule")
-        if isinstance(rule, str) and rule.strip():
-            rule = " ".join(rule.split()).translate(str.maketrans({'"': "'", "“": "‘", "”": "’"}))
-            return f"{said} The owner's standing instructions allow it: “{rule}” Beyond that, {TASKMASTER_RESERVED}"
+        said = (f"The panel's taskmaster gave these answers{to}, not the owner: the recommended option of each, {sure}% "
+                "sure or more." if several else
+                f"The panel's taskmaster gave this answer{to}, not the owner: the recommended option, {sure}% sure.")
+        rules = marker.get("rules")
+        quoted = " ".join(_in_quotes(rule) for rule in (rules if isinstance(rules, list) else ())
+                          if isinstance(rule, str) and rule.strip())
+        if quoted:
+            return f"{said} The owner's standing instructions allow it: {quoted} Beyond that, {TASKMASTER_RESERVED}"
+    elif several:
+        said = (f"The panel cannot tell who gave these answers{to}: its taskmaster may have given any of them, and not "
+                "the owner.")
     else:
-        said = "The panel cannot tell who gave this answer: its taskmaster may have, and not the owner."
+        said = f"The panel cannot tell who gave this answer{to}: its taskmaster may have, and not the owner."
     return f"{said} {TASKMASTER_LIMITS}"
 
 

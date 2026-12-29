@@ -7,12 +7,20 @@ import time
 from dataclasses import dataclass, field
 
 RETRY_SECONDS = 30
+#: A reason can carry all a failed command said, and the phone shows the question under it.
+REASON_LENGTH = 200
 
 
 def standing_question(row):
     # A row can keep its question once the wait is over: a Codex prompt
     # seen answered, an agent that exited while asking.
     return row.get("question") if row and row.get("state") == "blocked" else None
+
+
+def one_line(reason):
+    """`reason` on one line, cut to REASON_LENGTH."""
+    words = " ".join(reason.split())
+    return words if len(words) <= REASON_LENGTH else words[:REASON_LENGTH - 1] + "…"
 
 
 def valid_id(value):
@@ -56,6 +64,9 @@ class Notice:
     turn: float | None = None
     finished_at: float | None = None
     stop_error: str | None = None
+    #: Why the taskmaster left the question to the owner, once it has, and whether a post has carried that.
+    left: str | None = None
+    told: bool = False
     pairings: set[str] = field(default_factory=set)
     sending: bool = False
     attempts: int = 0
@@ -64,16 +75,29 @@ class Notice:
 
     def payload(self):
         asked = self.question or {}
-        text = asked.get("question") or asked.get("summary") or asked.get("reason") or asked.get("tool")
+        text = (asked.get("question") or asked.get("summary") or asked.get("reason") or asked.get("tool")
+                or "Waiting for you")
         if self.finished_at is not None:
             text = f"Turn failed: {self.stop_error}" if self.stop_error else "Finished"
+        elif self.left:
+            text = f"Left to you: {one_line(self.left)}\n{text}"
         return {"kind": "finished" if self.finished_at is not None else "asks",
                 "notice": self.id, "session": self.session_id, "title": self.title,
                 "question": asked.get("id") if valid_id(asked.get("id")) else None,
-                "text": text or "Waiting for you", "buttons": self.buttons}
+                "text": text, "buttons": self.buttons}
 
     def due(self, now):
-        return not self.spent and not self.sending and self.due_at is not None and now >= self.due_at
+        return not self.spent and not self.sending and (
+            self.untold() or self.due_at is not None and now >= self.due_at)
+
+    def untold(self):
+        return self.left is not None and not self.told
+
+    def send(self):
+        if self.untold():
+            # The reason gets a delivery of its own, retry included, whatever came of the question's.
+            self.told, self.due_at, self.attempts = True, 0, 0
+        self.sending = True
 
     def unreachable(self):
         self.sending = False
@@ -168,6 +192,14 @@ class Notices:
         self._finishes = retained
         self._standing = current
 
+    def explain(self, left):
+        """`left` says why the taskmaster left a question to the owner, by the question's id: that question's notice goes
+        out once more, and takes the place of the first on the phone."""
+        for notice in self._standing.values():
+            # One in flight has its words already, so the reason waits for the next look.
+            if not notice.sending:
+                notice.left = left.get((notice.question or {}).get("id"))
+
     def due(self, now):
         return any(item.due(now) for item in self._standing.values())
 
@@ -182,7 +214,7 @@ class Notices:
                     item.due_at = None
                     continue
             if away and item.due(now):
-                item.sending = True
+                item.send()
                 ready.append(item)
         return ready
 

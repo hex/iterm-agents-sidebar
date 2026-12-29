@@ -91,6 +91,85 @@ def test_failed_post_retries_once_after_thirty_seconds():
     assert notices.click(first.id, "phone", 2).session_id == "pane"
 
 
+LEFT = {ASK["id"]: "The model was 74% sure, below 80%."}
+
+
+def test_a_question_the_taskmaster_leaves_goes_out_once_more_and_says_why():
+    notices = book()
+    notices.update([row()], {})
+    first, = notices.start(True, 0)
+    first.received(["phone"], False, 0)
+    notices.update([row()], {})
+    notices.explain(LEFT)
+    again, = notices.start(True, 1)
+    assert again.payload()["text"] == "Left to you: The model was 74% sure, below 80%.\nChoose"
+    assert (again.id, len(again.payload()["buttons"])) == ("a" * 32, 2)
+    again.received(["phone"], False, 1)
+    notices.update([row()], {})
+    notices.explain(LEFT)
+    assert notices.start(True, 2) == []
+    assert notices.click("a" * 32, "phone", 2).session_id == "pane"
+
+
+def test_a_question_left_before_or_while_its_first_notice_goes_out_says_why_in_the_next_one():
+    notices = book()
+    notices.update([row()], {})
+    notices.explain(LEFT)
+    assert notices.start(False, 0) == []
+    only, = notices.start(True, 1)
+    assert only.payload()["text"].startswith("Left to you: ")
+    only.received(["phone"], False, 1)
+    notices.update([row()], {})
+    notices.explain(LEFT)
+    assert notices.start(True, 2) == []
+
+    notices = book()
+    notices.update([row()], {})
+    first, = notices.start(True, 0)
+    notices.update([row()], {})
+    notices.explain(LEFT)
+    assert notices.start(True, 1) == []
+    first.received(["phone"], False, 2)
+    notices.update([row()], {})
+    notices.explain(LEFT)
+    again, = notices.start(True, 3)
+    assert again.payload()["text"].startswith("Left to you: ")
+
+
+def test_a_long_reason_is_cut_so_the_question_under_it_reaches_the_phone():
+    notices = book()
+    notices.update([row()], {})
+    notices.explain({ASK["id"]: "Claude exited 1:\n" + "x" * 3000})
+    post, = notices.start(True, 0)
+    assert post.payload()["text"] == "Left to you: Claude exited 1: " + "x" * 182 + "…\nChoose"
+
+
+def test_a_reason_over_a_question_without_words_says_the_session_waits():
+    notices = book()
+    notices.update([row(dict(ASK, question=""))], {})
+    notices.explain(LEFT)
+    post, = notices.start(True, 0)
+    assert post.payload()["text"] == "Left to you: The model was 74% sure, below 80%.\nWaiting for you"
+
+
+def test_a_reason_that_did_not_get_through_is_sent_again_as_a_question_is():
+    notices = book()
+    notices.update([row()], {})
+    first, = notices.start(True, 0)
+    first.received([], True, 0)
+    assert notices.start(True, 30) == [first]
+    first.received(["phone"], False, 30)
+    notices.explain(LEFT)
+    assert notices.start(True, 31) == [first]
+    first.unreachable()
+    assert notices.start(True, 32) == [first]
+    first.received([], True, 32)
+    assert notices.start(True, 61.999) == []
+    assert notices.start(True, 62) == [first]
+    first.received([], True, 62)
+    assert notices.start(True, 93) == []
+
+
 def finished(at=130, session="pane", **fields):
     return row(None, session, state="idle", unseen=True, idle_since=at, **fields)
 

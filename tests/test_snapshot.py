@@ -60,6 +60,15 @@ def test_agents_group_comes_first_and_keeps_enumeration_order():
     ]
 
 
+def test_a_row_names_its_folder_as_a_prompt_does_and_none_when_the_path_is_unread():
+    """Home and below as `~/...`, so a row of this Mac never carries the name of its account."""
+    home = str(Path.home())
+    folders = [home, f"{home}/.claude-sessions/orchard", "/work/heron", None]
+    result = snapshot([dict(LIVE[1], session_id=f"s{i}", path=path) for i, path in enumerate(folders)])
+    assert {row["session_id"]: row.get("path", "unread") for group in result["groups"] for row in group["rows"]} == {
+        "s0": "~", "s1": "~/.claude-sessions/orchard", "s2": "/work/heron", "s3": "unread"}
+
+
 def test_empty_groups_are_omitted():
     """No agents running means no AGENTS header.
 

@@ -122,14 +122,24 @@ public struct PanelPair: Equatable, Sendable {
 /// The Mac's taskmaster, which answers a waiting question with its recommended option: whether it is on, how many
 /// minutes a question waits for it first, with 0 for at once, and the session id of the card it decides for now.
 public struct PanelTaskmaster: Equatable, Sendable {
+    /// The option chosen for a question, a set's first, and whether its key went in.
+    public struct Choice: Equatable, Sendable {
+        public let session: String
+        public let question: String
+        public let pick: PanelOption
+        public let typed: Bool
+    }
+
     public let on: Bool
     public let wait: Int
     public let deciding: String?
+    public let choice: Choice?
 
-    public init(on: Bool, wait: Int, deciding: String?) {
+    public init(on: Bool, wait: Int, deciding: String?, choice: Choice? = nil) {
         self.on = on
         self.wait = wait
         self.deciding = deciding
+        self.choice = choice
     }
 }
 
@@ -1126,7 +1136,17 @@ struct FrameJSON {
     func taskmaster() throws(PanelEventRefusal) -> PanelTaskmaster {
         let fields = try object()
         return PanelTaskmaster(on: try fields.required("on").boolean(), wait: try fields.required("wait").integer(),
-                               deciding: try fields.optional("deciding", nullIsAbsent: true)?.string())
+                               deciding: try fields.optional("deciding", nullIsAbsent: true)?.string(),
+                               choice: try fields.optional("choice", nullIsAbsent: true)?.taskmasterChoice())
+    }
+
+    func taskmasterChoice() throws(PanelEventRefusal) -> PanelTaskmaster.Choice {
+        let fields = try object()
+        let pick = try fields.required("pick")
+        guard let option = PanelOption(try pick.integer()) else { throw pick.wrongType("an option number from 1") }
+        return PanelTaskmaster.Choice(session: try fields.required("session").string(),
+                                      question: try fields.required("question").string(), pick: option,
+                                      typed: try fields.required("typed").boolean())
     }
 
     func taskmasterAnswers() throws(PanelEventRefusal) -> [PanelTaskmasterAnswer] {

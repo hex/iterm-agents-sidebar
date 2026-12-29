@@ -22,7 +22,7 @@ def question(*labels, multi=False):
 def test_qualify():
     first = question("Small (Recommended)", "Large")
     second = question("One", "Two (RECOMMENDED) ")
-    for asked, code in [([first, second], "set"), ([], "malformed"), ([dict(second, multiSelect=True)], "multi"),
+    for asked, code in [([first, second], "malformed"), ([], "malformed"), ([dict(second, multiSelect=True)], "multi"),
                         ([question("One", "Two")], "recommendation"),
                         ([question("One (Recommended)", "Two (Recommended)")], "recommendation"),
                         ([dict(second, options=[{}])], "malformed")]:

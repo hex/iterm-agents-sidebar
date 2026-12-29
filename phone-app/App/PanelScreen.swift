@@ -211,6 +211,23 @@ private struct FootBar<Bar: View>: ViewModifier {
     }
 }
 
+/// The clock belongs to the list so a row coming back on screen cannot start another pulse.
+struct TaskmasterPulse {
+    static let duration: Duration = .milliseconds(550)
+    let taskmaster: PanelTaskmaster
+    let card: PanelCardRows
+    /// A long scroll can span several answers. Each stays spent until the list draws the live cards.
+    let picks: [String: PanelTaskmaster.Choice]
+    let start = ContinuousClock.now
+    var ringing = true
+    var end: ContinuousClock.Instant { start + Self.duration }
+}
+
+extension EnvironmentValues {
+    @Entry var panelTaskmaster: PanelTaskmaster? = nil
+    @Entry var taskmasterPulse: TaskmasterPulse? = nil
+}
+
 struct PanelScreen: View {
     let panel: PanelSession
     let notices: NoticeSwitch
@@ -226,8 +243,13 @@ struct PanelScreen: View {
         let shown: PanelShown
         let cannotReachMac: Bool
         let now: Double
+        /// A finger can land after the question left the frame but while its rows are still on screen.
+        var answering: PanelCardRows?
     }
     @State private var hold = PanelListHold<ListDraw>()
+    @State private var choosing: PanelCardRows?
+    @State private var pulse: TaskmasterPulse?
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var drag = PanelCardDrag()
     /// Waits for a lifted card to be dropped, unless a finger comes down on the list again first.
     @State private var drop: Task<Void, Never>?
@@ -316,6 +338,35 @@ struct PanelScreen: View {
         }
     }
 
+    private func showChoice(_ master: PanelTaskmaster?, in buckets: PanelBuckets?) {
+        guard !still, let master, master.on, let choice = master.choice else {
+            choosing = nil
+            return
+        }
+        let current = buckets?.card(holding: choice.session)
+        guard choice.typed else {
+            choosing = current
+            return
+        }
+        // The frame confirming the key may already have cleared the question.
+        let candidates = [current, choosing]
+        choosing = nil
+        guard let card = candidates.compactMap({ $0 }).first(where: { $0.shows(choice) }) else { return }
+        var picks = pulse?.picks ?? [:]
+        picks[choice.session] = choice
+        pulse = TaskmasterPulse(taskmaster: master, card: card, picks: picks)
+    }
+
+    /// The ring and the touch can finish in either order. Only the ring drives the animation clock.
+    private func settlePick(at now: ContinuousClock.Instant) {
+        guard let pick = pulse else { return }
+        if !hold.keepsPick(until: pick.end, at: now) {
+            pulse = nil
+        } else if now >= pick.end {
+            pulse?.ringing = false
+        }
+    }
+
     private func split(now: Double) -> some View {
         let context = PanelContext(ink: PanelInk(palette: palette),
                                    settings: panel.frame?.cardSettings ?? .panelDefaults, now: now)
@@ -325,7 +376,12 @@ struct PanelScreen: View {
             let held = hold.display(live, at: .now)
             let list = panel.frame == nil && held.shown.frame != nil ? live : held
             let frame = list.shown.frame
-            let buckets = frame.map { PanelBuckets($0, now: list.now, text: findText, chip: findChip) }
+            // The touch fixes the cards in place. The live choice paints only the matching question.
+            let master = live.shown.frame?.taskmaster
+            let active = still || panel.frame == nil ? nil : pulse
+            let taskmaster = master?.choice != nil || master?.deciding != nil ? master : active?.taskmaster ?? master
+            let answering = active == nil ? nil : list.answering ?? active?.card
+            let buckets = frame.map { PanelBuckets($0, now: list.now, text: findText, chip: findChip, holding: answering) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: px(6)) {
                     PanelStatus(shown: list.shown, cannotReachMac: list.cannotReachMac, retry: panel.retry,
@@ -341,25 +397,49 @@ struct PanelScreen: View {
                             .padding(.horizontal, px(8))
                     }
                 }
-                .taskmasterFigure(frame?.taskmaster, on: buckets?.taskmasterSeat(frame?.taskmaster), ink: context.ink)
+                .environment(\.panelTaskmaster, taskmaster)
+                .environment(\.taskmasterPulse, active)
+                .taskmasterFigure(taskmaster, on: buckets?.taskmasterSeat(taskmaster), ink: context.ink)
                 .padding(.bottom, px(16))
                 .coordinateSpace(name: "panelListContent")
                 .background {
                     PanelListTouches { down in
                         drop?.cancel()
-                        if down { hold.begin(displaying: list, at: .now) }
-                        else { endHold() }
+                        if down {
+                            var draw = list
+                            draw.answering = answering
+                            hold.begin(displaying: draw, at: .now)
+                        } else { endHold() }
                     }
                 }
             }
             .modifier(PanelNewQuestions(frame: frame, buckets: buckets))
+            .onChange(of: master?.choice, initial: true) { showChoice(master, in: buckets) }
+            .task(id: active?.start) {
+                guard let active else { return }
+                do { try await Task.sleep(until: active.end, clock: .continuous) }
+                catch { return }
+                settlePick(at: .now)
+            }
+            .onChange(of: still) { _, reduced in
+                if reduced {
+                    pulse = nil
+                    choosing = nil
+                }
+            }
             .onChange(of: panel.frame == nil) { _, cleared in
-                if cleared { hold = PanelListHold() }
+                if cleared {
+                    hold = PanelListHold()
+                    pulse = nil
+                    choosing = nil
+                }
             }
             .task(id: hold.release) {
                 guard let release = hold.release else { return }
                 do { try await Task.sleep(until: release, clock: .continuous) } catch { return }
-                hold.expire(at: .now)
+                let now = ContinuousClock.now
+                hold.expire(at: now)
+                settlePick(at: now)
             }
             .background(context.ink.bg)
             // How many rows the frame read, for the UI tests: an identifier, which VoiceOver never reads out.
@@ -370,7 +450,7 @@ struct PanelScreen: View {
                 if let buckets { summaryItem(buckets.summary, context.ink) }
             }
             .modifier(FootBar {
-                PanelFindBar(text: $findText, chip: $findChip, counts: buckets?.counts ?? [:], taskmaster: frame?.taskmaster,
+                PanelFindBar(text: $findText, chip: $findChip, counts: buckets?.counts ?? [:], taskmaster: master,
                              ink: context.ink, settings: { settingsOpen = .settings },
                              openTaskmaster: { settingsOpen = .taskmaster })
             })
@@ -701,6 +781,7 @@ struct PanelListRows: View {
     var pick: (PanelPick) -> Void = { _ in }
     var open: ((String) -> Void)?
     @State private var positions = PanelListPositions()
+    @Environment(\.panelTaskmaster) private var taskmaster
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -742,7 +823,7 @@ struct PanelListRows: View {
         } else if buckets.isEmpty && buckets.unreadable.isEmpty {
             Text("No sessions").foregroundStyle(context.ink.dim).padding(.horizontal, px(4))
         }
-        let seat = buckets.taskmasterSeat(frame.taskmaster)
+        let seat = buckets.taskmasterSeat(taskmaster)
         ForEach(lines) { line in
             switch line {
             case let .head(word, count):

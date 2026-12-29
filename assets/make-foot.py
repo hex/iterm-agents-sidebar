@@ -53,7 +53,7 @@ def switch(x, y, on, w=20, h=12):
 A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" role="img" '
   f'aria-label="The panel\'s foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account\'s '
   f'5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, '
-  f'Codex\'s own limits, and the bar with the release, the Update button for a newer one, reload and the gear">')
+  f'Codex\'s own limits, and the bar with the taskmaster switched on, the release, the Update button for a newer one, reload and the gear">')
 A('  <title>The foot of the panel</title>')
 A(f'  <rect width="{W}" height="{H}" rx="16" fill="{BG}"/>')
 A(f'  <rect x="{PX}" y="0" width="{PW}" height="{H}" fill="{BG}"/>')
@@ -155,14 +155,21 @@ note(IX + IW + 12, cy + 7, "Codex's limits, read from its session log")
 # The bar.
 by = cy + 62
 hairline(by)
+# The taskmaster switched on: the hood in green, its badge, and the line that
+# parts it from the release.
+hood(IX + 3, by + 3, on=True)
+A(f'  <rect x="{IX + 25}" y="{by + 5}" width="22.5" height="14" rx="4" fill="{ON_BADGE}"/>')
+text(IX + 36.4, by + 15.2, "ON", fill=ON_BADGE_INK, size=9, weight=700, extra=' text-anchor="middle" letter-spacing="0.3"')
+A(f'  <line x1="{IX + 59}" y1="{by + 3}" x2="{IX + 59}" y2="{by + 21}" stroke="{FG}" opacity="0.14"/>')
 # The release line as the panel draws it the day after a release: the one it
 # runs, and the button that takes the newer one, named in its tooltip.
-mono(IX, by + 16, "2026.9.19")
-A(f'  <rect x="{IX + 64}" y="{by + 5}" width="42" height="18" rx="5" fill="{ACCENT}"/>')
-text(IX + 85, by + 17, "Update", fill="#ffffff", size=10, weight=500, extra=' text-anchor="middle"')
+mono(IX + 67.5, by + 16, "2026.9.19")
+A(f'  <rect x="{IX + 128}" y="{by + 3}" width="42" height="18" rx="5" fill="{ACCENT}"/>')
+text(IX + 149, by + 15.5, "Update", fill="#ffffff", size=10, weight=500, extra=' text-anchor="middle"')
 mark("reload", IX + IW - 46, by + 5, 14, DIM)
 mark("gear", IX + IW - 18, by + 5, 14, DIM)
-note(IX + IW + 12, by + 12, "The release running; Update takes a newer one, named on hover")
+note(IX + IW + 12, by + 4, "The taskmaster, on; a right-click shows what it did")
+note(IX + IW + 12, by + 20, "The release running; Update takes a newer one, named on hover")
 
 NOTES.draw()
 A('</svg>')

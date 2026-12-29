@@ -67,6 +67,8 @@ private func findFrame() throws -> PanelFrame {
     #expect(found.sections.map(\.word) == ["Needs you"])
     #expect(found.sections.flatMap(\.cards) == [PanelCardRows(lead: rows[0], teammates: [rows[1]])])
     #expect(PanelBuckets(frame, now: 0, text: "Atlas absent").sections == [])
+    // A folder's own name, not the folders above it.
+    #expect(PanelBuckets(frame, now: 0, text: "src").sections == [])
 }
 
 @Test func findCountsFollowTextAcrossChips() throws {

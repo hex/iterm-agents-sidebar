@@ -362,3 +362,19 @@ def test_a_fresh_login_in_claude_code_clears_what_an_unreadable_reply_left(world
     meters.tick(now=1000)
     assert sorted(p.name for p in pending.iterdir()) == []
     assert load_store(world["store"])[0]["needsLogin"] is False
+
+
+def test_a_usage_reading_refused_with_a_429_is_logged_once_an_hour_by_the_accounts_name(world, monkeypatch):
+    monkeypatch.setattr("accounts.request_usage", lambda access_token: ("rate_limited", None))
+    write_secret(SCRATCH_SERVICE, world["live"], _credential("live"))
+    lines = []
+    meters = AccountMeters(world["store"], SCRATCH_SERVICE, (SCRATCH_SERVICE, world["live"]),
+                           world["claude_json"], log=lines.append)
+    refused = ["usage reading refused with 429: work (active), held 60 min",
+               "usage reading refused with 429: home, held 60 min"]
+    meters.tick(now=1000)
+    assert lines == refused
+    meters.tick(now=1000 + 3599)
+    assert lines == refused, "a held account is not read again"
+    meters.tick(now=1000 + 3600)
+    assert lines == refused + refused

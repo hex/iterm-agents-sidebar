@@ -34,7 +34,7 @@ A(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="100%" '
   f'Tag by the name: the search field and its state chips, then one card per session, each with a Working, '
   f'Waiting or Idle pill, a server a session runs as a port pill in its language\'s tint at the end of its card\'s report line, '
   f'the one waiting on a question turning amber, a terminal running a command under Sessions, '
-  f'and under the cards the History fold, then Accounts and the release">')
+  f'and under the cards the History fold, then Accounts, the taskmaster\'s hood and the release">')
 A('  <title>Agents sidebar</title>')
 A(f'''  <defs>
     <filter id="drop" x="-6%" y="-14%" width="112%" height="140%">
@@ -372,7 +372,10 @@ A(f'  <rect x="{PX+24}" y="{fy+18}" width="{(PANEL_W-48)*.42}" height="3" rx="1.
 text(PX + 24, fy + 35, "42%", fill=DIM, size=10, family=MONO)
 text(PX + PANEL_W - 24, fy + 35, "5h 2h", fill=DIM, size=10, family=MONO, extra=' text-anchor="end"')
 A(f'  <line x1="{PX+14}" y1="{rule_y}" x2="{PX+PANEL_W-14}" y2="{rule_y}" stroke="{RULE}"/>')
-text(PX + 24, rule_y + 22, "2026.09.20", fill=DIM, size=12, family=MONO)
+# The taskmaster as it comes: off, its hood grey.
+hood(PX + 23, rule_y + 8, on=False)
+A(f'  <line x1="{PX+50}" y1="{rule_y+8}" x2="{PX+50}" y2="{rule_y+26}" stroke="{RULE}"/>')
+text(PX + 59, rule_y + 22, "2026.09.20", fill=DIM, size=12, family=MONO)
 mark("reload", PX + PANEL_W - 62, rule_y + 10, 14, DIM)
 mark("gear", PX + PANEL_W - 34, rule_y + 10, 14, DIM)
 print(f"sessions card bottom {s1 + 86}, foot rule {rule_y}", file=sys.stderr)

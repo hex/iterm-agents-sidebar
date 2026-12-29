@@ -39,8 +39,8 @@ From a terminal, run `agents-sidebar uninstall --keep-accounts`, or
 `./uninstall.sh --keep-accounts` from the checkout. The flag keeps the same
 store and Keychain items, and the command reports where they remain. The
 panel's settings, state and other data still go, including account locks,
-the paired devices and this Mac's phone key, so every device must pair again
-after a reinstall. A later install can read the saved logins again.
+the paired devices, this Mac's phone key and the copies of your Apple push keys,
+so every device must pair again after a reinstall. A later install can read the saved logins again.
 
 Either way, uninstall takes an `apiKeyHelper` the panel once put in
 `~/.claude/settings.json` out of it, as install does. Another tool's
@@ -98,6 +98,17 @@ Claude Code runs on is a stored one, and never on an account that needs a new
 login. A switch that fails says `not switched: <reason>`. Running sessions pick
 up the new account within about 30 seconds.
 
+Claude Code itself may ask before a conversation continues on another account
+than it started on: in the terminal since 2.1.339, and in VS Code and background
+sessions since 2.1.347. A session that asks waits for your answer, after an
+automatic switch too. `claude -p` stops instead, since 2.1.341, unless you pass
+`--allow-account-switch`. Claude Code turns the last two on in stages, so yours
+may not do them yet. To turn the prompt off, choose "don't ask again" in it,
+or set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` to `1` under `env` in
+`~/.claude/settings.json`, which `claude -p` follows too. With it off, the whole
+conversation so far goes to the new account without a question, so leave it on
+when one of your accounts must not see another's work.
+
 The panel first refreshes that account's token, which proves its login still
 works. Then it swaps Claude Code's credential and the account in
 `~/.claude.json` while holding Claude Code's own locks. If a step fails after a
@@ -106,8 +117,8 @@ write, the panel puts the old login back and says so.
 Under the active account's bars, one line says where the last switch went, why,
 and how long ago. A chip marks a switch the panel made on its own.
 
-A paired iPhone or iPad can switch, add and rename accounts and read them all
-again too, from its Limits ([docs/usage.md](usage.md#mobile-access)).
+A paired iPhone or iPad can switch, add and rename accounts, turn Auto-switch on
+or off and read them all again too, from its Limits ([docs/usage.md](usage.md#mobile-access)).
 
 ## Switching on its own
 
@@ -201,8 +212,9 @@ The panel reads usage at most every 3 minutes per account
 - Usage moved since the last reading: read twice as often, down to that floor.
 - Usage sitting still: read less often, up to 5 minutes for the active account
   and 10 for the others, and never later than a window's reset.
-- A failed reading: wait 1.5 times longer each time, up to 30 minutes. A 429:
-  wait an hour.
+- A failed reading: wait 1.5 times longer each time, up to 30 minutes.
+- A reading refused with a 429: wait an hour, and write the account's name to
+  `daemon.log`. While that is the active account, Auto-switch stays put.
 
 The reload button asks for fresh readings first, except for an account read in
 the last 3 minutes. The panel refreshes the tokens of the accounts you are not

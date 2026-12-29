@@ -1,4 +1,4 @@
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/banner.svg" width="100%" alt="An iTerm2 window with the Agents panel docked on the right, Card anatomy Name first and Provider badge Tag by the name: the search field and its state chips, then one card per session, each with a Working, Waiting or Idle pill, a server a session runs as a port pill in its language's tint at the end of its card's report line, the one waiting on a question turning amber, a terminal running a command under Sessions, and under the cards the History fold, then Accounts and the release">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/banner.svg" width="100%" alt="An iTerm2 window with the Agents panel docked on the right, Card anatomy Name first and Provider badge Tag by the name: the search field and its state chips, then one card per session, each with a Working, Waiting or Idle pill, a server a session runs as a port pill in its language's tint at the end of its card's report line, the one waiting on a question turning amber, a terminal running a command under Sessions, and under the cards the History fold, then Accounts, the taskmaster's hood and the release">
 
 # Agents sidebar
 
@@ -110,7 +110,8 @@ pairing records, this Mac's pairing key and the copies of your Apple push keys, 
 a reinstall. The exception is a gateway still loaded 10 seconds after
 uninstall stops it: uninstall then leaves its LaunchAgent, Python, copies,
 link folder and log, `agents-push`, the photos, the pairing records and the keys for another
-uninstall, names them on its `gateway` line and exits with status 1. It leaves the checkout, the `.before-agents-sidebar` backups and
+uninstall, names most of them on its `gateway` line and exits with status 1. It leaves the checkout, the `.before-agents-sidebar` and
+`.before-tab-status` backups and
 the writable directory line in `~/.codex/config.toml`. The command prints a
 quoted command to delete the checkout. Settings shows the uninstall log's path,
 in `$TMPDIR`.
@@ -167,7 +168,7 @@ view when it sits out of sight; so does a card whose row under "Waiting on you" 
 
 ### What a card says
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/card-states.svg" width="100%" alt="Five cards, Card anatomy Task first and Provider badge Group by provider, each naming its session on the first line over a task title and wearing its agent's mark on the model: one amber with a Waiting for you pill, its question and a button per answer, one at work with a Working pill, its task as the title, how long since it reported and a bar with the percent, one grey with an Idle pill, one washed green with a Done badge and a full bar, and one at work for 25 minutes with a warm Long pill">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/card-states.svg" width="100%" alt="Five cards, Card anatomy Task first and Provider badge Group by provider, three naming their session on the first line over a task title and two with the name as the title, each wearing its agent's mark on the model: one amber with a Waiting for you pill, its question and a button per answer, one at work with a Working pill, its task as the title, how long since it reported and a bar with the percent, one grey with an Idle pill, one washed green with a Done badge and a full bar, and one at work for 25 minutes with a warm Long pill">
 
 | State | How it looks |
 | --- | --- |
@@ -220,7 +221,7 @@ disk space, the panel's foot says how much is free and which sessions wrote the
 most: see [Disk space](docs/usage.md#disk-space). Details in a Claude card's right-click
 menu opens a card with the session's colour, name, state and model, its
 gauges, chips for effort, thinking, fast mode and `past 200k`, and one row of
-counts: Up, Agents, Cost and Lines. Every row says on hover what its figure
+counts: Up, Agents, Scheduled when it has any, Cost and Lines. Every row says on hover what its figure
 means (Lines gives the exact counts past 1,000). It also offers Context breakdown, `/context` for that session
 drawn as a bar ([usage](docs/usage.md#what-fills-the-context)). Details on a
 Codex or omp card names the model and effort when the agent reports them. A Codex
@@ -322,12 +323,13 @@ them when the session's plugin checks prompts.
 ### The taskmaster
 
 While you're away, a question can hold a session up for hours. With the
-taskmaster on, a Claude model looks at a lone Claude Code question that has waited
+taskmaster on, a Claude model looks at a Claude Code question that has waited
 10 minutes, or as long as you set, and says whether you would take the option
-the agent marked as recommended. When it's sure enough, the panel picks that
-option on the card. It never picks another one and never writes an answer of
-its own. Two or more questions asked together wait for you. Set the wait to
-Instant and it answers at once, also while you're at the Mac.
+the agent marked as recommended. When it's sure enough, the card lights that
+option up in green for 0.7 seconds, then the panel picks it. It never picks another
+one and never writes an answer of its own. Questions asked together get all their answers or none, and wait for you
+once you've used their terminal. Set the wait to Instant and it answers at once, also
+while you're at the Mac.
 
 Pushes, releases, deletions, spending, credentials, messages in your name and
 permission prompts stay with you. Its **Extra prompt** takes your own words, such as
@@ -341,7 +343,8 @@ to where it stood and ask you again.
 It starts off. The hooded monk beside the release number turns it on and off,
 and so does Settings > Taskmaster. Right-click the monk for what it did in the
 last 7 days: each question it answered or left to you, and why. While it's on, it
-also sits on your list, on the card that asks, and turns its face to the pointer.
+also sits on your list, on the card that asks or else on the first one, and turns its
+face to the pointer.
 A paired phone has the same switch, settings, list and **Go back**. See [docs/usage.md](docs/usage.md#taskmaster).
 
 ### Restoring closed windows
@@ -390,7 +393,7 @@ Some have limits the picture doesn't show:
 | Low disk under, the free space the foot starts to warn at | 10 to 200 GB |
 | Text size | Minus and plus buttons over nine sizes, 0.8 to 1.6 times the size as designed |
 
-<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/foot.svg" width="100%" alt="The panel's foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account's 5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, Codex's own limits, and the bar with the release, the Update button for a newer one, reload and the gear">
+<img src="https://raw.githubusercontent.com/hex/iterm-agents-sidebar/main/assets/foot.svg" width="100%" alt="The panel's foot: two sessions waiting, one on a question and one on a Bash command, the History fold head, the Accounts head that folds it and the Auto-switch control with a chip naming the account it would switch to soon, the active account's 5-hour, weekly and Fable meters, the last switch, a second account with its Switch button, Codex's own limits, and the bar with the taskmaster switched on, the release, the Update button for a newer one, reload and the gear">
 
 The foot lists the sessions waiting on you, oldest first, each with what it
 asks: the question's header and text, or the tool and its command. While the Mac
@@ -450,8 +453,9 @@ since the prompt would take it as your answer, after its agent has exited,
 while another program (an editor, or the shell of a suspended agent) is in
 front of the agent, while its prompt is in vim `NORMAL` mode, while a Claude
 Code prompt holds text you have not sent, or when the session runs on another
-machine. The card says why for a few seconds, and for unsent text the pane
-comes forward. When an earlier prompt was cut off before its Enter, its text may
+machine. The card says why for a few seconds. For unsent text the pane comes
+forward and the line stays, with **Stash**, which puts the text aside with Claude
+Code's Ctrl+S. When an earlier prompt was cut off before its Enter, its text may
 still be in the box, so the panel refuses the next command once and brings the
 pane forward; click again once you have looked. Nor is a command typed
 while tmux would copy the keys to the other panes of its window
@@ -523,8 +527,8 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
 - On a Restore, each display's frame, through `osascript` and AppKit, to put
   a window back only where a display still shows it.
 - What the hooks publish from Claude Code, Codex and omp: the state, the
-  working directory, the tool names, the task line, the prompts a session has
-  scheduled, and the question or the permission a session waits on. That
+  working directory, the tool names, the task line, its open tasks and subagents,
+  the prompts a session has scheduled, and the question or the permission a session waits on. That
   text goes to the card, the macOS banner and the line under the tab. A
   token, key or password in a command or a scheduled prompt shows as `***`;
   free text in a question reads as the agent wrote it.
@@ -549,10 +553,19 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
   and removes every earlier answer. To know whether Ctrl+X Enter gets there, the
   mod reads Claude Code's `editorMode` setting and
   `~/.claude/keybindings.json` each second.
+- Every couple of seconds, `~/.claude/settings.json`, each Claude session's file under
+  `~/.claude/sessions` for Remote Control, the end of its transcript for its name and
+  team, the codex plugin's job list, and a cs session's `.cs/local/state` for its
+  colour.
+- From Codex, its rollouts, `config.toml`, `models_cache.json` and the titles in
+  `state_5.sqlite`, under `~/.codex`; from omp, its session files and `models.db`
+  under `~/.omp`: the model, effort, context, limits, cost and titles.
+- On a click on Context breakdown, `/context` from a copy of that session that
+  `claude -p` opens and doesn't save.
 - The first 64 KB of each transcript under `~/.claude/projects`, for
   History's **Sessions** tab: the directory and the first prompt, nothing after.
 - `ps`, for each session's process tree, and each session's `.git/HEAD`, read
-  as a file, for its branch.
+  as a file, for its branch, and for a review the commit that branch points at.
 - For the `Disk` chip and its list, the names, sizes and change times of the
   files in each local agent session's project folder, in any repository a symlink
   directly in that folder points at, and for Claude Code in its scratchpad and the
@@ -570,7 +583,9 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
   lines added since, and the whole file again when another file takes its place
   or it shrinks. It keeps those counts and nothing of the prompts.
 - `tmux list-panes` on this Mac's default tmux server, for each pane's
-  terminal and directory and the server's pid and socket. For a tab of iTerm2's
+  terminal and directory and the server's pid and socket, and over each tmux
+  connection iTerm2 holds, another machine's too, for each pane's terminal and
+  directory. For a tab of iTerm2's
   tmux integration under this Mac's name whose server is another, `tmux
   display-message` at the socket that server names, only one in your own tmux
   folder, at most once every 30 seconds per socket, never starting a server
@@ -596,13 +611,15 @@ Claude's memory index, or turn on Mobile access. The daemon reads:
   it also runs `git rev-parse`, `git config user.email`, `git log` and
   `git rev-list` in each folder those sessions ran in, for the commits per
   day by that repository's `user.email`.
-- With Mobile access on, while a session waits for an answer that has not gone
-  to your phones, the screen's lock and the time since the last keyboard or
+- With Mobile access on, while a session waits for an answer, or has finished a
+  turn, and that has not gone to your phones, the screen's lock and the time since the last keyboard or
   pointer input, never which key.
 - While the taskmaster is on: the same lock and time once a Claude Code question
   has waited, but not on Instant, and then the whole question from the record its hook keeps, and that
   session's transcript, for your last three prompts, the agent's last text and
-  when you last typed a prompt or answered a question there. For a session it
+  when you last typed a prompt or answered a question there. For questions asked
+  together, also when a program last read from their terminal, never which key, and
+  whether Remote Control is on in that session. For a session it
   has answered in, or whose answer broke off when the panel or iTerm2 stopped,
   the daemon goes on reading what the transcript gains, also with the taskmaster
   off: to take the answers off the card at your next prompt, and to see whether
@@ -622,8 +639,11 @@ The phone gateway, a process of its own beside the daemon, reads five things mor
   router, `scutil` for `Setup:/Network/HostNames` every 10 seconds and as it
   draws a pairing code, of which it reads this Mac's Local hostname alone, for
   the code and each paired device's live stream.
-- While a paired device has a terminal open, `tmux display-message` for that
-  pane every second, of which it reads only whether the pane is still there.
+- While a paired device has a terminal open, `tmux display-message` and
+  `list-clients` for that pane every second, of which it reads whether the pane is
+  still there and whether the device's keys still go to it. Meanwhile it shows that
+  pane alone in its window, and keeps the split it gives back in options named
+  `@agents-sidebar-…`.
 - As such a terminal opens and ends, and every 5 seconds while the gateway keeps
   a session it made for a device, also after you turn Mobile access off, `tmux list-sessions`,
   `list-panes` and `list-clients` on that tmux server, of which it reads each
@@ -653,13 +673,15 @@ back once at its start, with `defaults write` or `defaults delete` on
 The daemon serves the panel on `127.0.0.1` behind a random token minted at
 every start. It sends nothing anywhere, with five exceptions: the update
 check fetches this repository from GitHub, and an update that changes the
-gateway's pinned Python downloads it from GitHub's releases; `ssh` reaches the hosts your panes
-already reach; once you store an account, the panel keeps that login's
+gateway's pinned Python downloads it from GitHub's releases; an answer to a session on another
+machine, and the `tmux` commands for a tab of iTerm2's tmux integration there, go over
+the connection that pane already has; once you store an account, the panel keeps that login's
 refresh token in its own Keychain item and calls Anthropic's token and usage
 endpoints with it, which [docs/accounts.md](docs/accounts.md#before-you-store-anything)
 explains before you do; while the taskmaster is on, a question it judges goes to
 Claude, as below; and once a phone turns on **Answer from notifications**,
-a session's question, or word that its turn finished, goes to Apple's push service
+a session's question or permission prompt, or word that its turn finished or failed,
+goes to Apple's push service with the session's name
 while you are away from the Mac, sealed so that only your phone can read it
 ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 The panel sends no telemetry.
@@ -682,9 +704,7 @@ public key, a name any device on that network can see. The gateway hands each pa
 Unix socket in `~/.local/share/agents-sidebar/link`, a folder only your user
 can open. No device reaches the daemon any other way. A paired device may ask the daemon for what
 the panel's own page asks, except Uninstall, Mobile access itself and showing a
-path in Finder, which stay on this Mac. The app also has no `Disk` chip or
-low-disk warning, no drag to reorder cards, no Auto-switch toggle and no Uncached or + cache choice
-on Activity, so those stay on this Mac too. A paired device can also
+path in Finder, which stay on this Mac. A paired device can also
 open a terminal on a card whose session runs in a pane of this Mac's tmux, in a
 tab of iTerm2's tmux integration: the
 gateway runs a tmux client of that pane for it, and what the device types goes
@@ -692,7 +712,8 @@ straight into the pane ([docs/usage.md](docs/usage.md#mobile-access)). The app
 shows the pane at the phone's size, with a key bar (Esc, ^C, Tab, Shift-Tab, the
 arrows, Enter and next, which opens the next session's terminal) and a composer that sends a whole line at once. That
 client is a full tmux client: tmux's own keys reach the server's other sessions
-and panes too. The gateway keeps this Mac's pairing key and the paired devices under
+and panes too. The gateway keeps this Mac's pairing key, the paired devices and, for
+notifications, each device's push token and keys and your Apple push key under
 `~/.config/agents-sidebar` ([docs/usage.md](docs/usage.md#mobile-access)).
 A paired device can also send a photo to a Claude Code session on this Mac,
 with **Send photo** in the card's tray or the camera in the terminal's
@@ -708,10 +729,12 @@ Mac, and one it never typed, such as when the session closed, shows as not sent
 on the card. Once sent, the image stays in Claude Code's
 transcript after the file goes.
 
-With **Answer from notifications** on, a question that waits while you are
-away from the Mac arrives as a notification with its answers as buttons. Its
+With **Answer from notifications** on, a question or a permission prompt that waits while you are
+away from the Mac arrives as a notification, with its answers as buttons when it is one
+question that takes one of up to four answers. Its
 button works without opening the app, so anyone holding the unlocked phone can
-answer. A turn that finishes while you are away arrives too, when the Mac's own
+answer. A question [the taskmaster](#the-taskmaster) leaves to you arrives once
+more, with the reason. A turn that finishes while you are away arrives too, when the Mac's own
 notifications of finished turns are on ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 
 The **Camera** tile sends a JPEG with your drawing and text already in it.
@@ -744,13 +767,14 @@ With the switch off, it sends nothing.
 
 It writes each decision, answered or left to you, to
 `~/.local/share/agents-sidebar/taskmaster.jsonl`, readable by your user alone,
-with the question, the project's folder, the option, the model's reason, the sentence of
+with the question, the project's folder, the transcript's path, the option, how sure the
+model was, the effect it judged, its reason, the sentence of
 your extra prompt that allowed it and where the snapshot is.
 Around its key, it writes the answer and that sentence to a file under
 `~/.claude/agents-sidebar-links`, where the plugin's hook reads them for its note to
 the agent. A paired phone gets the decisions, the sentences and your extra prompt.
 The snapshots are commits under `refs/agents-sidebar/taskmaster/` in each
-project's own repository, the last 50 in each. They hold every file git doesn't
+project's own repository, the last 50 in each. Except a submodule's, they hold every file git doesn't
 ignore, untracked ones too ([docs/usage.md](docs/usage.md#the-snapshot)).
 
 ## More

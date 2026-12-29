@@ -1087,6 +1087,68 @@ def test_a_recheck_closes_only_the_tool_with_a_result(tmp_path, monkeypatch):
     assert doc["parent_active"] is True
 
 
+def append_time_limit(payload, tool="AskUserQuestion", ago=0):
+    """What Claude Code files for a script it stops at its limit: the result names neither the script nor the tool's id."""
+    from datetime import datetime, timedelta, timezone
+
+    said = f"Stopped at the 2h limit while the {tool} call was waiting to run, perhaps for your permission"
+    entry = {"type": "user", "isSidechain": False, "isVirtual": True,
+             "timestamp": (datetime.now(timezone.utc) - timedelta(seconds=ago)).isoformat(),
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "repl-error-1", "content": said, "is_error": True}]}}
+    with open(payload["transcript_path"], "a") as transcript:
+        transcript.write(json.dumps(entry) + "\n")
+
+
+@pytest.mark.parametrize("seen_by", ["recheck", "next event"])
+def test_a_question_goes_when_claude_code_stops_its_script_at_the_time_limit(tmp_path, monkeypatch, seen_by):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    append_time_limit(outer)
+    if seen_by == "recheck":
+        emit_state.recheck(held, outer, os.devnull, None, None)
+    else:
+        emit_state.update("sample", "PreToolUse", dict(SHELL, tool_use_id="next", transcript_path=outer["transcript_path"]),
+                          "working")
+    doc = emit_state.read_state("sample")
+    assert (doc["gates"], doc["asks"], doc["question"]) == ({}, {}, None)
+    assert "inner" not in doc["running"]
+    assert emit_state.aggregate(doc) == "working"
+
+
+@pytest.mark.parametrize("other", ["a second question", "another tool", "an earlier stop"])
+def test_a_script_stopped_at_the_time_limit_closes_no_gate_it_may_not_own(tmp_path, monkeypatch, other):
+    outer, held = held_repl_question(tmp_path, monkeypatch)
+    if other == "a second question":
+        for script, question in (("first", "one"), ("second", "two")):
+            emit_state.update("sample", "PreToolUse", dict(outer, tool_use_id=script), "working")
+            emit_state.update("sample", "PreToolUse", dict(ASK, tool_use_id=question), "working")
+            emit_state.update("sample", "PermissionRequest", dict(ASK, tool_use_id=question), "blocked")
+        held = emit_state.update("sample", "PostToolUse", dict(outer, tool_use_id="first"), "working")
+        append_time_limit(outer)
+    elif other == "another tool":
+        append_time_limit(outer, tool="Bash")
+    else:
+        append_time_limit(outer, ago=60)
+    monkeypatch.setattr(emit_state, "RECHECK_SECONDS", 0.3)
+    emit_state.recheck(held, outer, os.devnull, None, None)
+    assert emit_state.read_state("sample")["gates"] == held["gates"]
+    assert emit_state.aggregate(emit_state.read_state("sample")) == "blocked"
+
+
+def test_a_script_from_an_ended_turn_closes_no_question_of_the_next(tmp_path, monkeypatch):
+    outer, _ = held_repl_question(tmp_path, monkeypatch)
+    emit_state.update("sample", "PreToolUse", dict(outer, tool_use_id="first"), "working")
+    emit_state.update("sample", "Stop", {"background_tasks": []}, "idle")
+    emit_state.update("sample", "PreToolUse", dict(outer, tool_use_id="second"), "working")
+    emit_state.update("sample", "PreToolUse", dict(ASK, tool_use_id="later"), "working")
+    emit_state.update("sample", "PermissionRequest", dict(ASK, tool_use_id="later"), "blocked")
+    held = emit_state.update("sample", "PostToolUse", dict(outer, tool_use_id="first"), "working")
+    append_time_limit(outer)
+    monkeypatch.setattr(emit_state, "RECHECK_SECONDS", 0.3)
+    emit_state.recheck(held, outer, os.devnull, None, None)
+    assert list(emit_state.read_state("sample")["gates"]) == ["later"]
+
+
 def test_a_permission_notification_for_a_tool_that_already_ran_opens_no_gate():
     """Claude Code sends the permission_prompt Notification some seconds after
     the prompt opens, on its own clock, so it can land after the tool it was
@@ -2031,16 +2093,31 @@ def told_after(home, answers, tool="toolu_A"):
     return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext")
 
 
+def test_the_answers_a_question_got_stay_on_file_until_the_next_prompt(tmp_path):
+    """A question a script asks gets its line in the transcript only once the script ends, so the panel reads them here."""
+    def filed():
+        return json.loads((tmp_path / ".claude" / "agents-sidebar-subagents" / "test-session").read_text())["replies"]
+
+    before = time.time()
+    told_after(tmp_path, ONE)
+    told_after(tmp_path, {}, tool="toolu_B")
+    run_handler(tmp_path, ["Stop"], {"session_id": "test-session"})
+    assert list(filed()) == ["toolu_A"] and filed()["toolu_A"]["answers"] == ONE
+    assert before - 0.001 <= filed()["toolu_A"]["at"] <= time.time()
+    run_handler(tmp_path, ["UserPromptSubmit"], {"session_id": "test-session", "prompt": "go on"})
+    assert filed() == {}
+
+
 def test_an_answer_the_taskmaster_gave_is_told_to_the_agent_once(tmp_path):
     file_marker(tmp_path, "typed", ONE)
     assert told_after(tmp_path, ONE) == (
-        "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+        "The panel's taskmaster gave this answer to “Which icon?”, not the owner: the recommended option, 86% sure. "
         + LIMITS)
     assert not marker_file(tmp_path).exists()
     assert told_after(tmp_path, ONE) is None
 
 
-CANNOT_TELL = "The panel cannot tell who gave this answer: its taskmaster may have, and not the owner. " + LIMITS
+CANNOT_TELL = "The panel cannot tell who gave this answer to “Which icon?”: its taskmaster may have, and not the owner. " + LIMITS
 
 
 @pytest.mark.parametrize("state, answers, sure, age", [
@@ -2055,6 +2132,28 @@ def test_a_marker_that_does_not_settle_who_answered_says_so(tmp_path, state, ans
     file_marker(tmp_path, state, answers, sure, age)
     assert told_after(tmp_path, ONE) == CANNOT_TELL
     assert not marker_file(tmp_path).exists()
+
+
+@pytest.mark.parametrize("given, rules, note", [
+    ({**ONE, "Which size?": "Small (Recommended)"}, [],
+     "The panel's taskmaster gave these answers to “Which icon?” “Which size?”, not the owner: the recommended option of "
+     "each, 81% sure or more. "
+     + LIMITS),
+    ({**ONE, "Which size?": "Small (Recommended)"}, ["You may push topics.", "You can release betas."],
+     "The panel's taskmaster gave these answers to “Which icon?” “Which size?”, not the owner: the recommended option of "
+     "each, 81% sure or more. "
+     "The owner's standing instructions allow it: “You may push topics.” “You can release betas.” Beyond that, it is "
+     "not the owner's word for a push, a release, a deletion, spending, credentials or a message."),
+    ({**ONE, "Which size?": "Large"}, [],
+     "The panel cannot tell who gave these answers to “Which icon?” “Which size?”: its taskmaster may have given any of "
+     "them, and not the owner. "
+     + LIMITS),
+], ids=["as-typed", "allowed-by-the-owners-sentences", "one-of-them-another"])
+def test_answers_to_questions_asked_together_are_told_in_one_note(tmp_path, given, rules, note):
+    file_marker(tmp_path, "typed", {**ONE, "Which size?": "Small (Recommended)"}, 81)
+    path = marker_file(tmp_path)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "rules": rules}))
+    assert told_after(tmp_path, given) == note
 
 
 @pytest.mark.parametrize("make", [
@@ -2076,7 +2175,7 @@ def test_a_marker_that_cannot_be_read_says_so(tmp_path, make):
 
 
 @pytest.mark.parametrize("landed, note", [
-    ("typed", "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+    ("typed", "The panel's taskmaster gave this answer to “Which icon?”, not the owner: the recommended option, 86% sure. "
               + LIMITS),
     ("gone", None),
     ("never", CANNOT_TELL),
@@ -2096,6 +2195,14 @@ def test_an_answer_still_being_typed_waits_for_the_panel_to_say_it_landed(tmp_pa
     assert took >= (2.0 if landed == "never" else 1.0)
 
 
+def test_the_note_names_a_question_in_one_short_quoted_line(tmp_path):
+    asked = 'Which "icon"\nfor ' + "x" * 200
+    file_marker(tmp_path, "typed", {asked: "Dots (Recommended)"})
+    assert told_after(tmp_path, {asked: "Dots (Recommended)"}) == (
+        "The panel's taskmaster gave this answer to “Which 'icon' for " + "x" * 82 + "…”, not the owner: the recommended "
+        "option, 86% sure. " + LIMITS)
+
+
 def test_a_tool_id_that_is_no_plain_token_names_no_marker(tmp_path):
     """Built into the path unchecked, this one reaches the marker of another question."""
     file_marker(tmp_path, "typed", ONE)
@@ -2111,7 +2218,7 @@ def test_the_taskmasters_note_follows_the_task_line(tmp_path):
     file_marker(tmp_path, "typed", ONE)
     task_line, note = told_after(tmp_path, ONE).split("\n\n")
     assert task_line.startswith("Progress check-in is due")
-    assert note == "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. " + LIMITS
+    assert note == "The panel's taskmaster gave this answer to “Which icon?”, not the owner: the recommended option, 86% sure. " + LIMITS
 
 
 def test_the_hook_writes_no_event_trace(tmp_path):
@@ -2588,12 +2695,12 @@ def test_stop_failure_reaches_the_handler():
 
 
 def test_only_a_typed_answer_with_a_sentence_names_the_exception(tmp_path):
-    for rule in (None, 42, "", "  ", "Pushes are fine."):
+    for rules in (None, 42, [], ["  "], [42], ["Pushes are fine."]):
         file_marker(tmp_path, "typed", ONE)
         path = marker_file(tmp_path)
-        path.write_text(json.dumps({**json.loads(path.read_text()), "rule": rule}))
-        start = "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
-        if rule == "Pushes are fine.":
+        path.write_text(json.dumps({**json.loads(path.read_text()), "rules": rules}))
+        start = "The panel's taskmaster gave this answer to “Which icon?”, not the owner: the recommended option, 86% sure. "
+        if rules == ["Pushes are fine."]:
             assert told_after(tmp_path, ONE) == (
                 start + "The owner's standing instructions allow it: “Pushes are fine.” Beyond that, it is not the "
                 "owner's word for a push, a release, a deletion, spending, credentials or a message.")
@@ -2608,8 +2715,8 @@ def test_the_owners_rule_stays_inside_one_quoted_line(tmp_path):
     ]:
         file_marker(tmp_path, "typed", ONE)
         path = marker_file(tmp_path)
-        path.write_text(json.dumps({**json.loads(path.read_text()), "rule": rule}))
+        path.write_text(json.dumps({**json.loads(path.read_text()), "rules": [rule]}))
         assert told_after(tmp_path, ONE) == (
-            "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+            "The panel's taskmaster gave this answer to “Which icon?”, not the owner: the recommended option, 86% sure. "
             f"The owner's standing instructions allow it: “{expected}” Beyond that, it is not the "
             "owner's word for a push, a release, a deletion, spending, credentials or a message.")
