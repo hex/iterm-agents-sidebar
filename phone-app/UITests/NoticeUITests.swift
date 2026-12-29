@@ -60,7 +60,7 @@ final class NoticeUITests: XCTestCase {
         let notices = app.switches["settings.notices"].firstMatch
         scroll(list, until: notices, in: app)
         XCTAssertEqual(notices.value as? String, "0")
-        notices.switches.firstMatch.tap()
+        notices.tap()
         let allow = springboard.buttons["Allow"]
         try await until("iOS's prompt for notifications", upTo: .seconds(20)) { allow.exists && allow.isHittable }
         allow.tap()

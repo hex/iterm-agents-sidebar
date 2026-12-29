@@ -297,6 +297,7 @@ private struct LockScreen: View {
     let button: String
     let symbol: String
     let action: @MainActor () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var detailSize: CGFloat = 14
 
     var body: some View {
         LockFrame(snapshot: snapshot) {
@@ -311,7 +312,7 @@ private struct LockScreen: View {
                             .font(.body.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier(identifier)
-                        Text(detail).font(.system(size: 14)).foregroundStyle(.secondary)
+                        Text(detail).font(.system(size: detailSize)).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -365,7 +366,7 @@ private struct LockFrame<Slip: View>: View {
 private struct LockBackdrop: View {
     let snapshot: PanelFrame?
     @Environment(\.colorScheme) private var scheme
-    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @PanelTextScale private var textScale
 
     var body: some View {
         if let snapshot {
@@ -383,7 +384,7 @@ private struct LockBackdrop: View {
             .environment(\.panelScale, textScale)
             .background(ink.bg)
             .compositingGroup()
-            .blur(radius: 26 * max(1, textScale))
+            .blur(radius: 26 * textScale)
             .overlay(ink.bg.opacity(0.3))
             .clipped()
         } else {

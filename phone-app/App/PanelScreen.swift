@@ -65,7 +65,7 @@ private struct PanelFindBar: View {
         HStack(spacing: 10) {
             filter
             HStack(spacing: px(6)) {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: "magnifyingglass").panelButtonGlyph()
                     .foregroundStyle(ink.dim)
                     .accessibilityHidden(true)
                 TextField("Search sessions", text: $text, prompt: Text(prompt).foregroundColor(ink.dim))
@@ -81,7 +81,7 @@ private struct PanelFindBar: View {
                     .accessibilityIdentifier("panel.find.field")
                 if !text.isEmpty {
                     Button { text = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        Image(systemName: "xmark.circle.fill").panelButtonGlyph()
                             .foregroundStyle(ink.dim)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
@@ -98,7 +98,7 @@ private struct PanelFindBar: View {
             .glass(in: .capsule, interactive: false)
             if let taskmaster { hood(taskmaster) }
             Button(action: settings) {
-                Image(systemName: "gearshape").font(.title3).foregroundStyle(ink.fg)
+                Image(systemName: "gearshape").font(.title3).panelButtonGlyph().foregroundStyle(ink.fg)
                     .frame(width: 50, height: 50).contentShape(.circle)
             }
             .glass(in: .circle)
@@ -147,7 +147,7 @@ private struct PanelFindBar: View {
                 }
             } label: {
                 if chip == .all {
-                    Image(systemName: "line.3.horizontal.decrease").font(.title3)
+                    Image(systemName: "line.3.horizontal.decrease").font(.title3).panelButtonGlyph()
                         .frame(width: 50, height: 50).contentShape(.circle)
                 } else {
                     HStack(spacing: 5) {
@@ -244,7 +244,7 @@ struct PanelScreen: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The iOS text size as a factor of the default's body: the panel's type and its line boxes grow by it.
-    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @PanelTextScale private var textScale
 
     init(panel: PanelSession, notices: NoticeSwitch, tap: NoticeTap, onScanAgain: @escaping () -> Void,
          fixedNow: Double? = nil, initialPick: PanelPick? = nil, initialTray: String? = nil,
@@ -378,13 +378,14 @@ struct PanelScreen: View {
             NavigationStack { detail(context) }
         }
         .navigationSplitViewStyle(.balanced)
-        .environment(\.panelScale, textScale)
         // A sheet shows the toasts over itself; the panel beneath keeps none, so each toast is on screen once.
         .overlay(alignment: .bottom) {
             if !compactTray.wrappedValue && settingsOpen == nil { PanelToasts(actions: actions, ink: context.ink) }
         }
         .sheet(isPresented: compactTray) { if let tray { traySheet(tray.id, context) } }
         .sheet(item: $settingsOpen) { settingsSheet($0, context) }
+        // Past the sheets, which take their environment from where they hang.
+        .environment(\.panelScale, textScale)
     }
 
     /// The slim top bar's one line: how many sessions the list holds and how many need you, in place of a title. From

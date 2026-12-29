@@ -38,9 +38,9 @@ struct PanelSettingsSheet: View {
     let onDone: () -> Void
     @State private var store: PanelSettingsStore
 
-    /// The pages the first page opens, and the one the taskmaster's opens.
+    /// The pages the first page opens, and the two the taskmaster's opens.
     enum Page: Hashable {
-        case topic(PanelSettingsTopic), howItDecides, history, activity, panel
+        case topic(PanelSettingsTopic), howItDecides, extraPrompt, history, activity, panel
     }
 
     /// The topics as the first page's cards group them.
@@ -91,6 +91,7 @@ struct PanelSettingsSheet: View {
         case .topic(.taskmaster): taskmasterPage
         case .howItDecides:
             PanelSettingsTopicPage(topic: .taskmaster, store: store, preview: nil, context: context)
+        case .extraPrompt: PanelExtraPromptPage(store: store, actions: actions, ink: ink)
         case let .topic(topic):
             PanelSettingsTopicPage(topic: topic, store: store, preview: topic == .onACard ? preview : nil,
                                    frame: frame, context: context)
@@ -220,22 +221,22 @@ struct PanelSettingsSheet: View {
         let label = "Answer from notifications"
         PanelSettingCard(ink: ink) {
             PanelSettingLine(first: true, ink: ink) {
-                VStack(alignment: .leading, spacing: 0) {
-                    PanelSettingControlRow(label: label, ink: ink) {
-                        HStack(spacing: px(6)) {
-                            if notices.isWorking { ProgressView().controlSize(.small) }
-                            PanelSettingSwitch(label: label, isOn: Binding(get: { notices.isOn }, set: { notices.turn($0) }),
-                                               ink: ink)
-                                .disabled(notices.isWorking)
-                                .accessibilityIdentifier("settings.notices")
-                        }
-                    }
-                    if let refusal = notices.refusal {
-                        Text(refusal).panelFont(11).foregroundStyle(ink.dim).fixedSize(horizontal: false, vertical: true)
-                            .padding(.bottom, 10)
-                            .accessibilityIdentifier("settings.notices.refusal")
+                PanelSettingControlRow(label: label, ink: ink) {
+                    HStack(spacing: px(6)) {
+                        if notices.isWorking { ProgressView().controlSize(.small) }
+                        PanelSettingSwitch(isOn: notices.isOn, ink: ink)
                     }
                 }
+            }
+            .panelSwitchRow(label, isOn: Binding(get: { notices.isOn }, set: { notices.turn($0) }),
+                            note: notices.isWorking ? "In progress" : nil)
+            .disabled(notices.isWorking)
+            .accessibilityIdentifier("settings.notices")
+            if let refusal = notices.refusal {
+                Text(refusal).panelFont(11).foregroundStyle(ink.dim).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier("settings.notices.refusal")
             }
         }
         PanelSettingFoot(words: "On this device: while you're away from the Mac, a session's question comes here with its "
@@ -248,7 +249,8 @@ struct PanelSettingsSheet: View {
         PanelSettingCard(ink: ink) {
             opens(.history, as: "history", .symbol("clock.arrow.circlepath"), "History", first: true)
             opens(.activity, as: "activity", .symbol("chart.bar"), "Activity")
-            opens(.panel, as: "panel", .symbol("macwindow"), "The panel", summary: "Rebuild, repository, releases")
+            opens(.panel, as: "panel", .symbol("macwindow"), "The panel",
+                  summary: frame?.repository == nil ? "Rebuild" : "Rebuild, repository, releases")
         }
     }
 
@@ -263,14 +265,16 @@ struct PanelSettingsSheet: View {
                         actions.send(.rebuild, subject: "Panel", action: "Rebuild")
                     }
                 }
-                PanelSettingLine(ink: ink) {
-                    panelSheetButton("Open the repository on the Mac") {
-                        actions.send(.github(.repository), subject: "GitHub", action: "Open the repository")
+                if frame?.repository != nil {
+                    PanelSettingLine(ink: ink) {
+                        panelSheetButton("Open the repository on the Mac") {
+                            actions.send(.github(.repository), subject: "GitHub", action: "Open the repository")
+                        }
                     }
-                }
-                PanelSettingLine(ink: ink) {
-                    panelSheetButton("Open the releases on the Mac") {
-                        actions.send(.github(.releases), subject: "GitHub", action: "Open the releases")
+                    PanelSettingLine(ink: ink) {
+                        panelSheetButton("Open the releases on the Mac") {
+                            actions.send(.github(.releases), subject: "GitHub", action: "Open the releases")
+                        }
                     }
                 }
             }

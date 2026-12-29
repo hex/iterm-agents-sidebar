@@ -168,6 +168,7 @@
      "window_id": "w1"
     },
     {
+     "agents": 2,
      "band": "blocked",
      "blocked_since": 1789480800,
      "busy_kids": 1,
@@ -262,6 +263,7 @@
  "links": [],
  "partners": [],
  "phone_rev": 0,
+ "repository": "https://github.com/example/agents-sidebar",
  "settings_rev": 0,
  "statusline": "missing",
  "taskmaster": {

@@ -33,7 +33,7 @@ STYLE_WRITERS = {
     "animateRows", "ghostOf", "moveDrag", "placeFixed", "placeRefusal", "drawTether", "seam", "unseam",
     "confirmLink", "stepLanding",
     # the settings sheet
-    "settingRow",
+    "settingRow", "wordsRow",
     # the pairing QR's module count, written on the live image only when it changed
     "paintPhone",
 }
@@ -42,7 +42,7 @@ LISTENER_OWNERS = {
     # the trampoline every built node's handlers run through
     "listen",
     # nodes made once, or on an event: the details card, the floating menu, the settings sheet, the offers
-    "paintBreakdown", "ctxOpener", "ctxDeferred", "menuFor", "settingSwitch", "settingRow", "settingsBody", "paintUninstall", "githubRow",
+    "paintBreakdown", "ctxOpener", "ctxDeferred", "menuFor", "settingSwitch", "settingRow", "wordsRow", "settingsBody", "paintUninstall", "githubRow",
     "paintVersion", "paintOffer",
 }
 

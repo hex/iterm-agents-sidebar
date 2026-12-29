@@ -171,19 +171,35 @@ private struct PanelGuideMark: Shape {
     }
 }
 
-/// A setting's switch: the system's, drawn at page.html's small size in the panel's lit green. Its label is for
-/// VoiceOver only; the row shows its own words beside it.
+/// A setting's switch as its row shows it: the system's, drawn at page.html's small size in the panel's lit green. It
+/// takes no touch of its own; the row it stands in is the switch, through `panelSwitchRow`.
 struct PanelSettingSwitch: View {
-    let label: String
-    let isOn: Binding<Bool>
+    let isOn: Bool
     let ink: PanelInk
 
     var body: some View {
-        Toggle(label, isOn: isOn)
+        Toggle("", isOn: .constant(isOn))
             .labelsHidden()
             .tint(ink.lit)
+            .animation(.default, value: isOn)
             .scaleEffect(0.72, anchor: .trailing)
+            .allowsHitTesting(false)
     }
+}
+
+extension View {
+    /// Makes this row one switch: a tap anywhere across it turns `isOn` over, and VoiceOver reads the whole row as the
+    /// switch `label`, with `note` as what it says beyond that.
+    func panelSwitchRow(_ label: String, isOn: Binding<Bool>, note: String? = nil) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: { contentShape(.rect) }
+            .buttonStyle(PanelSwitchRowStyle())
+            .accessibilityRepresentation { Toggle(label, isOn: isOn).accessibilityHint(note ?? "") }
+    }
+}
+
+/// The row as it is, pressed or not: the switch's own move is what a tap shows.
+private struct PanelSwitchRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 /// A number setting as page.html draws it: its name with the value beside it, a rail filled up to the knob, and the
@@ -191,8 +207,8 @@ struct PanelSettingSwitch: View {
 /// by as far as the finger has come, and saves it once let go. A drag that sets off up or down, from the knob or
 /// anywhere else on the row, scrolls the page, and a touch that goes nowhere changes nothing.
 struct PanelSettingRail: View {
-    /// How far down the row its name's middle is, where an option's guide line meets it.
-    static let elbow: CGFloat = 20
+    /// How far down the row its name's middle is, where an option's guide line meets it, at a text size of `scale`.
+    static func elbow(at scale: CGFloat) -> CGFloat { 12 + 8 * scale }
 
     let label: String
     let value: Double
@@ -231,7 +247,15 @@ struct PanelSettingRail: View {
                         Text(figure(scale.range.upperBound))
                     }
                 } else {
-                    stopNames(at: scale.nearest(shown))
+                    // Every name while there is room for all of them, and else the two ends', as under a long range.
+                    ViewThatFits(in: .horizontal) {
+                        stopNames(at: scale.nearest(shown))
+                        HStack {
+                            Text(stops[0])
+                            Spacer()
+                            Text(stops[stops.count - 1])
+                        }
+                    }
                 }
             }
             .panelFont(10)
@@ -258,22 +282,22 @@ struct PanelSettingRail: View {
         }
     }
 
-    /// Each stop's name under its mark, the two ends' names flush with the rail's.
+    /// Each stop's name under its mark, the two ends' names flush with the rail's. A name keeps the room it takes as the
+    /// current one, so moving the knob never changes which names fit.
     private func stopNames(at stop: Double) -> some View {
-        GeometryReader { row in
-            let travel = row.size.width - 2 - knob
+        PanelStopNames(inset: knob / 2) {
             ForEach(stops.indices, id: \.self) { index in
                 let edge: Alignment = index == 0 ? .leading : index == stops.count - 1 ? .trailing : .center
-                let middle = 1 + knob / 2 + travel * scale.fraction(of: Double(index))
-                Text(stops[index])
-                    .fontWeight(Double(index) == stop ? .semibold : .regular)
-                    .foregroundStyle(Double(index) == stop ? ink.fg : ink.dim)
-                    .fixedSize()
-                    .frame(width: 0, alignment: edge)
-                    .offset(x: edge == .leading ? 1 : edge == .trailing ? row.size.width - 1 : middle)
+                Text(stops[index]).fontWeight(.semibold).hidden()
+                    .overlay(alignment: edge) {
+                        Text(stops[index])
+                            .fontWeight(Double(index) == stop ? .semibold : .regular)
+                            .foregroundStyle(Double(index) == stop ? ink.fg : ink.dim)
+                            .fixedSize()
+                    }
             }
         }
-        .frame(height: px(13))
+        .padding(.horizontal, 1)
     }
 
     /// The rail, its fill and its knob, which has `travel` points to go from one end of the range to the other.
@@ -378,6 +402,10 @@ struct PanelTextSizeStepper: View {
     let size: PanelTextSize
     let ink: PanelInk
     let save: (PanelTextSize) -> Void
+    @Environment(\.panelScale) private var scale
+
+    /// page.html's 26 at the default text size, and what a larger figure needs.
+    private var height: CGFloat { px(11 + 15 * scale) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -386,8 +414,9 @@ struct PanelTextSizeStepper: View {
                 .panelFont(11, .semibold, mono: true)
                 .monospacedDigit()
                 .foregroundStyle(ink.fg)
-                .padding(.horizontal, px(2))
-                .frame(minWidth: px(34), minHeight: px(26))
+                .fixedSize()
+                .padding(.horizontal, px(4))
+                .frame(minWidth: px(34), minHeight: height)
                 .overlay(alignment: .leading) { Rectangle().fill(ink.fg.opacity(0.12)).frame(width: 0.5) }
                 .overlay(alignment: .trailing) { Rectangle().fill(ink.fg.opacity(0.12)).frame(width: 0.5) }
                 .accessibilityLabel("Text size")
@@ -395,11 +424,11 @@ struct PanelTextSizeStepper: View {
             step("+", "Larger text size", to: size.larger)
         }
         .background {
-            // The box stays 26 high as on page.html. Each button keeps the full sheet tap target.
+            // The box is lower than its buttons, which keep the full sheet tap target.
             RoundedRectangle(cornerRadius: px(7))
                 .fill(ink.fg.opacity(0.05))
                 .strokeBorder(ink.fg.opacity(0.16), lineWidth: 0.5)
-                .frame(height: px(26))
+                .frame(height: height)
         }
     }
 
@@ -417,6 +446,38 @@ struct PanelTextSizeStepper: View {
         .disabled(next == nil)
         .opacity(next == nil ? 0.35 : 1)
         .accessibilityLabel(label)
+    }
+}
+
+/// Names under a row of marks as far apart as each other, the first `inset` from the rail's start and the last from its
+/// end: the two ends' names flush with the rail, each other one centred on its mark. It asks for the width at which no
+/// name comes within 4 points of the next.
+private struct PanelStopNames: Layout {
+    let inset: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        // How far a name reaches from its mark toward its neighbour.
+        func reach(_ index: Int) -> CGFloat {
+            index == 0 || index == sizes.count - 1 ? sizes[index].width - inset : sizes[index].width / 2
+        }
+        let apart = sizes.indices.dropLast().map { reach($0) + 4 + reach($0 + 1) }.max() ?? 0
+        let needed = 2 * inset + apart * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: max(proposal.replacingUnspecifiedDimensions(by: .zero).width, needed),
+                      height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let last = subviews.count - 1
+        for (index, name) in subviews.enumerated() {
+            switch index {
+            case 0: name.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: .unspecified)
+            case last: name.place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing, proposal: .unspecified)
+            default:
+                let mark = bounds.minX + inset + (bounds.width - 2 * inset) * CGFloat(index) / CGFloat(last)
+                name.place(at: CGPoint(x: mark, y: bounds.minY), anchor: .top, proposal: .unspecified)
+            }
+        }
     }
 }
 
@@ -442,9 +503,10 @@ struct PanelSettingMenu: View {
                     .foregroundStyle(ink.dim)
             }
             .padding(.horizontal, px(6))
-            .frame(height: px(24))
+            .panelLine(24)
             .background(ink.fg.opacity(0.05), in: .rect(cornerRadius: px(7)))
             .overlay(RoundedRectangle(cornerRadius: px(7)).strokeBorder(ink.fg.opacity(0.16), lineWidth: 0.5))
+            .padding(.vertical, 6)
             .frame(minHeight: panelSheetTarget)
             .contentShape(.rect)
         }

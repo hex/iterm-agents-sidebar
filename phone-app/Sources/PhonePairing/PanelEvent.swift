@@ -42,6 +42,8 @@ public struct PanelFrame: Equatable, Sendable {
     public let version: String?
     /// The Mac read the font its terminals write in.
     public let readsTerminalFont: Bool
+    /// The GitHub page of the panel's own checkout; nil for a checkout that came from elsewhere.
+    public let repository: String?
 
     /// Claude Code has no login the panel could add: it stores no account the sessions run on, and names no other.
     public var lacksLogin: Bool {
@@ -55,7 +57,7 @@ public struct PanelFrame: Equatable, Sendable {
                 taskmaster: PanelTaskmaster? = nil, settingsRev: Int? = nil, closedWindows: PanelClosedWindows? = nil,
                 lowDisk: PanelLowDisk? = nil, machines: [PanelMachine] = [], switching: PanelSwitching? = nil,
                 handOffs: [PanelHandOff] = [], unreadableSections: [PanelUnreadableSection] = [], version: String? = nil,
-                readsTerminalFont: Bool = false) {
+                readsTerminalFont: Bool = false, repository: String? = nil) {
         self.groups = groups
         self.cardSettings = cardSettings
         self.accounts = accounts
@@ -76,6 +78,7 @@ public struct PanelFrame: Equatable, Sendable {
         self.unreadableSections = unreadableSections
         self.version = version
         self.readsTerminalFont = readsTerminalFont
+        self.repository = repository
     }
 }
 
@@ -138,11 +141,14 @@ public struct PanelTaskmasterAnswer: Equatable, Sendable, Identifiable {
         public let option: String
         /// How sure the model was, in percent.
         public let sure: Int
+        /// The sentence of the owner's extra prompt that allowed it; nil when it needed none.
+        public let rule: String?
 
-        public init(question: String, option: String, sure: Int) {
+        public init(question: String, option: String, sure: Int, rule: String? = nil) {
             self.question = question
             self.option = option
             self.sure = sure
+            self.rule = rule
         }
     }
 
@@ -803,6 +809,7 @@ public enum PanelEvent: Equatable, Sendable {
         }
         let version = section("version", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.string() }
         let font = section("terminal_font", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.string() }
+        let repository = section("repository", nullIsAbsent: true) { (field) throws(PanelEventRefusal) in try field.string() }
         return .snapshot(PanelFrame(groups: groups, cardSettings: cardSettings, accounts: store?.accounts,
                                     loginToAdd: store?.loginToAdd, codex: codex,
                                     terminalBackground: background, update: update,
@@ -811,7 +818,7 @@ public enum PanelEvent: Equatable, Sendable {
                                     closedWindows: closed, lowDisk: lowDisk, machines: machines ?? [],
                                     switching: store?.switching, handOffs: handOffs ?? [],
                                     unreadableSections: unreadableSections, version: version,
-                                    readsTerminalFont: font != nil))
+                                    readsTerminalFont: font != nil, repository: repository))
     }
 
     /// The gateway's addresses event, `{"l": ..., "h": ..., "t": ...}` with the QR's fields and rules, each field once
@@ -1131,7 +1138,8 @@ struct FrameJSON {
                     let asked = try value.object()
                     return PanelTaskmasterAnswer.Question(question: try asked.required("question").string(),
                                                           option: try asked.required("option").string(),
-                                                          sure: try asked.required("sure").integer())
+                                                          sure: try asked.required("sure").integer(),
+                                                          rule: try asked.optional("rule")?.string())
                 },
                 reason: try fields.required("reason").string())
         }

@@ -80,6 +80,9 @@ extension PanelTaskmasterWeek {
     }
 }
 
+/// The owner's sentence that allowed an answer, in page.html's words.
+public func panelRuleWords(_ rule: String) -> String { "Your words: “\(rule)”" }
+
 /// The values page.html offers for a number at a few stops, which stand equally far apart on its rail.
 public struct PanelStops: Equatable, Sendable {
     public let values: [Int]

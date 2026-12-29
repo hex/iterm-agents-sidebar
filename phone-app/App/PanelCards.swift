@@ -9,8 +9,17 @@ func px(_ value: CGFloat) -> CGFloat { value * k }
 
 extension EnvironmentValues {
     /// How far the iOS text size scales the panel's type: 1 at the default size, where the cards keep the Mac panel's
-    /// sizes; set from a @ScaledMetric relative to body.
+    /// sizes; set from a `PanelTextScale`.
     @Entry var panelScale: CGFloat = 1
+}
+
+/// The iOS text size as a factor of the default's body. It never goes under 1, for the panel's smallest type is already
+/// as small as iOS sets any.
+@propertyWrapper struct PanelTextScale: DynamicProperty {
+    /// A scaled metric is rounded to a pixel: a base of 1 would skip whole text sizes.
+    @ScaledMetric(relativeTo: .body) private var hundred: CGFloat = 100
+
+    var wrappedValue: CGFloat { max(1, hundred / 100) }
 }
 
 /// A page.html font size, grown with the iOS text size.
@@ -81,7 +90,7 @@ struct PanelFlow: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         var placed = Set<Int>()
-        for row in rows(subviews, width: bounds.width) {
+        for row in rows(subviews, width: proposal.width ?? .infinity) {
             var x = bounds.minX
             for (index, size) in zip(row.indices, row.sizes) {
                 subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
@@ -117,7 +126,8 @@ struct PanelFlow: Layout {
             // A chip wider than the line gets the line's width, and wraps inside it.
             let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
             let gap = spacing + (dot.map { $0.size.width + spacing } ?? 0)
-            if row.width + gap + size.width > width, !row.indices.isEmpty {
+            // A line that gets back the width it asked for differs from it by a rounding, and still fits.
+            if row.width + gap + size.width > width + 0.5, !row.indices.isEmpty {
                 rows.append(row)
                 row = Row()
             }
@@ -696,7 +706,7 @@ struct PanelChildLine: View {
                     }
                 }
             }
-            .frame(width: px(8), height: px(8))
+            .frame(width: px(8) * scale, height: px(8))
             .padding(.top, px(3))
             VStack(alignment: .leading, spacing: px(0.6)) {
                 HStack(spacing: px(5)) {
@@ -925,18 +935,20 @@ struct PanelCard: View {
     private var nameInk: Color {
         switch face {
         case .waiting?: context.ink.blockedText
-        case .idle?, .exited?: context.ink.dim
         case .done?: context.ink.fg
-        default: context.ink.name
+        case .working?, .long?: context.ink.name
+        case nil where row.work.job != nil: context.ink.name
+        case .idle?, .exited?, .noReport?, nil: context.ink.dim
         }
     }
 
-    /// 650 on a waiting card, between semibold and bold; 600 while it works; 500 at rest.
+    /// 650 on a waiting card, between semibold and bold; 600 while it works or its shell runs a program; 500 at rest.
     private var nameFont: PanelFont {
         switch face {
         case .waiting?: PanelFont(size: 14, weight: .semibold, mono: false, exactWeight: UIFont.Weight(rawValue: 0.35))
-        case .idle?, .done?, .exited?, nil: PanelFont(size: 14, weight: .medium, mono: false)
-        default: PanelFont(size: 14, weight: .semibold, mono: false)
+        case .working?, .long?: PanelFont(size: 14, weight: .semibold, mono: false)
+        case nil where row.work.job != nil: PanelFont(size: 14, weight: .semibold, mono: false)
+        case .idle?, .done?, .exited?, .noReport?, nil: PanelFont(size: 14, weight: .medium, mono: false)
         }
     }
 

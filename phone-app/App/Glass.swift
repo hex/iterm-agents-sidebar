@@ -14,6 +14,11 @@ func panelSheetButton(_ title: String, action: @escaping () -> Void) -> some Vie
     }
 }
 
+extension View {
+    /// A glyph on a button of fixed size: it follows the text size as far as the button has room for it.
+    func panelButtonGlyph() -> some View { dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+}
+
 /// A surface of glass in `shape`: iOS 26's Liquid Glass, or the regular material before it.
 struct Glass<S: Shape>: ViewModifier {
     let shape: S

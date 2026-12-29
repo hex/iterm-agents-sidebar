@@ -867,6 +867,8 @@ def check(env, done, received, calls):
         ("/accounts", {"op": "add"}, 200),
         ("/settings", {"taskmaster": True}, 200),
         ("/settings", {"taskmaster_wait": 30}, 200),
+        # The words typed before their page closed were sent by the Save that followed, once.
+        ("/settings", {"taskmaster_prompt": "Leave main to me."}, 200),
         ("/taskmaster", {"op": "go_back", "session": "s-review", "id": ANSWER}, 200),
         # On again after the Mac switched it off under the open page.
         ("/settings", {"taskmaster": True}, 200),
@@ -946,6 +948,7 @@ def check(env, done, received, calls):
     assert (saved["auto_switch"], saved["activity_cache"]) == (True, True), env.settings.read_text()
     assert (saved["taskmaster"], saved["taskmaster_wait"], saved["taskmaster_sureness"], saved["taskmaster_left"]) == \
         (True, 30, 90, []), env.settings.read_text()
+    assert saved["taskmaster_prompt"] == "Leave main to me.", env.settings.read_text()
     assert env.taken == list(STEPS), env.taken
 
 

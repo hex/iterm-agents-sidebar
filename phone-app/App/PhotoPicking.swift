@@ -114,9 +114,12 @@ private struct PhotoMenu: View {
                     .font(.footnote).foregroundStyle(.red)
                     .padding(.bottom, 8)
             }
-            Toggle("Full size", isOn: $fullSize)
+            Toggle("Full size", isOn: .constant(fullSize))
                 .tint(Color.panelOrange)
+                .animation(.default, value: fullSize)
+                .allowsHitTesting(false)
                 .frame(minHeight: panelSheetTarget)
+                .panelSwitchRow("Full size", isOn: $fullSize)
             Text(fullSize ? "2,576 px, up to 3 MiB, for fine detail." : "Shrunk to 256 KiB at most.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(.bottom, 8)

@@ -421,6 +421,10 @@ final class PanelActions {
                 retryAnswer: retry)
     }
 
+    /// The owner's words for the taskmaster while they are typed: they stay until saved or cancelled, whatever closes
+    /// their page or the sheet.
+    var promptDraft: PanelExtraPrompt?
+
     /// The taskmaster's answers a Go back is out for, and those whose session took one, by the answer's id.
     private(set) var goingBack: Set<String> = []
     private(set) var wentBack: Set<String> = []

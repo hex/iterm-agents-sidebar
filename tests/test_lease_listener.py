@@ -395,7 +395,7 @@ async def test_a_lease_saves_taskmaster_settings_but_cannot_replace_the_folder_l
     async with daemon_at(short_folder, gateway=True) as env:
         expected = without_networks(sidebar.DEFAULT_SETTINGS)
         for change in ({"taskmaster": True}, {"taskmaster_model": "haiku"}, {"taskmaster_sureness": 60},
-                       {"taskmaster_wait": 5}):
+                       {"taskmaster_wait": 5}, {"taskmaster_prompt": "Ask before merging."}):
             expected.update(change)
             with connected(env.path) as client:
                 client.sendall(request_bytes("POST", "/settings", json.dumps(change).encode()))

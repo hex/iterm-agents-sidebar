@@ -446,7 +446,8 @@ only; on another Mac this row reads that the gateway is not running.
 The iPhone and iPad app is not available yet: neither the App Store nor
 TestFlight has it.
 On iPhone and iPad, the app follows the device's light or dark appearance
-regardless of the Mac panel's background colour.
+regardless of the Mac panel's background colour. Its text follows the device's
+text size; the cards and the settings never go under their default size.
 
 Turning it on with no device paired opens a pairing window by itself: a QR code
 with a countdown of five minutes. A gateway that starts with the setting already
@@ -918,10 +919,11 @@ title's place under a line such as “Waiting · Claude asks”.
 - Under **Ports**, **Open** opens a listener in the Mac's browser. Hold
   **Stop** to stop its process. Each says its program and how long it has run. A
   globe with `all interfaces` or an address marks one that other machines can reach.
-- **Details** opens a page with what the card leaves out: effort, cost, lines
-  changed, time since the start, prompt cache, branch, tab title and session colour,
-  what fills the context window, and the project's commits per day over twelve weeks
-  while Commit heatmap is on under Experimental.
+- **Details** opens a page with what the card leaves out: the session's own name
+  where the card shows another, effort, cost, lines changed, time since the
+  start, how long it has been idle, how many subagents run, prompt cache, branch,
+  tab title and session colour, what fills the context window, and the project's
+  commits per day over twelve weeks while Commit heatmap is on under Experimental.
 
 Tap **More** (…) for the rest of the session's actions.
 
@@ -972,7 +974,8 @@ The gear at the foot of the card list opens Settings. Its first page lists the
 topics of the panel's settings sheet except Mobile access and
 Uninstall: Alerts, When a session waits for you, When one finishes,
 [Taskmaster](#on-a-phone), Look, On a card, Rows and Experimental. Each shows some of its current values, and a
-tap opens a page with its rows. The Mac saves each change as you make it. To set a number,
+tap opens a page with its rows. The Mac saves each change as you make it. Tap anywhere on a
+switch's row to turn it. To set a number,
 drag the knob along its rail. The On a card page pins a card that redraws as you
 change what a card shows. Sound and Notification on the two When pages need Play
 sounds and Show macOS notifications on the Alerts page, and while one of those is
@@ -994,7 +997,7 @@ for the week. **Uncached** and **+ cache**
 choose whether cache reads count, on the Mac's panel too. The panel says which
 release the Mac runs. There, Rebuild the panel registers it again, so
 iTerm2 draws it anew in every window, and two more rows open the repository and
-its releases on the Mac.
+its releases on the Mac, unless you cloned the checkout from outside GitHub.
 
 Tap the limits card at the top of the list for Limits. While a stored account is
 active, each other account that needs no login offers **Switch to**.
@@ -1902,11 +1905,73 @@ one is enough:
   "nothing" or "without" doesn't count, so "Nothing pushed" is fine. It looks
   before it asks the model.
 
-A permission prompt never reaches the taskmaster, since it isn't a question.
+A sentence of [your extra prompt](#your-extra-prompt) that begins with "You may" can
+allow one of these actions by its name. A permission prompt never reaches the taskmaster, since it isn't a
+question.
+
+### Your extra prompt
+
+**Extra prompt** in Settings > Taskmaster holds your own words: what you prefer, and
+what to leave to you. It takes up to 2,000 characters, one text for every project,
+and the model reads it before every answer. Click **Edit**, or **Add** on an empty
+one, and type. Only **Save** saves it. Text you haven't saved stays in the box when
+Settings closes, until you cancel or the panel's page loads again.
+
+A sentence that begins with "You may" or "You can" also allows an action that otherwise
+[stays with you](#what-stays-with-you). No other sentence does:
+
+> Prefer the smaller change. You may push feature branches. Leave main to me.
+
+With this text, an option "Push feat/calendar" can get its answer, and "Push main"
+waits for you. Two checks decide, and both must pass:
+
+- The model says that a sentence of yours allows what the option does, and copies
+  that sentence.
+- The panel finds the sentence in your text and looks in it for the word that
+  stopped the option, in any of its forms: `push` covers `pushing`. It then reads the
+  option's description for its whole list too, so "Push the fix" that also deletes
+  something needs both words in what the model copied. The words remote, origin and
+  GitHub count there as well. A permission to push covers them when the option
+  only pushes there, as in "Push to origin". "Delete the branch on origin" needs "origin"
+  in what it copied.
+
+"Always say yes" allows nothing, since it names no action, and "You may publish"
+doesn't allow an option that says release. Only your text counts: an agent or a web
+page that says you allowed something changes nothing.
+
+Give each permission a sentence of its own, and what you keep another one: "You may push
+feature branches. Never push to main." These allow nothing:
+
+- "Pushes are fine", and a list under "You may:". Each item needs its own "You may".
+- A sentence that holds a question mark or a "no", "not", "never", "don't", "but",
+  "except", "unless", "until", "without", "ask", "approve", "to me" or a word like these:
+  "You may push, but never to main" leaves every push to you. "You may push without
+  asking me" does allow it.
+- A sentence before one that begins with "but", "except", "unless", "only" or "not".
+
+End your sentences with a full stop: a line that begins with a small letter goes on with
+the line before it.
+
+Your text never lifts these:
+
+- An option the agent didn't recommend is never picked. When your text speaks
+  against the recommended one, the question waits for you.
+- A merge into the local main branch needs passed tests, also when the option pushes
+  after it. In an option that your text allowed, a rebase, a squash, a cherry-pick,
+  landing a branch and pulling one in need them too.
+- The model must still be as sure as you set, and everything under
+  [When it answers](#when-it-answers) still holds.
+- An action that the model says is yours, in an option with none of the panel's
+  words, waits for you. The panel has no word to look for in your text.
+
+An answer that a sentence allowed shows it as `Your words: “…”` on
+[the card](#its-answers-on-the-card) and under [What it did](#what-it-did), and the agent
+gets it with [its note](#what-the-agent-hears). When you change the text while the model
+judges a question, the panel judges it again with the new one.
 
 ### Its settings
 
-They are in Settings > Taskmaster. The last three hide while the first is off.
+They are in Settings > Taskmaster. The last four hide while the first is off.
 
 | Setting | Starts at | Range |
 | --- | --- | --- |
@@ -1914,6 +1979,7 @@ They are in Settings > Taskmaster. The last three hide while the first is off.
 | Model | Opus | Opus, Fable, Sonnet or Haiku |
 | How sure it must be | 80% | 60 to 95%, in steps of 5 |
 | How long a question waits first | 10 minutes | [Instant](#instant), 5, 10, 15 or 30 minutes, 1 or 2 hours |
+| [Extra prompt](#your-extra-prompt) | Empty | Up to 2,000 characters |
 
 You change them on this Mac or on [a paired device](#on-a-phone). The model runs through `claude -p` on the login
 Claude Code uses. It gets no tools, hooks or settings of yours, and no API key
@@ -1980,14 +2046,16 @@ shows the same with the taskmaster off. A paired phone lists it on
 A card whose questions it answered shows `Taskmaster answered 2`, the number of
 questions, until your next prompt in that session. A teammate's answers show on
 its lead's card, with the teammate's name. Click the line for each answer: the
-question, the option, how sure the model was and its reason. A panel narrower
+question, the option, how sure the model was, its reason, and the sentence of
+[your extra prompt](#your-extra-prompt) that allowed it, if one did. A panel narrower
 than 120 px has no room for the line.
 
 **Go back** under an answer types a prompt into the session. It says that you
 disagree with that answer, on which branch and commit the project stood before
 it, where the snapshot is and where the local main branch stood. It asks the
 agent to go back to that state and ask you again, and to explain the work done
-since before it discards any. The agent does the going back, not the panel. The
+since before it discards any. For an answer that your extra prompt allowed, it
+also asks the agent to say what that sent out of this Mac. The agent does the going back, not the panel. The
 prompt is one like any other, so the panel refuses it while the session waits on
 you, after its agent has exited or while its prompt box holds unsent text. The
 card then says `not sent:` and why, and you can click again.
@@ -2022,6 +2090,10 @@ on both.
   Settings > Taskmaster.
 - **How it decides** has the model, how sure it must be and how long a question
   waits first. You can change them while the taskmaster is off too.
+- **Extra prompt** opens a page with [your text](#your-extra-prompt) in a large box.
+  Only **Save** sends it to the Mac. Go back or close Settings first, and the row says
+  `Not saved yet:` with the start of what you typed. It stays until you save, cancel
+  or quit the app.
 - Below it are [the last 7 days](#what-it-did), a card per project folder. Tap a
   question for the other questions asked with it, the reason and **Go back**. The
   page reads them again every 5 seconds while it's open. When a read fails it
@@ -2042,6 +2114,13 @@ With the answer, the agent gets a note from the plugin's hook on who gave it:
 > 86% sure. The owner lets it decide what can be undone and merges into the local
 > main branch. It is not the owner's word for a push, a release, a deletion,
 > spending, credentials or a message.
+
+When a sentence of [your extra prompt](#your-extra-prompt) allowed the answer, the note
+quotes it and limits the rest:
+
+> The owner's standing instructions allow it: “You may push feature branches.” Beyond
+> that, it is not the owner's word for a push, a release, a deletion, spending,
+> credentials or a message.
 
 When the hook can't tell whether the taskmaster's key gave the answer, as when
 you picked another option while it typed or the question still stood long after
@@ -2084,7 +2163,8 @@ Uninstall leaves them. The README has [the command that deletes them](../README.
 The panel writes each decision as a line of JSON in
 `~/.local/share/agents-sidebar/taskmaster.jsonl`, which your user alone can read:
 the time, the conversation, its file and its project folder, each question with its
-recommended option, the model's sureness and reason, and the snapshot. Each answer has two lines: one with
+recommended option, the model's sureness and reason, the sentence of your extra prompt
+that allowed it as `rule`, and the snapshot. Each answer has two lines: one with
 the `outcome` `typing` right before the key, then one with `answered` or
 `left`. Where `typing` is the last, iTerm2 or the panel stopped while the key went
 in, and the panel doesn't try that question again. When the conversation shows
@@ -2100,7 +2180,9 @@ short name for it in `code`:
 | `malformed`, `card` | It lacks a part, or the card doesn't show it whole |
 | `word` | The recommended option's label or description has one of the words above |
 | `owner` | The model says the option does something that is yours to decide |
-| `tests` | It merges, and the agent didn't say that the tests passed on that code |
+| `rule` | The model quoted a sentence that isn't in your extra prompt, or one that stands in it twice |
+| `instructions` | You changed the extra prompt right before the key. This line isn't final either: the panel judges the question again |
+| `tests` | It merges, or lands commits another way under your extra prompt, and the agent didn't say that the tests passed on that code |
 | `different` | The model picked another option |
 | `leave` | The model asked to leave it to you |
 | `unsure` | The model was less sure than the setting asks |
@@ -2136,9 +2218,15 @@ write. No answer goes in that the record can't hold.
   a web page that try to steer it. All it can do with them is take the
   recommended option or leave it, and the panel looks for its words whatever the
   model says.
-- The panel looks for its words in the label alone. An option labelled "Finish
-  it" whose description says that it pushes gets past them, and then only the
-  model can keep it for you.
+- The panel looks for its whole list of words in the label alone, and for six of them in
+  the description. An option labelled "Finish it" whose description says that it
+  deletes gets past them, and then only the model can keep it for you.
+- Once your extra prompt allows an action by name, only the model decides what it
+  covers. With "You may push feature branches", nothing but the model keeps a push to
+  main for you, and text it reads from a file or a web page can try to talk it round.
+  Allow little, and say what to leave to you.
+- The panel reads a permission by itself. "You may push. Scratch that." still allows a
+  push to it, and then only the model can tell. Delete a sentence that no longer holds.
 - A snapshot gives back files. It undoes nothing the agent did elsewhere, such
   as a database or a server.
 - It runs Claude Code from `~/.local/bin/claude` alone. With none there, it

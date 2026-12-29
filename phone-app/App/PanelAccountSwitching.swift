@@ -28,12 +28,14 @@ struct PanelAccountSwitching: View {
                         }
                         .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        PanelSettingSwitch(label: "Auto-switch", isOn: Binding(get: { asked ?? auto }, set: turn), ink: ink)
-                            .disabled(sending)
-                            .accessibilityIdentifier("limits.autoSwitch")
+                        PanelSettingSwitch(isOn: asked ?? auto, ink: ink)
                     }
                     .padding(.vertical, 8)
                 }
+                .panelSwitchRow("Auto-switch", isOn: Binding(get: { asked ?? auto }, set: turn),
+                                note: "Leaves the active account before a limit stops your sessions.")
+                .disabled(sending)
+                .accessibilityIdentifier("limits.autoSwitch")
             }
             if auto == true, let coming = switching?.coming {
                 line(coming.words, under: switching?.why, ink.warn).accessibilityIdentifier("limits.coming")

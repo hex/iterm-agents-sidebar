@@ -52,17 +52,16 @@ struct PanelTaskmasterPage: View {
                     Text(isOn ? "On" : "Off").panelFont(13, .semibold).foregroundStyle(ink.fg)
                     Text(standing).panelFont(11).foregroundStyle(ink.dim).fixedSize(horizontal: false, vertical: true)
                 }
-                .accessibilityHidden(true)
                 Spacer(minLength: 0)
-                PanelSettingSwitch(label: "Taskmaster", isOn: Binding(get: { isOn }, set: {
-                    store.save(.toggle(.taskmaster, $0), label: "Taskmaster")
-                }), ink: ink)
-                .accessibilityHint(standing)
-                .accessibilityIdentifier("taskmaster.switch")
+                PanelSettingSwitch(isOn: isOn, ink: ink)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: 64)
+            .panelSwitchRow("Taskmaster", isOn: Binding(get: { isOn }, set: {
+                store.save(.toggle(.taskmaster, $0), label: "Taskmaster")
+            }), note: standing)
+            .accessibilityIdentifier("taskmaster.switch")
             NavigationLink(value: PanelSettingsSheet.Page.howItDecides) {
                 PanelSettingPageRow(icon: .symbol("gauge.with.dots.needle.33percent"), name: PanelSettingsTopic.taskmaster.title,
                                     summary: PanelSettingsTopic.taskmasterWay(of: store.values), ink: ink)
@@ -71,7 +70,22 @@ struct PanelTaskmasterPage: View {
             .accessibilityLabel(PanelSettingsTopic.taskmaster.title)
             .accessibilityValue(PanelSettingsTopic.taskmasterWay(of: store.values) ?? "")
             .accessibilityIdentifier("taskmaster.howItDecides")
+            if let prompt = store.extraPrompt { extraPromptRow(prompt) }
         }
+    }
+
+    /// The owner's own words, by their start; a text typed and not saved says so.
+    private func extraPromptRow(_ saved: String) -> some View {
+        let start = (actions.promptDraft ?? PanelExtraPrompt(saved)).start
+        let summary = actions.promptDraft != nil ? "Not saved yet: \(start)"
+            : start.isEmpty ? "Your own words, read before every answer" : start
+        return NavigationLink(value: PanelSettingsSheet.Page.extraPrompt) {
+            PanelSettingPageRow(icon: .symbol("text.quote"), name: "Extra prompt", summary: summary, ink: ink)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Extra prompt")
+        .accessibilityValue(summary)
+        .accessibilityIdentifier("taskmaster.extraPrompt")
     }
 
     private var standing: String {
@@ -217,6 +231,7 @@ private struct PanelDecision: View {
                     Text(verbatim: "Recommended: \(panelOptionName(option))" + (asked.sure.map { " · \($0)% sure" } ?? ""))
                         .fontWeight(.medium).foregroundStyle(ink.fg)
                 }
+                if let rule = asked.rule { Text(verbatim: panelRuleWords(rule)).foregroundStyle(ink.dim) }
                 if let reason = asked.reason { Text(verbatim: reason).foregroundStyle(ink.dim) }
             }
             if let pane = decision.pane {

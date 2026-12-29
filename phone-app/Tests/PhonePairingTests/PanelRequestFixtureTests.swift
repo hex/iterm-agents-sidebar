@@ -90,10 +90,11 @@ private let everySetting: [PanelSetting] = {
         + PanelNumber.allCases.map { .number($0, numbers[$0]!) }
         + PanelNameList.allCases.map { .names($0, lists[$0]!) }
         + [.order(.attention), .providerMark(.corner), .shellFont(.mono), .cardStyle(.air), .cardAnatomy(.name),
-           .historyTab(.activity), .projectCommands(.menu), .taskmasterModel(.haiku)]
+           .historyTab(.activity), .projectCommands(.menu), .taskmasterModel(.haiku),
+           .taskmasterPrompt("Prefer the smaller change.\nYou may push “feature” branches.")]
 }()
 
-/// The settings a device may save, by kind, with each number's range and each choice's values.
+/// The settings a device may save, by kind, with each number's range, each choice's values and how long each text may be.
 private func settingsSchema() throws -> Data {
     let schema: [String: Any] = [
         "toggles": PanelToggle.allCases.map(\.rawValue),
@@ -114,6 +115,7 @@ private func settingsSchema() throws -> Data {
             "taskmaster_model": PanelTaskmasterModel.allCases.map(\.rawValue),
             "project_commands": PanelProjectCommandsPlace.allCases.map(\.rawValue),
         ],
+        "texts": [PanelSetting.taskmasterPromptKey: PanelExtraPrompt.longest],
     ]
     return try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys, .prettyPrinted]) + Data("\n".utf8)
 }
@@ -126,7 +128,7 @@ private let writing = ProcessInfo.processInfo.environment["WRITE_PANEL_REQUESTS"
     let keys = everySetting.map(\.key)
     #expect(Set(keys).count == keys.count)
     #expect(keys.count == PanelToggle.allCases.count + PanelWholeNumber.allCases.count + PanelNumber.allCases.count
-        + PanelNameList.allCases.count + 8)
+        + PanelNameList.allCases.count + 9)
 }
 
 @Test func thePanelRequestFixturesAreTheBytesThisDeviceSends() throws {
@@ -228,10 +230,12 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     try expectAnswer("taskmaster-leave", PanelRequest.leaveQuestions(of: session, true), done)
     try expectAnswer("taskmaster-go-back", PanelRequest.goBack(session, on: "one"), done)
     let chosen = PanelTaskmasterWeek.Question(question: "Which approach?", option: "Small", sure: 86, reason: "It fits.")
+    let allowed = PanelTaskmasterWeek.Question(question: "Which approach?", option: "Small", sure: 86, reason: "It fits.",
+                                               rule: "You may push feature branches.")
     let week = PanelTaskmasterWeek(days: 7, unread: 1, sessions: [
         .init(folder: "/tmp/project", pane: session, decisions: [
             .init(id: "one", at: 1789646399.5, outcome: .answered, code: nil, reason: nil, pane: session,
-                  questions: [chosen]),
+                  questions: [allowed]),
             .init(id: "two", at: 1789646398.5, outcome: .left, code: "word", reason: "Owner only.", pane: nil,
                   questions: [.init(question: "Share it?", option: "Push", sure: nil, reason: nil)]),
             .init(id: "three", at: 1789646397.5, outcome: .left, code: "set", reason: "Several questions.", pane: nil,
@@ -254,7 +258,7 @@ private func settingKeys(_ result: PanelResult<PanelSettings>) -> Set<String>? {
     let allKeys = Set(PanelToggle.allCases.map(\.rawValue) + PanelWholeNumber.allCases.map(\.rawValue)
         + PanelNumber.allCases.map(\.rawValue) + PanelNameList.allCases.map(\.rawValue)
         + ["order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands",
-           "taskmaster_model"])
+           "taskmaster_model", "taskmaster_prompt"])
     #expect(settingKeys(PanelRequest.settings.read(try answer("settings-read"))) == allKeys)
     let one = PanelRequest.settings.read(try answer("settings-save-one"))
     #expect(settingKeys(one) == allKeys)

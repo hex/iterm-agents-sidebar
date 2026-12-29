@@ -267,7 +267,7 @@ final class PanelActionUITests: XCTestCase {
         let auto = app.switches["Auto-switch"]
         scroll(page, until: auto, in: app)
         let was = try XCTUnwrap(auto.value as? String)
-        try await touch(auto.switches.firstMatch, in: app)
+        try await turn(auto, in: app)
         try await until("Auto-switch to turn over", upTo: .seconds(10)) { auto.value as? String != was && auto.isEnabled }
         try await step("accounts-off", in: steps)
         let add = app.buttons["limits.add"]
@@ -293,7 +293,7 @@ final class PanelActionUITests: XCTestCase {
         try await touch(hood, in: app)
         let power = app.switches["Taskmaster"]
         try await until("the taskmaster's page", upTo: .seconds(20)) { power.exists && power.value as? String == "0" }
-        try await touch(power.switches.firstMatch, in: app)
+        try await turn(power, in: app)
         try await until("the taskmaster to read on", upTo: .seconds(10)) { power.value as? String == "1" }
         try await step("taskmaster-on", in: steps)
         let how = app.buttons["taskmaster.howItDecides"]
@@ -306,6 +306,28 @@ final class PanelActionUITests: XCTestCase {
         app.navigationBars["How it decides"].buttons.element(boundBy: 0).tap()
         try await until("the row to say how it decides", upTo: .seconds(10)) {
             how.exists && how.value as? String == "Opus, at least 80% sure, after 30 minutes"
+        }
+        // The owner's own words: only Save sends them, and what was typed waits on the phone when its page closes first.
+        let prompt = app.buttons["taskmaster.extraPrompt"], box = app.textViews["extraPrompt.box"]
+        let save = app.buttons["extraPrompt.save"]
+        XCTAssertEqual(prompt.value as? String, "Your own words, read before every answer")
+        try await touch(prompt, in: app)
+        try await until("the box for the extra prompt", upTo: .seconds(10)) { box.isHittable }
+        XCTAssertFalse(save.isEnabled)
+        box.tap()
+        box.typeText("Leave main to me.")
+        XCTAssertEqual(app.staticTexts["extraPrompt.count"].label, "17 of 2,000")
+        app.navigationBars["Extra prompt"].buttons.element(boundBy: 0).tap()
+        try await until("the row to say the words are not saved", upTo: .seconds(10)) {
+            prompt.exists && prompt.value as? String == "Not saved yet: Leave main to me."
+        }
+        try await touch(prompt, in: app)
+        try await until("the words to still be there", upTo: .seconds(10)) {
+            box.isHittable && box.value as? String == "Leave main to me."
+        }
+        try await touch(save, in: app)
+        try await until("the row to show the saved words", upTo: .seconds(10)) {
+            prompt.exists && prompt.value as? String == "Leave main to me."
         }
         let decisions = app.buttons.matching(identifier: "taskmaster.decision")
         try await until("the last days' decisions", upTo: .seconds(20)) { decisions.count == 2 }
@@ -325,7 +347,7 @@ final class PanelActionUITests: XCTestCase {
         try await until("the page to show the Mac's change", upTo: .seconds(10)) {
             power.value as? String == "0" && how.value as? String == "Opus, at least 90% sure, after 30 minutes"
         }
-        try await touch(power.switches.firstMatch, in: app)
+        try await turn(power, in: app)
         try await until("the taskmaster to read on again", upTo: .seconds(10)) { power.value as? String == "1" }
         try await step("taskmaster-on-again", in: steps)
         app.buttons["settings.done"].tap()
@@ -387,7 +409,7 @@ final class PanelActionUITests: XCTestCase {
         let sounds = app.switches["Play sounds"]
         scroll(settingsPage, until: sounds, in: app)
         XCTAssertEqual(sounds.value as? String, "1")
-        try await touch(sounds.switches.firstMatch, in: app)
+        try await turn(sounds, in: app)
         try await until("Play sounds to read off", upTo: .seconds(10)) { sounds.value as? String == "0" }
         // The first page says what a page changed: Alerts no longer names sounds.
         try await leavePage("Alerts", in: app)
@@ -509,7 +531,7 @@ final class PanelActionUITests: XCTestCase {
         try await openPage("taskmaster", "Taskmaster", in: app)
         try await until("the last days' decisions again", upTo: .seconds(20)) { decisions.count == 2 }
         try await step("panel-off-again", in: steps)
-        try await touch(power.switches.firstMatch, in: app)
+        try await turn(power, in: app)
         try await toast("Settings · Taskmaster not sent: The Mac's panel is not running.", in: app, upTo: .seconds(30))
         XCTAssertEqual(power.value as? String, "1", "the switch shows a change the Mac never got")
         XCTAssertEqual(decisions.count, 2, "a save that failed took the last days away")
@@ -565,12 +587,18 @@ final class PanelActionUITests: XCTestCase {
     private func checkLockedList(in app: XCUIApplication) async throws {
         let list = app.scrollViews.firstMatch
         for _ in 0..<4 { list.swipeDown(velocity: .fast) }
-        let first = app.buttons.matching(identifier: "panel.answer").firstMatch
-        try await until("an answer near the top of the list", upTo: .seconds(10)) { first.isHittable }
-        let point = first.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).screenPoint
+        let answers = app.buttons.matching(identifier: "panel.answer")
+        try await until("an answer near the top of the list", upTo: .seconds(10)) { answers.firstMatch.isHittable }
+        let points = answers.allElementsBoundByIndex.filter(\.isHittable).map {
+            $0.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).screenPoint
+        }
         let locked = app.descendants(matching: .any).matching(identifier: "pairing.outcome.locked").firstMatch
         XCTAssertTrue(locked.waitForExistence(timeout: 330))
         XCTAssertFalse(app.buttons.matching(identifier: "panel.answer").firstMatch.exists)
+        // The lock's own button stands over the middle of the list, and a tap there unlocks.
+        // A tap a few points beside the button counts as one on it.
+        let unlock = app.buttons["pairing.unlock"].frame.insetBy(dx: -44, dy: -44)
+        let point = try XCTUnwrap(points.first { !unlock.contains($0) }, "Unlock at \(unlock) covers every answer of \(points)")
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: point.x, dy: point.y)).tap()
         XCTAssertTrue(locked.exists)
@@ -685,6 +713,13 @@ final class PanelActionUITests: XCTestCase {
     private func touch(_ element: XCUIElement, in app: XCUIApplication) async throws {
         try await uncover(element, in: app)
         element.tap()
+    }
+
+    /// Turns a switch by a tap on the words its row starts with, the row's other end from the switch itself.
+    @MainActor
+    private func turn(_ toggle: XCUIElement, in app: XCUIApplication) async throws {
+        try await uncover(toggle, in: app)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: toggle.frame.midY)).tap()
     }
 
     /// Waits until no toast lies over `element`, tapping away each one that has its outcome: the toasts stack over the

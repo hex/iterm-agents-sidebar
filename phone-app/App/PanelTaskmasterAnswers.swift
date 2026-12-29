@@ -59,6 +59,9 @@ struct PanelTaskmasterAnswers: View {
                         Spacer(minLength: 0)
                         Text("\(asked.sure)% sure").font(.footnote).foregroundStyle(ink.dim).monospacedDigit().fixedSize()
                     }
+                    if let rule = asked.rule {
+                        Text(verbatim: panelRuleWords(rule)).font(.footnote).foregroundStyle(ink.dim)
+                    }
                 }
                 .padding(.top, index == 0 ? 0 : 10)
                 .accessibilityElement(children: .combine)

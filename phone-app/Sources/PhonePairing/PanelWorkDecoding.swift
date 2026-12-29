@@ -28,6 +28,7 @@ extension FrameFields {
         return PanelSessionFacts(
             // The statusline's own value, passed on as it came: only text is a name.
             model: try? details?.optional("model", nullIsAbsent: true)?.string(),
+            sessionName: try? details?.optional("session_name", nullIsAbsent: true)?.string(),
             effort: try optional("effort", nullIsAbsent: true)?.string(),
             thinking: try details?.optional("thinking", nullIsAbsent: true)?.boolean() ?? false,
             fast: try details?.optional("fast_mode", nullIsAbsent: true)?.boolean() ?? false,
@@ -36,6 +37,8 @@ extension FrameFields {
             linesAdded: try details?.optional("lines_added", nullIsAbsent: true)?.integer() ?? 0,
             linesRemoved: try details?.optional("lines_removed", nullIsAbsent: true)?.integer() ?? 0,
             startedAt: try optional("started_at", nullIsAbsent: true)?.time(),
+            idleSince: try optional("idle_since", nullIsAbsent: true)?.time(),
+            agents: try optional("agents")?.integer() ?? 0,
             cacheHit: try details?.optional("cache_hit", nullIsAbsent: true)?.figure(),
             cacheColdAt: try details?.optional("cache_cold_at", nullIsAbsent: true)?.time(),
             // Claude Code may name a colour the panel draws none for.

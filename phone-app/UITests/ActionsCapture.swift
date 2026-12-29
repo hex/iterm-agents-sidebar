@@ -18,6 +18,7 @@ final class ActionsCapture: XCTestCase {
         ("taskmasterMenu", ["CAPTURE_TRAY": "s-luna"], nil),
         ("taskmasterPage", ["CAPTURE_SETTINGS": "taskmaster", "CAPTURE_WEEK": week], nil),
         ("taskmasterHow", ["CAPTURE_SETTINGS": "taskmaster", "CAPTURE_WEEK": week], nil),
+        ("taskmasterPrompt", ["CAPTURE_SETTINGS": "taskmaster", "CAPTURE_WEEK": week], nil),
         ("trayGate", ["CAPTURE_TRAY": "s9"], nil),
         ("trayChoice", ["CAPTURE_TRAY": "s-ask"], nil),
         ("trayTicks", ["CAPTURE_TRAY": "s-ask"], ticks),
@@ -67,7 +68,7 @@ final class ActionsCapture: XCTestCase {
         {"days": 7, "unread": 0, "sessions": [
           {"folder": "/work/cache", "pane": "s-luna", "decisions": [
             {"id": "toolu_2", "at": 1789479420, "outcome": "answered", "code": null, "reason": null, "pane": "s-luna", "questions": [
-              {"question": "Where should the size limit live?", "option": "In config.toml (Recommended)", "sure": 88, "reason": "The other limits of this service are read from there."}]},
+              {"question": "Push feat/eviction so CI runs?", "option": "Push it (Recommended)", "sure": 95, "effect": "owner", "rule": "You may push feature branches.", "reason": "The branch is a feature branch, and its tests passed."}]},
             {"id": "toolu_1", "at": 1789479120, "outcome": "answered", "code": null, "reason": null, "pane": "s-luna", "questions": [
               {"question": "Which entries should leave the cache first?", "option": "The least recently used (Recommended)", "sure": 94, "reason": "You asked for the smallest change, and the store already keeps the time of each read."}]},
             {"id": "toolu_0", "at": 1789477920, "outcome": "left", "code": "owner", "reason": "It deletes data.", "pane": null, "questions": [
@@ -101,7 +102,8 @@ final class ActionsCapture: XCTestCase {
     /// The controls this work adds, by identifier.
     private static let controls = ["tray.compose", "tray.more", "tray.answer", "tray.tick", "tray.tile", "tray.hold", "tray.send", "tray.replyBox",
                                    "toast.retry", "toast.stash", "panel.settings", "settings.alerts", "settings.waiting",
-                                   "panel.taskmaster", "taskmaster.howItDecides", "taskmaster.decision", "taskmaster.goBack",
+                                   "panel.taskmaster", "taskmaster.howItDecides", "taskmaster.extraPrompt",
+                                   "extraPrompt.cancel", "extraPrompt.save", "taskmaster.decision", "taskmaster.goBack",
                                    "panel.command", "panel.commands", "closedWindows.dismiss", "closedWindows.restore", "commands.command",
                                    "panel.warning", "panel.teammate", "tray.work",
                                    "settings.finished", "settings.taskmaster", "settings.look", "settings.onACard", "settings.rows",
@@ -159,7 +161,11 @@ final class ActionsCapture: XCTestCase {
             }
             if let kind = launch["CAPTURE_SETTINGS"] {
                 var shown = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any])
-                if kind == "taskmaster" { shown["taskmaster"] = true }
+                if kind == "taskmaster" {
+                    shown["taskmaster"] = true
+                    shown["taskmaster_prompt"] = "Prefer the smaller change. Leave how things look to me.\n"
+                        + "You may push feature branches. Leave main to me."
+                }
                 launch["CAPTURE_SETTINGS"] = String(decoding: try JSONSerialization.data(withJSONObject: shown), as: UTF8.self)
             }
             let app = XCUIApplication()
@@ -236,8 +242,9 @@ final class ActionsCapture: XCTestCase {
                             "option": "The least recently used (Recommended)", "sure": 94]],
              "reason": "You asked for the smallest change, and the store already keeps the time of each read."],
             ["id": "toolu_2", "at": 1789479420,
-             "questions": [["question": "Where should the size limit live?", "option": "In config.toml (Recommended)", "sure": 88]],
-             "reason": "The other limits of this service are read from there."],
+             "questions": [["question": "Push feat/eviction so CI runs?", "option": "Push it (Recommended)", "sure": 95,
+                            "rule": "You may push feature branches."]],
+             "reason": "The branch is a feature branch, and its tests passed."],
         ]
         // The fixture frame is the daemon's, read from the repository: groups of rows, or the capture stops here.
         frame["groups"] = (frame["groups"] as! [[String: Any]]).map { group in
@@ -353,7 +360,7 @@ final class ActionsCapture: XCTestCase {
             any("tray.more").tap()
             XCTAssertTrue(app.buttons["Leave its questions to me"].waitForExistence(timeout: 10), "\(name) offers no Leave")
         case "taskmasterPage":
-            let line = app.buttons.matching(identifier: "taskmaster.decision").element(boundBy: 1)
+            let line = app.buttons.matching(identifier: "taskmaster.decision").element(boundBy: 0)
             XCTAssertTrue(line.waitForExistence(timeout: 15), "\(name) lists no decisions")
             line.tap()
             XCTAssertTrue(any("taskmaster.goBack").waitForExistence(timeout: 10), "\(name) opens to no Go back")
@@ -361,6 +368,10 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(any("taskmaster.howItDecides").waitForExistence(timeout: 15), "\(name) has no How it decides")
             any("taskmaster.howItDecides").tap()
             XCTAssertTrue(app.navigationBars["How it decides"].waitForExistence(timeout: 10), "\(name) never opens it")
+        case "taskmasterPrompt":
+            XCTAssertTrue(any("taskmaster.extraPrompt").waitForExistence(timeout: 15), "\(name) has no Extra prompt")
+            any("taskmaster.extraPrompt").tap()
+            XCTAssertTrue(any("extraPrompt.box").waitForExistence(timeout: 10), "\(name) never opens it")
         case "trayGate":
             XCTAssertTrue(any("tray.answer").waitForExistence(timeout: 10), "\(name) shows no answers")
             XCTAssertEqual(labels("tray.answer"), ["Yes", "No"])
@@ -391,6 +402,7 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(app.buttons["settings.alerts"].waitForExistence(timeout: 15), "\(name) has no settings")
             XCTAssertEqual(app.buttons["settings.alerts"].value as? String, "Sounds at 40%, macOS notifications")
             XCTAssertFalse(any("settings.preview").exists, "\(name) pins a card to the first page")
+            XCTAssertTrue(app.switches["settings.notices"].exists, "\(name) has no switch for this device's notifications")
         case let state where Self.pages[state] != nil:
             let page = try XCTUnwrap(Self.pages[state])
             let row = app.buttons["settings.\(page.id)"]
@@ -402,6 +414,10 @@ final class ActionsCapture: XCTestCase {
             XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(name) shows no \(page.shows)")
             XCTAssertEqual(any("settings.preview").exists, page.id == "onACard", "\(name): the preview is On a card's alone")
             if let words = page.preview { try checkPreview(words, in: app, named: name) }
+            if state == "settingsWaiting" {
+                XCTAssertTrue(app.switches["Bring it forward"].isEnabled, "\(name) holds off a switch that needs no other")
+                XCTAssertFalse(app.switches["Go back once it resumes"].isEnabled, "\(name) offers a switch held off by the one above it")
+            }
             if state == "settingsManyAgents" {
                 XCTAssertTrue(app.switches["Subagents"].isHittable, "\(name)'s preview leaves its rows no room")
             }
@@ -431,7 +447,14 @@ final class ActionsCapture: XCTestCase {
             guard state == "restingCommands" else { return }
             any("panel.commands").tap()
             XCTAssertTrue(any("commands.command").waitForExistence(timeout: 10), "\(name) lists no commands")
-            XCTAssertEqual(app.buttons.matching(identifier: "commands.command").count, 4)
+            // A list builds only the rows it shows: at Accessibility L the fourth takes a scroll.
+            var listed = Set(labels("commands.command")), swipes = 0
+            while listed.count < 4 && swipes < 3 {
+                any("commands.command").swipeUp()
+                listed.formUnion(labels("commands.command"))
+                swipes += 1
+            }
+            XCTAssertEqual(listed.count, 4)
         case "restingGate":
             XCTAssertTrue(any("tray.answer").waitForExistence(timeout: 10), "\(name) shows no answers")
         case "restingMenu":

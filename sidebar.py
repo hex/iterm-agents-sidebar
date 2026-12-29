@@ -290,6 +290,7 @@ DEFAULT_SETTINGS = {
     "taskmaster_model": "opus",
     "taskmaster_sureness": 80,
     "taskmaster_wait": 10,
+    "taskmaster_prompt": "",
     # The folders whose cards keep their questions for the owner, changed only through /taskmaster.
     "taskmaster_left": [],
 }
@@ -332,6 +333,14 @@ SETTING_CHOICES = {"provider_mark": ("tag", "corner", "groups", "off"),
                    "project_commands": ("off", "menu", "card", "both"),
                    "taskmaster_model": ("opus", "fable", "sonnet", "haiku")}
 
+#: The most characters a setting of the owner's own words holds; a longer save is refused whole, never cut.
+SETTING_LONGEST = {"taskmaster_prompt": 2000}
+
+
+def _taskmaster_prompt(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc").strip()
+
 
 def _clean(settings):
     """Keep only known keys, coerced and clamped to something usable."""
@@ -353,6 +362,9 @@ def _clean(settings):
             continue
         if isinstance(default, bool):
             out[key] = bool(value)
+        elif key == "taskmaster_prompt":
+            if isinstance(value, str):
+                out[key] = _taskmaster_prompt(value)
         elif key in SETTING_CHOICES:
             if isinstance(value, str) and value in SETTING_CHOICES[key]:
                 out[key] = value
@@ -4523,6 +4535,13 @@ class Sidebar:
                 if "phone_networks" in changes:
                     return self._json(400, {"error": "phone_networks changes only through /phone/networks/on and "
                                                      "/phone/networks/off"})
+                if "taskmaster_prompt" in changes:
+                    text = changes["taskmaster_prompt"]
+                    if not isinstance(text, str):
+                        return self._json(400, {"error": "malformed body"})
+                    longest = SETTING_LONGEST["taskmaster_prompt"]
+                    if len(_taskmaster_prompt(text)) > longest:
+                        return self._json(400, {"error": f"the extra prompt holds {longest:,} characters at most"})
                 if "taskmaster_left" in changes:
                     return self._json(400, {"error": "taskmaster_left changes only through /taskmaster"})
                 try:

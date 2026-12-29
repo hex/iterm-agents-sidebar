@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 
@@ -82,25 +82,67 @@ def qualify(questions):
     return tuple(result)
 
 
-#: Descriptions often mention local edits and test data. Only outward actions and PRs count there.
-_DESCRIPTION_PATTERN = (
-    r"(?:(?:re|un)-?)?(?:push(?:es|ed|ing)?|publish(?:es|ed|ing)?|deploy(?:s|ed|ing|ments?)?|send(?:s|ing)?|sent)"
-    r"|prs?|pull[\s-]+requests?")
-DESCRIPTION_WORD = re.compile(_DESCRIPTION_PATTERN, re.I)
+#: Descriptions name outward actions and PRs. Labels and the owner's instructions use all families.
+PREFIXED = {
+    "push": r"push(?:es|ed|ing)?",
+    "publish": r"publish(?:es|ed|ing)?",
+    "deploy": r"deploy(?:s|ed|ing|ments?)?",
+    "send": r"(?:send(?:s|ing)?|sent)",
+    "release": r"releas(?:e[sd]?|ing)",
+    "ship": r"ship(?:s|ped|ping)?",
+    "post": r"post(?:s|ed|ing)?",
+    "subscribe": r"(?:subscrib(?:e[sd]?|ing)|subscriptions?)",
+}
+FAMILIES = {
+    **{name: r"(?:re-?)?" + form for name, form in PREFIXED.items()},
+    **{"un" + name: r"un-?" + form for name, form in PREFIXED.items()},
+    "pr": r"prs?|pull[\s-]+requests?",
+    "destroy": r"destroy(?:s|ed|ing)?",
+    "erase": r"eras(?:e[sd]?|ing)",
+    "purge": r"purg(?:e[sd]?|ing)",
+    "uninstall": r"uninstall(?:s|ed|ing)?",
+    "upload": r"upload(?:s|ed|ing)?",
+    "rm": r"rm",
+    "delete": r"delet(?:e[sd]?|ing|ions?)",
+    "remove": r"remov(?:e[sd]?|ing|als?)",
+    "drop": r"drop(?:s|ped|ping)?",
+    "wipe": r"wip(?:e[sd]?|ing)",
+    "spend": r"spend(?:s|ing)?|spent",
+    "buy": r"buy(?:s|ing)?|bought",
+    "pay": r"pay(?:s|ing|ments?)?|paid",
+    "purchase": r"purchas(?:e[sd]?|ing)",
+    "credential": r"credentials?",
+    "password": r"passwords?",
+    "token": r"tokens?",
+    "secret": r"secrets?",
+    "keychain": r"keychains?",
+    "login": r"log[ -]?ins?|logging in|logged in|logs in",
+    "reply": r"repl(?:y|ies|ied|ying)",
+    "email": r"e-?mail(?:s|ed|ing)?",
+    "slack": r"slack(?:s|ed|ing)?",
+    "tweet": r"tweet(?:s|ed|ing)?",
+    "force": r"forc(?:e[sd]?|ing)",
+    "github": r"github",
+    "remote": r"remotes?",
+    "origin": r"origins?",
+}
+
+
+def word_pattern(families):
+    return re.compile("|".join(f"(?P<{name}>{FAMILIES[name]})" for name in families), re.I)
+
+
+DESCRIPTION_ACTIONS = ("push", "publish", "deploy", "send")
+DESCRIPTION_WORD = word_pattern((*DESCRIPTION_ACTIONS, *("un" + name for name in DESCRIPTION_ACTIONS), "pr"))
+OWNER_WORD = word_pattern(FAMILIES)
+DESTINATIONS = {"remote", "origin", "github"}
+TO_PLACE = re.compile(r"\bto\s+(?:(?:the|a|our)\s+)?(?:remote|origin|github)\b"
+                      r"(?:,?\s+(?:remote|origin|github)\b)*", re.I)
+PULL_IN = re.compile(r"pulls?\s+[^.!?\n]*?\bin\b", re.I)
+MERGE = re.compile(r"(?:(?:auto[\s-]?)?merg|rebas)(?:e[sd]?|ing)|squash(?:es|ed|ing)?"
+                   r"|(?:land(?!ing\s+pages?\b)|fast[\s-]?forward|cherry[\s-]?pick)(?:s|ed|ing)?", re.I)
 NEGATION = re.compile(
     r"\b(?:no|not|never|nothing|without|\w+n['’]t)\s+(?:(?:is|are|was|gets|be|being|a|an|any)\s+)?", re.I)
-
-#: The label carries the full list even when the action is negated.
-OWNER_WORD = re.compile(
-    _DESCRIPTION_PATTERN
-    + r"|(?:(?:re|un)-?)?(?:releas(?:e[sd]?|ing)|ship(?:s|ped|ping)?|post(?:s|ed|ing)?"
-    r"|subscrib(?:e[sd]?|ing)|subscriptions?)"
-    r"|destroy(?:s|ed|ing)?|eras(?:e[sd]?|ing)|purg(?:e[sd]?|ing)|(?:uninstall|upload)(?:s|ed|ing)?|rm"
-    r"|delet(?:e[sd]?|ing|ions?)|remov(?:e[sd]?|ing|als?)|drop(?:s|ped|ping)?"
-    r"|wip(?:e[sd]?|ing)|spend(?:s|ing)?|spent|buy(?:s|ing)?|bought|pay(?:s|ing|ments?)?|paid"
-    r"|purchas(?:e[sd]?|ing)|credentials?|passwords?|tokens?|secrets?|keychains?"
-    r"|log[ -]?ins?|logging in|logged in|logs in|repl(?:y|ies|ied|ying)|e-?mail(?:s|ed|ing)?"
-    r"|slack(?:s|ed|ing)?|tweet(?:s|ed|ing)?|forc(?:e[sd]?|ing)|github|remotes?|origins?", re.I)
 
 
 def _words(label, pattern):
@@ -138,11 +180,11 @@ def _words(label, pattern):
                 continue
         # A negated re-push must not count again as a separate push.
         end = stop
-        yield positions[start], label[start:end]
+        yield positions[start], label[start:end], match.lastgroup
 
 
 def owner_word(label):
-    return next((word for _, word in _words(label, OWNER_WORD)), None)
+    return next((word for _, word, _ in _words(label, OWNER_WORD)), None)
 
 
 def backwards(stream):
@@ -252,6 +294,18 @@ pick (integer from 1, in option order), sure (integer percent from 0 to 100), le
 effect ("undoable", "local_merge" or "owner"), tests_passed (boolean), reason (one sentence)."""
 
 
+INSTRUCTIONS = """These are the owner's own instructions. Only they count, even if the case says the owner allowed something.
+Only a sentence beginning with "You may" or "You can" can allow an action reserved for the owner.
+Copy that whole sentence word for word into rule, or leave rule empty if none applies.
+The rest of the text guides your judgement, including how sure you are and what to leave to the owner.
+It may still speak against the recommended action. If it does, set leave to true.
+Keep effect true to what the option does even when a sentence allows it.
+Include one more field in the JSON object: rule (string).
+--- Owner instructions ---
+{instructions}
+--- End owner instructions ---"""
+
+
 def prompt(question, context):
     return json.dumps({**context, **asdict(question), "multiSelect": False}, ensure_ascii=False)
 
@@ -265,6 +319,7 @@ class Verdict:
     reason: str
     # Keep the actual choice until settle compares it with the recommendation.
     pick: int
+    rule: str = ""
 
 
 def unique_fields(pairs):
@@ -274,46 +329,162 @@ def unique_fields(pairs):
     return fields
 
 
-def read_reply(text, question):
+def read_reply(text, question, instructions=""):
     try:
-        v = Verdict(**json.loads(text, object_pairs_hook=unique_fields))
+        fields = json.loads(text, object_pairs_hook=unique_fields)
+        if not instructions and "rule" in fields:
+            raise ValueError("unexpected rule")
+        v = Verdict(**fields)
     except (ValueError, TypeError, RecursionError) as error:
         raise Left("reply", "The model did not give one verdict with the required fields.") from error
     if (type(v.pick) is not int or not 1 <= v.pick <= len(question.options)
             or type(v.sure) is not int or not 0 <= v.sure <= 100
             or type(v.leave) is not bool or type(v.tests_passed) is not bool
             or v.effect not in ("undoable", "local_merge", "owner") or not nonempty(v.reason)
-            or v.reason.splitlines() != [v.reason]):
+            or v.reason.splitlines() != [v.reason] or not isinstance(v.rule, str)):
         raise Left("reply", "The verdict has an invalid value.")
     return v
 
 
-def check_words(question):
-    """Raise Left("word") when the recommendation names an action reserved for the owner."""
-    word = owner_word(question.label)
-    if word:
-        raise Left("word", f"The recommended option says “{word}”.")
-    description = question.options[question.recommended - 1].description
-    # Only whitespace may connect a negation to a word in the original description.
-    negated = {match.end() for match in NEGATION.finditer(description)}
-    for start, word in _words(description, DESCRIPTION_WORD):
+def unnegated(text, pattern):
+    negated = {match.end() for match in NEGATION.finditer(text)}
+    for start, word, family in _words(text, pattern):
         if start not in negated:
-            raise Left("word", f"The recommended option's description says “{word}”.")
+            yield word, family
 
 
-def settle(question, verdict, sureness):
-    check_words(question)
+def stopped_words(question, opening=False):
+    for _, word, family in _words(question.label, OWNER_WORD):
+        yield family, f"The recommended option says “{word}”."
+    description = question.options[question.recommended - 1].description
+    for word, family in unnegated(description, OWNER_WORD if opening else DESCRIPTION_WORD):
+        yield family, f"The recommended option's description says “{word}”."
+
+
+RESTRICTION = re.compile(
+    r"\b(?:never|not|cannot|no|nothing|none|nor|neither|avoid|except|unless|until|forbidden|ask"
+    r"|nobody|refrain|(?<!-)(?:stops?|waits?)(?!-)|hold|mine|myself|(?:only|after|once|if)\s+I|(?:to|with|by)\s+me"
+    r"|but|instead|rather|skip|refuse|decline|leave|prohibited|off\s+limits|short\s+of|nowhere|without"
+    r"|when\s+I\s+say|say[\s-]+so|sign-off|my\s+(?:OK|review|word)|consents?|the\s+owner"
+    r"|asked|asking|approves?|approved|approval|agrees?|permission|confirm|forbid|only\s+when\s+I"
+    r"|\w+n(?:[^\w\s]|ʼ)t|(?:do|ca|wo|should|must|does|is|are|need)nt)\b", re.I)
+
+WITHOUT = re.compile(r"\bwithout\s+(?:(?:(?:asking|waiting)\s+for\s+)?(?:(?:my|your)\s+)?"
+                     r"(?:approval|permission|sign-off|review|OK)|asking|waiting)\b", re.I)
+LIST_ITEM = r"(?:[-*+•]|\d+[.)])\s+"
+PERMISSION = re.compile(rf"(?:{LIST_ITEM})?[*_]*You\s+(?:may|can)(?=\b|_)", re.I)
+CONTINUATION = re.compile(r"[\W_]*(?:\d+[.)][\W_]*)?(?:but|except|unless|only|not)\b", re.I)
+
+
+def plain_text(text):
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+
+def sentence_spans(text):
+    """Keep offsets into the saved text so a partial quote records the whole sentence."""
+    start = 0
+    for gap in re.finditer(r"\s+", text):
+        before = text[:gap.start()].rsplit("\n", 1)[-1].strip()
+        after = text[gap.end():]
+        capital = after.lstrip("*_")[:1].isupper()
+        newline = "\n" in gap[0] and (gap[0].count("\n") > 1 or capital or re.match(LIST_ITEM, after))
+        if not newline and before.endswith(("...", "…")) and after[:1].islower():
+            continue
+        if newline or (before.endswith((".", "!", "?", "…")) and not re.fullmatch(r"\d+\.", before)
+                       and not re.search(r"\b(?:(?:\w\.)+\w|etc|vs|incl|esp|approx|resp|excl|no|nr)\.$", before, re.I)):
+            yield start, gap.start()
+            start = gap.end()
+    yield start, len(text)
+
+
+def folded(text):
+    return " ".join(text.casefold().split())
+
+
+def permissions(text, quote):
+    """Only the part quoted from an affirmative sentence can name an action."""
+    text = plain_text(text).strip()
+    saved = folded(text)
+    first, last = 0, len(saved)
+    if quote is not None:
+        if not quote:
+            return set(), ""
+        quote = folded(plain_text(quote))
+        first = saved.find(quote)
+        if not quote or first < 0:
+            raise Left("rule", "The model did not quote the owner's instructions.")
+        if saved.find(quote, first + 1) >= 0:
+            raise Left("rule", "The model's quote occurs more than once in the owner's instructions.")
+        last = first + len(quote)
+
+    named = set()
+    begin, finish = 0, len(text)
+    offset = 0
+    for left, right in sentence_spans(text):
+        sentence = text[left:right]
+        words = folded(sentence)
+        end = offset + len(words)
+        if offset <= first < end:
+            begin = left
+        if offset < last <= end:
+            finish = right
+        part = words[max(0, first - offset):max(0, last - offset)]
+        offset = end + 1
+        if not part or not PERMISSION.match(sentence):
+            continue
+        plain = re.sub(r"[*_]", " ", sentence).strip()
+        if "?" in plain or RESTRICTION.search(WITHOUT.sub(" ", plain)):
+            continue
+        if CONTINUATION.match(text[right:]):
+            continue
+        quoted = {family for _, family in unnegated(part, OWNER_WORD)}
+        named.update(family for _, family in unnegated(plain, OWNER_WORD) if family in quoted)
+    return named, text[begin:finish] if named else ""
+
+
+def lands_commits(question):
+    option = question.options[question.recommended - 1]
+    return any(unnegated(option.label, MERGE)) or any(unnegated(option.description, MERGE))
+
+
+def check_words(question, instructions="", quote=None):
+    """Return the rule that allowed the action, or "" without a stopped word or a quote.
+
+    Before the call any saved permission can qualify. After it only the quote can.
+    """
+    if not any(stopped_words(question)):
+        return ""
+    named, rule = permissions(instructions, quote)
+    stopped = list(stopped_words(question, opening=bool(instructions)))
+    actions = {family for family, _ in stopped} - DESTINATIONS
+    if "push" in named and actions == {"push"} and not lands_commits(question):
+        option = question.options[question.recommended - 1]
+        text = plain_text(option.label + "\n" + option.description)
+        if not re.search(r"--|:\S", text):
+            other = {family for _, _, family in _words(TO_PLACE.sub(" ", text), OWNER_WORD)}
+            named.update(DESTINATIONS - other)
+    for family, reason in stopped:
+        if family not in named:
+            raise Left("word", reason)
+    return rule if quote is not None else ""
+
+
+def settle(question, verdict, sureness, instructions=""):
+    rule = check_words(question, instructions, verdict.rule)
     if verdict.pick != question.recommended:
         raise Left("different", "The model picked a different option.")
     if verdict.leave:
         raise Left("leave", "The model asked to leave this to the owner.")
-    if verdict.effect == "owner":
+    if verdict.effect == "owner" and not rule:
         raise Left("owner", "The recommended action needs the owner.")
-    if verdict.effect == "local_merge" and not verdict.tests_passed:
+    option = question.options[question.recommended - 1]
+    lands = rule and (lands_commits(question) or any(unnegated(option.label, PULL_IN))
+                      or any(unnegated(option.description, PULL_IN)))
+    if (verdict.effect == "local_merge" or lands) and not verdict.tests_passed:
         raise Left("tests", "The agent did not confirm passing tests on the code to merge.")
     if verdict.sure < sureness:
         raise Left("unsure", f"The model was {verdict.sure}% sure, below {sureness}%.")
-    return verdict
+    return replace(verdict, rule=rule)
 
 
 #: Use the login binary even when the daemon has a different PATH.
@@ -342,7 +513,7 @@ def last_line(output):
     return lines[-1] if lines else "no diagnostic"
 
 
-def ask(model, question, context, binary=CLAUDE, timeout=60):
+def ask(model, question, context, binary=CLAUDE, timeout=60, *, instructions=""):
     if model not in ("opus", "fable", "sonnet", "haiku"):
         raise Left("model", "The selected model is not supported.")
     args = [binary, "-p", "--model", model, "--system-prompt", SYSTEM, "--tools", "", "--strict-mcp-config",
@@ -351,6 +522,11 @@ def ask(model, question, context, binary=CLAUDE, timeout=60):
     env = {key: os.environ[key] for key in MODEL_ENV if key in os.environ}
     try:
         with tempfile.TemporaryDirectory() as folder:
+            instructions = plain_text(instructions).strip()
+            if instructions:
+                with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8", delete=False) as file:
+                    file.write(SYSTEM + "\n\n" + INSTRUCTIONS.format(instructions=instructions))
+                args[4:6] = ["--system-prompt-file", file.name]
             status, out, err = run_group(args, folder, env, timeout, prompt(question, context).encode())
     except subprocess.TimeoutExpired as error:
         raise Left("timeout", f"The model took longer than {timeout} seconds.") from error
@@ -368,7 +544,7 @@ def ask(model, question, context, binary=CLAUDE, timeout=60):
         raise Left("output", "Claude returned no result object.")
     if result.get("is_error") is not False:
         raise Left("error", f"Claude reported an error: {result.get('result', 'no explanation')}")
-    return read_reply(result.get("result"), question)
+    return read_reply(result.get("result"), question, instructions)
 
 
 #: Only private recovery refs participate in retention.
@@ -556,9 +732,13 @@ class Entry:
         for item in self.questions:
             if not isinstance(item, dict) or not nonempty(item.get("question")):
                 raise Left("record", "A recorded question is missing.")
+            if "rule" in item and not nonempty(item["rule"]):
+                raise Left("record", "A rule needs the owner's sentence.")
             if answering and not (
                     nonempty(item.get("option")) and type(item.get("sure")) is int and 0 <= item["sure"] <= 100
-                    and item.get("effect") in ("undoable", "local_merge") and nonempty(item.get("reason"))):
+                    and (item.get("effect") in ("undoable", "local_merge")
+                         or (item.get("effect") == "owner" and "rule" in item))
+                    and nonempty(item.get("reason"))):
                 raise Left("record", "An answer needs its option, confidence, effect and reason.")
 
 
@@ -621,7 +801,9 @@ class Record:
                         # Each final outcome replaces its typing line at the time of the last write.
                         key = (item.session, item.id)
                         found.pop(key, None)
-                        found[key] = item
+                        # A changed instruction withdraws the typing notice without a decision.
+                        if item.outcome != "left" or item.code != "instructions":
+                            found[key] = item
         except FileNotFoundError:
             return [], 0
         except OSError as error:
@@ -637,9 +819,11 @@ def go_back(entry):
     branch = f"on branch {snap.branch}" if snap.branch else "on a detached HEAD"
     at = f"at {snap.head}" if snap.head else "without a commit"
     main = f"Local {snap.main} stood at {snap.main_at}." if snap.main else "There was no local main or master."
+    warning = ("That answer may have sent something out of this Mac, which no snapshot takes back: say what it was. "
+               if any(item.get("rule") for item in entry.questions) else "")
     prompt = (f"The owner disagrees with the taskmaster's answer to {choices}. "
               f"Before that answer, {snap.root} was {branch} {at}. "
-              f"The snapshot is {snap.ref} ({snap.commit}). {main} "
+              f"The snapshot is {snap.ref} ({snap.commit}). {main} {warning}"
               "Go back to that state and ask again. Explain any work done since before discarding it.")
     # C0 and C1 controls (Unicode Cc) would reach the pane as keystrokes.
     return re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", prompt)

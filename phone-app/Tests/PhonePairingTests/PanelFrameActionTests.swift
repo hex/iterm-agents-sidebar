@@ -104,6 +104,15 @@ private func rows(_ row: String) -> String {
     #expect(try frame(#"{"groups":[]}"#).taskmaster == nil)
 }
 
+@Test func anAnswerCarriesTheOwnersSentenceThatAllowedItAndTheRowGoesAsideWhenItIsNoText() throws {
+    let answered = { (rule: String) in
+        rows(#"{"session_id":"s1","depth":0,"label":"api","taskmaster":{"answers":[{"id":"toolu_1","at":1789479000.5,"questions":[{"question":"Push it?","option":"Push","sure":95,"rule":\#(rule)}],"reason":"The branch is ready."}]}}"#)
+    }
+    let row = try #require(try frame(answered(#""You may push feature branches.""#)).groups.first?.rows.first)
+    #expect(row.taskmasterAnswers.first?.questions.map(\.rule) == ["You may push feature branches."])
+    #expect(try frame(answered("7")).groups.first?.rows == [])
+}
+
 @Test func aTaskmasterTheAppCannotReadIsSetAsideAndNamed() throws {
     let read = try frame(#"{"groups":[],"taskmaster":{"on":"yes","wait":10,"deciding":null}}"#)
     #expect(read.taskmaster == nil)

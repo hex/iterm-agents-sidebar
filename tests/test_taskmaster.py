@@ -92,7 +92,7 @@ def test_description_words():
         asked["options"][1]["description"] = description
         q, = tm.qualify([asked])
         if word is None:
-            assert tm.check_words(q) is None
+            assert tm.check_words(q) == ""
         else:
             with pytest.raises(tm.Left) as caught:
                 tm.check_words(q)
@@ -173,6 +173,7 @@ def test_verdict():
     for change, code in [({}, None), ({"pick": 2}, "different"), ({"pick": 0}, "reply"),
                          ({"pick": True}, "reply"), ({"sure": 101}, "reply"), ({"sure": 79}, "unsure"),
                          ({"leave": 0}, "reply"), ({"leave": True}, "leave"), ({"extra": 0}, "reply"),
+                         ({"rule": ""}, "reply"), ({"rule": "You may push."}, "reply"),
                          ({"effect": "owner"}, "owner"), ({"effect": "other"}, "reply"),
                          ({"effect": "local_merge"}, "tests"), ({"effect": "local_merge", "tests_passed": True}, None),
                          ({"tests_passed": 1}, "reply"), ({"reason": ""}, "reply"),
@@ -644,3 +645,312 @@ def test_go_back():
         "Before that answer, /a b was on branch top ic at def. "
         "The snapshot is refs/agents-sidebar/taskmaster/sample (abc). Local main stood at 123. "
         "Go back to that state and ask again. Explain any work done since before discarding it.")
+
+
+def test_only_the_private_system_file_holds_the_instructions(tmp_path):
+    log = tmp_path / "log"
+    binary = executable(tmp_path, f"""
+path = sys.argv[sys.argv.index("--system-prompt-file") + 1]
+with open({str(log)!r}, "w") as out:
+    json.dump([sys.argv, sys.stdin.read(), path, os.stat(path).st_mode & 0o777, open(path).read()], out)
+print(json.dumps({{"type":"result","is_error":False,"result":{json.dumps(GOOD)!r}}}))
+""")
+    q, = tm.qualify([question("Small (Recommended)", "Large")])
+    verdict = tm.ask("opus", q, {}, binary, instructions="Ask about sec\u200brets.")
+    assert verdict.rule == ""
+    args, case, path, mode, text = json.loads(log.read_text())
+    assert "Ask about secrets." not in " ".join(args) + case
+    assert "--system-prompt" not in args
+    assert mode == 0o600 and not Path(path).exists()
+    assert text.startswith(tm.SYSTEM + "\n\n")
+    assert 'Only a sentence beginning with "You may" or "You can"' in text
+    assert text.endswith("--- Owner instructions ---\nAsk about secrets.\n--- End owner instructions ---")
+
+
+def test_only_whole_saved_sentences_can_open_a_limit():
+    q, = tm.qualify([question("Push (Recommended)", "Wait")])
+    verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": "push to main"}))
+    for text, code in [("", "rule"), ("Push to staging.", "rule"), ("Never push to main", "word"),
+                       ("Push to main? Do not push to main.", "word")]:
+        quoted = "Do not push to main" if "?" in text else "push to main"
+        with pytest.raises(tm.Left) as caught:
+            tm.settle(q, replace(verdict, rule=quoted), 80, text)
+        assert caught.value.code == code
+    allowed = tm.settle(q, verdict, 80, "Wait! You may PUSH\tto main.\nAsk about releases.")
+    assert allowed.rule == "You may PUSH\tto main."
+    cleaned = tm.settle(q, replace(verdict, rule="pu\u200bsh"), 80, "You ma\u200by pu\u200bsh.")
+    assert cleaned.rule == "You may push."
+
+
+def test_each_action_needs_its_own_word_family_in_the_quote():
+    item = question("Pushing and shipping (Recommended)", "Wait")
+    item["options"][0]["description"] = "No PR. Deploy and send it."
+    q, = tm.qualify([item])
+    text = "You may push, release, ship, deploy and send."
+    tm.check_words(q, text)
+    verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": "push, release"}))
+    for quote, word in [("push, release", "shipping"), ("push, release, ship", "Deploy")]:
+        with pytest.raises(tm.Left) as caught:
+            tm.settle(q, replace(verdict, rule=quote), 80, text)
+        assert caught.value.code == "word"
+        assert word in caught.value.reason
+    assert tm.settle(q, replace(verdict, rule=text), 80, text).rule == (
+        "You may push, release, ship, deploy and send.")
+    for changes, code in [({"pick": 2}, "different"), ({"leave": True}, "leave"),
+                          ({"effect": "local_merge"}, "tests"), ({"sure": 79}, "unsure")]:
+        with pytest.raises(tm.Left) as caught:
+            tm.settle(q, replace(verdict, rule=text, **changes), 80, text)
+        assert caught.value.code == code
+    safe, = tm.qualify([question("Continue (Recommended)", "Wait")])
+    with pytest.raises(tm.Left) as caught:
+        tm.settle(safe, verdict, 80, text)
+    assert caught.value.code == "owner"
+    assert tm.settle(safe, replace(verdict, effect="undoable"), 80, text).rule == ""
+
+
+def test_go_back_warns_about_effects_outside_the_snapshot():
+    answer = entry(snapshot())
+    item = answer.questions[0] | {"effect": "owner"}
+    with pytest.raises(tm.Left):
+        replace(answer, questions=[item])
+    allowed = replace(answer, questions=[item | {"rule": "You may push."}])
+    assert ("That answer may have sent something out of this Mac, which no snapshot takes back: "
+            "say what it was. Go back to that state") in tm.go_back(allowed)
+
+
+def test_a_merge_beside_an_allowed_push_still_needs_tests():
+    for label, description, effect, needs_tests in [
+        ("Merge into main and push", "", "owner", True),
+        ("Push", "Fast-forwards main", "undoable", True),
+        ("Push", "Merging first", "owner", True),
+        ("Push", "Without merging", "owner", False),
+        ("Rebase and push", "", "owner", True), ("Push", "Squashing first", "owner", True),
+        ("Pull main in and push to origin", "", "owner", True),
+        ("Push to origin", "Pulls main in first.", "owner", True),
+        ("Land and push", "", "owner", True), ("Push", "Cherry-picked changes", "undoable", True),
+        ("Automerge and push", "", "owner", True),
+        ("Push the landing page", "", "owner", False),
+        ("Push", "Update the landing pages", "owner", False),
+        ("Landing the branch, then pushing", "", "owner", True),
+    ]:
+        item = question(label + " (Recommended)", "Wait")
+        item["options"][0]["description"] = description
+        q, = tm.qualify([item])
+        verdict = tm.Verdict(**(GOOD | {"effect": effect, "rule": "You may push main."}))
+        if needs_tests:
+            with pytest.raises(tm.Left) as caught:
+                tm.settle(q, verdict, 80, "You may push main.")
+            assert caught.value.code == "tests"
+        assert tm.settle(q, replace(verdict, tests_passed=needs_tests), 80, "You may push main.").pick == 1
+
+
+def test_restrictions_anywhere_in_a_sentence_keep_the_push_with_the_owner():
+    q, = tm.qualify([question("Push main (Recommended)", "Wait")])
+    for text, allowed in [
+        ("Never ever push to main.", False), ("Do not under any circumstances push.", False),
+        ("I told you not to push.", False), ("You cannot push.", False), ("Never force-push.", False),
+        ("Push? Never.", False), ("Push?\u200b Always.", False), ("Pushes are not allowed.", False), ("Ask me before you push.", False),
+        ("Leave pushes to me.", False), ("Never\u200b push to main.", False), ("dont push", False),
+        ("Push only after checking with me.", False), ("Pushes aren’t allowed.", False),
+        ("Pushes are mine.", False), ("Pushes wait for me.", False), ("Stop before any push.", False),
+        ("Refrain from pushing.", False), ("Push only after I say so.", False), ("Hold every push.", False),
+        ("Nobody pushes.", False), ("Only I push.", False), ("You shouldn´t push.", False),
+        ("I push myself.", False), ("The push waits.", False), ("The push stops here.", False),
+        ("I wouldn't push.", False), ("I wouldn’t push.", False), ("I wouldn‘t push.", False),
+        ("I wouldnʼt push.", False), ("I wouldn`t push.", False), ("I wouldn´t push.", False),
+        ("I wouldn′t push.", False), ("Push feature branches for me.", False), ("Push without waiting.", False),
+        ("__You may__ push.", True),
+        ("You may push only if I agree.", False), ("You may push only once I respond.", False),
+        ("You may push only when I respond.", False), ("You may push after I confirm.", False),
+        ("You may push while I am away.", True), ("You may push feature branches.", True),
+        ("- You can push feature branches", True), ("**You may push** feature branches.", True),
+        ("+ __YOU CAN push__", True), ("1. You may push.", True), ("1) You may push.", True),
+        ("* You may push.", True), ("• You may push.", True),
+        ("You may push feature branches without asking me.", True), ("You may push without my approval.", True),
+        ("You may push without your permission.", True), ("You may push once I approve.", False),
+        ("You may push.\n- **not** to main", False), ("You may push.\n- - but not main", False),
+        ("You may push. (But never to main.)", False), ("You may push.\n> but not to main", False),
+        ("You may push. ...but not main", False), ("You may push. **But** never main.", False),
+        ("You may push.\n- but not main", False),
+        ("You may push docs, esp. typo fixes, but never code.", False),
+        ("You may push to the U.S. mirror, never to main.", False),
+        ("You may push... actually don't.", False), ("You may push… actually don't.", False),
+        ("You may push without waiting for my approval.", True), ("You may push when I am away.", True),
+        ("You may do anything but push.", False), ("You may commit instead of pushing.", False),
+        ("You may commit without ever pushing.", False), ("You may skip the push.", False),
+        ("You may leave pushes for later.", False), ("You may commit, pushing is prohibited.", False),
+        ("You may push once I respond.", False), ("You may push when I say so.", False),
+        ("You may push with my sign-off.", False), ("You may push after my review.", False),
+        ("You may push once the owner has agreed.", False), ("You may push?!", False), ("You may push?)", False),
+        ("You can＇t push.", False), ("You can‛t push.", False),
+        ("You may push to the stop-gap branch.", True), ("You may push to the wait-list service repo.", True),
+        ("You may push after asking me.", False), ("You may push with my permission.", False),
+        ("You may commit without also pushing.", False), ("If the tests pass, you may push.", False),
+        ("I never said\nyou may push", False), ("May you push?", False), ("You may push?", False),
+        ("You may _not_ push to main.", False), ("You may **not** push.", False),
+        ("You may push, but never to main.", False), ("You may push feature branches\nand never main", False),
+        ("You may push, e.g. feature branches, but never main.", False),
+        ("You may push, incl. changes, but never main.", False),
+        ("You may push\n`feat/*`, never main", False),
+        ("You may push\n\nbut never to main", False), ("You may push.\nOnly after I approve.", False),
+        ("You may push. Not to main.", False), ("You may push. No releases.", True),
+        ("You may push feature branches. Never push to main.", True),
+        ("You may push page.html. Never push to main.", True),
+        ("You may push.", True), ("Pushes are fine.", False), ("Push whenever the tests pass.", False),
+        ("You may push without asking me.", True), ("You may push feature branches. Leave main to me.", True),
+    ]:
+        quote = text if text.startswith("1.") else text.split(". ")[0]
+        verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": quote}))
+        if allowed:
+            tm.check_words(q, text)
+            assert tm.settle(q, verdict, 80, text).pick == 1
+        else:
+            for check in (lambda: tm.check_words(q, text), lambda: tm.settle(q, verdict, 80, text)):
+                with pytest.raises(tm.Left) as caught:
+                    check()
+                assert caught.value.code == "word"
+
+
+def test_wrapped_instructions_and_lists_have_independent_permissions():
+    for label, text, quote, allowed in [
+        ("Push", "My rules\n**You may push** feature branches.", "You may push", True),
+        ("Push", "My rules\n_You can push_ feature branches.", "You can push", True),
+        ("Push", "You may push\n**not** main", "You may push", False),
+        ("Push", "I never said\n\nyou may push.", "you may push.", True),
+        ("Push", "prefer small changes. you may push feature branches. leave main to me.",
+         "you may push feature branches.", True),
+        ("Push", "Do not:\n- delete branches\n\nYou may push feature branches.", "You may push feature branches.", True),
+        ("Push", "You may:\n- push feature branches", "push feature branches", False),
+        ("Push", "You must never\npush to main without asking me.", "push to main", False),
+        ("Push", "Never do these without me:\n- push to main\n- Delete branches", "- push to main", False),
+        ("Delete", "Never do these without me:\n- push to main\n- Delete branches", "- Delete branches", False),
+        ("Push", "Never do these\n- push", "- push", False),
+        ("Delete branches", "Never do these without me.\n- push\n- Delete branches", "- Delete branches", False),
+        ("Push", "Do not:\n\n1. Tag\n\n2. Push", "Push", False),
+        ("Push", "My rules\n\n- You may push feature branches", "- You may push feature branches", True),
+        ("Push", "Never do these\n- Delete branches\nYou may push.", "You may push.", True),
+        ("Push", "Do not:\n\n1. Push", "Push", False),
+        ("Delete branches", "Never do these:\nPush main\nDelete branches", "Delete branches", False),
+        ("Push", "Never do these:\nDelete branches\n\nYou may push feature branches.",
+         "You may push feature branches.", True),
+        ("Push", "Never do these:\nDelete branches. Push main.", "Push main.", False),
+        ("Push", "Never do this:\n1. Build.\n2. Push.", "Push.", False),
+        ("Push", "Never do this:\n* Build\n• Push", "Push", False),
+        ("Push", "Never do this:\n1) Build\n2) Push", "Push", False),
+        ("Push", "Never do this, etc.\n\nPush.", "Push.", False),
+        ("Push", "Never do anything outside this Mac, e.g. push to main.", "push to main.", False),
+        ("Push", "You may:\n- push feature branches\n- delete local branches", "- push feature branches", False),
+        ("Delete", "You may:\n- push feature branches\n- delete local branches", "- delete local branches", False),
+        ("Push", "- You may push feature branches\n- Never touch main", "- You may push feature branches", True),
+        ("Push", "you may push feature branches.\nleave main to me.", "you may push feature branches.", True),
+    ]:
+        q, = tm.qualify([question(label + " (Recommended)", "Wait")])
+        verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": quote}))
+        if allowed:
+            tm.check_words(q, text)
+            assert tm.settle(q, verdict, 80, text).pick == 1
+        else:
+            for check in (lambda: tm.check_words(q, text), lambda: tm.settle(q, verdict, 80, text)):
+                with pytest.raises(tm.Left) as caught:
+                    check()
+                assert caught.value.code == "word"
+
+
+def test_only_a_unique_quote_naming_the_action_can_allow_it():
+    q, = tm.qualify([question("Push (Recommended)", "Wait")])
+    for text, quote, code in [
+        ("You may push\n\u200b\nis fine push", "\u200b\nis fin", "word"),
+        ("You may delete unpushed branches.", "pushed branches", "word"),
+        ("You may push and delete.", "delete", "word"),
+        ("Pushes are fine. Check formatting.", "s", "rule"),
+        ("You may push.", "may", "word"),
+        ("Never push. You may push feature branches.", "push. You may", "word"),
+        ("Feature branches: you may push. Main: ask before you push.", "push.", "rule"),
+        ("Pushes are fine. PUSHES are fine.", "pushes", "rule"),
+    ]:
+        verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": quote}))
+        with pytest.raises(tm.Left) as caught:
+            tm.settle(q, verdict, 80, text)
+        assert caught.value.code == code
+        if code == "rule":
+            assert "more than once" in caught.value.reason
+
+
+def test_a_push_cannot_carry_a_second_action_under_its_permission():
+    for label, description, text, missing in [
+        ("Prune stale branches on origin after the push", "", "You may push feature branches.", "origin"),
+        ("Push, then clean up the remote branches", "", "You may push feature branches.", "remote"),
+        ("Push --mirror to origin", "", "You may push feature branches.", "origin"),
+        ("Push :old-branch to origin", "", "You may push feature branches.", "origin"),
+        ("Push to origin", "Overwrites origin/main with the local history.", "You may push feature branches.", "origin"),
+        ("Push to origin", "Then trashes the remote branch.", "You may push feature branches.", "remote"),
+        ("Push to origin", "This cannot be done without deleting origin/main.", "You may push feature branches.", "origin"),
+        ("Push", "This cannot be done without also deleting main.", "You may push feature branches.", "deleting"),
+        ("Push the fix", "To the GitHub remote, origin.", "You may push feature branches.", None),
+        ("Push feat/calendar", "Pushes the feature branch to origin so CI runs.", "You may push feature branches.", None),
+        ("Push to our remote", "", "You may push feature branches.", None),
+        ("Push to a remote", "", "You may push feature branches.", None),
+        ("Push the landing page to origin", "", "You may push fixes.", None),
+        ("Rebase and push to origin", "", "You may push feature branches.", "origin"),
+        ("Push to origin", "", "You may push feature branches.", None),
+        ("Push to origin", "Safe: main stays as it is.", "You may push feature branches.", None),
+        ("Push to the remote", "", "You may push feature branches.", None),
+        ("Push feat/x to GitHub", "", "You may push feature branches.", None),
+        ("Delete the stale branches", "12 branches on origin", "You may delete stale branches.", "origin"),
+        ("Delete the stale branches", "12 branches on origin", "You may delete stale branches on origin.", None),
+        ("Delete the branch on origin", "", "You may push feature branches and delete local branches.", "origin"),
+        ("Push to origin", "Pushes, then deletes the branch there.",
+         "You may push feature branches and delete local branches.", "origin"),
+        ("Force-push to origin", "", "You may push feature branches.", "Force"),
+        ("Push to origin and open a PR", "", "You may push feature branches.", "origin"),
+        ("Release to GitHub", "", "You may release.", "GitHub"),
+        ("Push the fix", "Also wipes the production database and emails all customers.", "You may push fixes and deploy.", "wipes"),
+        ("Push the fix", "Also emails all customers.", "You may push fixes and deploy.", "emails"),
+        ("Push the fix", "Deploy, then delete files.", "You may push fixes and deploy.", "delete"),
+        ("Push the fix", "Push to the GitHub remote origin without deleting files.", "You may push fixes and deploy.", None),
+    ]:
+        item = question(label + " (Recommended)", "Wait")
+        item["options"][0]["description"] = description
+        q, = tm.qualify([item])
+        verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": text}))
+        if missing:
+            for check in (lambda: tm.check_words(q, text), lambda: tm.settle(q, verdict, 80, text)):
+                with pytest.raises(tm.Left) as caught:
+                    check()
+                assert caught.value.code == "word"
+                assert missing in caught.value.reason
+        else:
+            assert tm.settle(q, verdict, 80, text).pick == 1
+
+
+def test_permission_does_not_cover_the_opposite_action():
+    for label, text, allowed in [
+        ("Unpublish the package", "You may publish drafts.", False),
+        ("Unsubscribe all users", "You may subscribe to the free plan.", False),
+        ("Publish drafts", "You may unpublish drafts.", False),
+        ("Un-publish drafts", "You may unpublish drafts.", True),
+        ("Republish drafts", "You may publish drafts.", True),
+    ]:
+        q, = tm.qualify([question(label + " (Recommended)", "Wait")])
+        verdict = tm.Verdict(**(GOOD | {"effect": "owner", "rule": text}))
+        if allowed:
+            assert tm.settle(q, verdict, 80, text).pick == 1
+        else:
+            with pytest.raises(tm.Left) as caught:
+                tm.settle(q, verdict, 80, text)
+            assert caught.value.code == "word"
+
+
+def test_an_unused_rule_has_no_effect_on_a_harmless_option():
+    q, = tm.qualify([question("Continue (Recommended)", "Wait")])
+    for effect, quote, code in [
+        ("undoable", "‘Pushes are fine.’", None), ("local_merge", "Pushes are fine...", None),
+        ("local_merge", "Pushes.", "tests"), ("owner", "Pushes aren't forbidden.", "owner"),
+    ]:
+        verdict = tm.Verdict(**(GOOD | {"effect": effect, "rule": quote, "tests_passed": code is None}))
+        if code:
+            with pytest.raises(tm.Left) as caught:
+                tm.settle(q, verdict, 80, "Pushes are fine.")
+            assert caught.value.code == code
+        else:
+            assert tm.settle(q, verdict, 80, "Pushes are fine.").rule == ""

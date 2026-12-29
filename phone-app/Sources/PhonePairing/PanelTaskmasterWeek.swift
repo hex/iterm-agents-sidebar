@@ -37,6 +37,16 @@ public struct PanelTaskmasterWeek: Equatable, Sendable {
         public let option: String?
         public let sure: Int?
         public let reason: String?
+        /// The sentence of the owner's extra prompt that allowed the answer.
+        public let rule: String?
+
+        init(question: String, option: String?, sure: Int?, reason: String?, rule: String? = nil) {
+            self.question = question
+            self.option = option
+            self.sure = sure
+            self.reason = reason
+            self.rule = rule
+        }
     }
 
     @Sendable static func read(_ fields: [String: Any]) throws(PanelAnswerProblem) -> Self {
@@ -77,10 +87,12 @@ public struct PanelTaskmasterWeek: Equatable, Sendable {
         guard let text = row["question"] as? String,
               row["option"] == nil || row["option"] is String,
               row["reason"] == nil || row["reason"] is String,
+              row["rule"] == nil || row["rule"] is String,
               row["sure"] == nil || (0...100).contains(sure ?? -1) else {
             throw .unexpectedFields(row.keys.sorted())
         }
-        return Question(question: text, option: row["option"] as? String, sure: sure, reason: row["reason"] as? String)
+        return Question(question: text, option: row["option"] as? String, sure: sure, reason: row["reason"] as? String,
+                        rule: row["rule"] as? String)
     }
 
     private static func pane(_ row: [String: Any]) throws(PanelAnswerProblem) -> PanelSessionID? {

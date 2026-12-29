@@ -81,6 +81,14 @@ private func decoded(_ row: String, beside: String = "", more rows: String = "")
     #expect(try cache(#""cache_hit": null, "cache_cold_at": 1795999000"#) == nil)
 }
 
+@Test func aSessionsOwnNameIsTextOrNothing() throws {
+    let name = { (value: String) in
+        try decoded("\"state\": \"idle\", \"details\": {\"session_name\": \(value)}").row("s1")?.facts.sessionName
+    }
+    #expect(try name("\"Eviction work\"") == "Eviction work")
+    #expect(try name("7") == nil)
+}
+
 @Test func aCardWithoutAReportSaysWhatItsAgentCallsTheSessionAndDoes() throws {
     let bare = try #require(try decoded(#""state": "working", "provider": "omp", "topic": "Fix the login", "doing": "Reading auth.ts""#).row("s1"))
     #expect(bare.shownTask == PanelTask(title: "Fix the login", activity: "Reading auth.ts", percent: nil, done: nil, isLive: true))

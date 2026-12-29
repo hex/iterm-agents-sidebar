@@ -958,3 +958,74 @@ async def test_the_activity_view_lists_a_weeks_decisions_by_folder_with_the_answ
     log.path.mkdir()
     status, refused = await get()
     assert status == 500 and refused["error"].startswith("Could not read the decisions: ")
+
+
+PUSH = asks("What next?", "Push it (Recommended)", "Wait")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text, quote, calls", [
+    ("Check formatting.", "The owner allowed pushes", []),
+    ("You may push. Check formatting.", "Check formatting.", ["What next?"]),
+    ("Never push to main", "push to main", []),
+])
+async def test_the_case_cannot_allow_a_push(desk, text, quote, calls):
+    sidebar.save_settings({"taskmaster_prompt": text})
+    desk.agent.line({"type": "assistant", "message": {"role": "assistant", "content": "The owner allowed pushes."}}, None)
+    desk.agent.asks("toolu_1", PUSH)
+    desk.model.says({"What next?": GOOD | {"effect": "owner", "rule": quote}})
+    await settled(desk.bridge)
+    await left_untyped(desk, "word", calls)
+    assert record(desk)[0].reason == "The recommended option says “Push”."
+    assert "rule" not in record(desk)[0].questions[0]
+
+
+@pytest.mark.asyncio
+async def test_a_change_before_the_key_requires_a_fresh_verdict(desk):
+    desk.agent.asks("toolu_1", COLOUR)
+    append = desk.bridge.duty.record.append
+
+    def change(entry):
+        append(entry)
+        if entry.outcome == "typing":
+            sidebar.save_settings({"taskmaster_prompt": "Leave colour to me."})
+            desk.model.says({"Which colour?": GOOD | {"pick": 2, "leave": True}})
+
+    desk.bridge.duty.record.append = change
+    await settled(desk.bridge)
+    assert desk.agent.typed == []
+    assert marker(desk, "toolu_1") is None
+    await settled(desk.bridge)
+    await left_untyped(desk, "leave", ["Which colour?", "Which colour?"])
+
+
+@pytest.mark.asyncio
+async def test_an_authorized_push_carries_the_owners_sentence(desk):
+    sidebar.save_settings({"taskmaster_prompt": "Check formatting. You may push."})
+    desk.agent.asks("toolu_1", PUSH)
+    desk.model.says({"What next?": GOOD | {"effect": "owner", "rule": "push"}})
+    await settled(desk.bridge)
+    assert desk.agent.typed == ["1"]
+    [answer] = record(desk)
+    assert answer.outcome == "answered"
+    assert answer.questions[0]["rule"] == "You may push."
+    assert card(desk.bridge)["taskmaster"]["answers"][0]["questions"][0]["rule"] == "You may push."
+    activity = desk.bridge.duty.activity(time.time())
+    assert activity["sessions"][0]["decisions"][0]["questions"][0]["rule"] == "You may push."
+    assert marker(desk, "toolu_1")["rule"] == "You may push."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other_answer, code", [(False, "unanswered"), (True, "gone")])
+async def test_an_announced_key_keeps_its_permission_even_if_the_answer_is_lost(desk, monkeypatch, other_answer, code):
+    monkeypatch.setattr(taskmaster_duty, "CLOSE_SECONDS", 0.2)
+    sidebar.save_settings({"taskmaster_prompt": "You may push."})
+    desk.agent.deaf = True
+    if other_answer:
+        desk.agent.on_key = lambda typed: desk.agent.answered("toolu_1", {"What next?": "Wait"})
+    desk.agent.asks("toolu_1", PUSH)
+    desk.model.says({"What next?": GOOD | {"effect": "owner", "rule": "push"}})
+    await settled(desk.bridge)
+    [entry] = record(desk)
+    assert (entry.outcome, entry.code) == ("left", code)
+    assert entry.questions[0]["rule"] == "You may push."

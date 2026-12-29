@@ -1118,8 +1118,10 @@ def link_context(session_id, now, root=None):
 
 
 #: What a taskmaster's answer is good for, said beside every one it gave or may have given.
-TASKMASTER_LIMITS = ("The owner lets it decide what can be undone and merges into the local main branch. It is not the "
-                     "owner's word for a push, a release, a deletion, spending, credentials or a message.")
+TASKMASTER_RESERVED = ("it is not the owner's word for a push, a release, a deletion, spending, credentials "
+                       "or a message.")
+TASKMASTER_LIMITS = ("The owner lets it decide what can be undone and merges into the local main branch. "
+                     + TASKMASTER_RESERVED.capitalize())
 
 #: How long, and how often, a marker that says "typing" is looked at again: this
 #: hook can run before the panel hears from iTerm2 that its key landed.
@@ -1173,6 +1175,10 @@ def taskmaster_note(session_id, payload):
             and type(at) in (int, float) and time.time() - at <= TYPED_SECONDS
             and type(sure) is int and 0 <= sure <= 100):
         said = f"The panel's taskmaster gave this answer, not the owner: the recommended option, {sure}% sure."
+        rule = marker.get("rule")
+        if isinstance(rule, str) and rule.strip():
+            rule = " ".join(rule.split()).translate(str.maketrans({'"': "'", "“": "‘", "”": "’"}))
+            return f"{said} The owner's standing instructions allow it: “{rule}” Beyond that, {TASKMASTER_RESERVED}"
     else:
         said = "The panel cannot tell who gave this answer: its taskmaster may have, and not the owner."
     return f"{said} {TASKMASTER_LIMITS}"

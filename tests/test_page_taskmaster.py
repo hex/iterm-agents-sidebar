@@ -119,13 +119,14 @@ let settingsNotice = "", releaseShown = null, releaseState = null, barRefusal = 
     ]
 
 
-def test_the_settings_card_says_what_the_taskmaster_does_and_folds_its_three_options_while_it_is_off():
-    assert run(["settingCard", "settingKids", "settingSwitch", "settingRow", "settingOn", "settingsBody", "syncSettings"], """
-SETTINGS = {taskmaster: false, taskmaster_model: "opus", taskmaster_sureness: 80, taskmaster_wait: 10};
+def test_the_settings_card_says_what_the_taskmaster_does_and_folds_its_options_while_it_is_off():
+    assert run(["settingCard", "settingKids", "settingSwitch", "settingRow", "wordsRow", "settingOn", "settingsBody", "syncSettings"], """
+SETTINGS = {taskmaster: false, taskmaster_model: "opus", taskmaster_sureness: 80, taskmaster_wait: 10, taskmaster_prompt: ""};
 settingsBody();
 const card = all(byId.settings).find(n => n.className === "set-card" && n.children[0].children[0].textContent === "Taskmaster");
 const master = all(card).find(n => n.attrs.role === "switch"), note = all(card).find(n => n.id === master.attrs["aria-describedby"]);
 const kids = all(card).find(n => n.className === "set-kids"), rows = all(kids).filter(n => n.className.startsWith("set child"));
+const words = rows.pop();
 out.push(note.textContent, [master.attrs["aria-label"], master.attrs["aria-checked"], kids.off]);
 for (const row of rows) {
   const slider = all(row).find(n => n.type === "range"), value = all(row).find(n => n.className === "val");
@@ -133,11 +134,12 @@ for (const row of rows) {
   out.push([row.children[0].textContent, slider ? [value.textContent, stops.children.map(stop => stop.textContent)]
     : all(row).find(n => n.tag === "select").children.map(option => [option.value, option.text])]);
 }
+out.push(words.children[0].children.map(n => n.textContent));
 SETTINGS.taskmaster = true;
 syncSettings();
 out.push([master.attrs["aria-checked"], kids.off]);
 """, SETTING_ROWS + """
-let SETTING_SYNC = [], settingsNotice = "";
+let SETTING_SYNC = [], settingsNotice = "", promptDraft = null;
 const CLOSE_MARK = "";
 const Option = function (text, value) { return Object.assign(new Node("option"), {text, value}); };
 const settingFoldOpen = () => true, phoneRow = () => new Node("label"), repositoryCard = phoneRow, uninstallRow = phoneRow;
@@ -150,7 +152,67 @@ const terminalBackgroundNote = () => {}, tabStatusNote = terminalBackgroundNote;
         ["Model", [["opus", "Opus"], ["fable", "Fable"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]],
         ["How sure it must be", ["80%", ["60", "65", "70", "75", "80", "85", "90", "95"]]],
         ["How long a question waits first", ["10 min", ["Instant", "5m", "10m", "15m", "30m", "1h", "2h"]]],
+        ["Extra prompt", "Add", "Your own words, read before every answer"],
         ["true", False],
+    ]
+
+
+def test_only_save_saves_the_extra_prompt_and_a_save_that_fails_keeps_the_text_in_the_box():
+    """Half a sentence can allow what the whole one does not, and a refused text would be typed again from memory."""
+    assert run(["wordsRow", "push", "adoptSettings", "followSettings", "syncSettings"], """
+SETTINGS = {taskmaster: true, taskmaster_prompt: "Ask me.\\nPrefer the smaller change."};
+const row = wordsRow(SETTING_ROWS.find(row => row.k === "taskmaster_prompt"), "child");
+syncSettings();
+const [shut, box] = row.children, area = all(box).find(n => n.tag === "textarea");
+const [cancel, save] = all(box).filter(n => n.tag === "button"), count = all(box).find(n => n.className === "words-count");
+const said = () => [box.hidden, shut.children[2].textContent, area.value, count.textContent, save.disabled, requests.splice(0).map(sent => sent[2])];
+const type = text => { area.value = text; area.listeners.input(); };
+shut.click();
+out.push(said());
+type("  You may push");
+syncSettings();
+out.push(said());
+type("x".repeat(2001));
+out.push(said().slice(3));
+type("  You may push feature branches. \\n");
+answer(500, {error: "could not save settings"});
+answer(200, {taskmaster: true, taskmaster_prompt: "Ask me."});
+save.click();
+await settled();
+out.push(said());
+save.click();
+await settled();
+out.push(said());
+// Another row's save, taken while this refusal waits for its reload.
+answer(500, {error: "could not save settings"});
+answer(200, {taskmaster: false, taskmaster_prompt: "Ask me."});
+answer(200, {taskmaster: false, taskmaster_prompt: "Ask me."});
+save.click();
+push({taskmaster: false});
+await settled();
+out.push(said());
+answer(200, {taskmaster: true, taskmaster_prompt: "You may push feature branches."});
+save.click();
+await settled();
+out.push([box.hidden, shut.children[2].textContent, requests.splice(0).map(sent => sent[2])]);
+shut.click(); type("gone"); cancel.click();
+out.push([box.hidden, SETTINGS.taskmaster_prompt, requests.length]);
+""", SETTING_ROWS + """
+const applyScale = () => {}, SETTING_SYNC = [], paintTaskmaster = () => {};
+Node.prototype.focus = Node.prototype.scrollIntoView = () => {};
+let settingsSaves = 0, settingsAnswered = 0, settingsRevSeen, settingsNotice = "", promptDraft = null;
+""") == [
+        [False, "Ask me. Prefer the smaller change.", "Ask me.\nPrefer the smaller change.", "34 of 2,000", True, []],
+        [False, "Ask me. Prefer the smaller change.", "  You may push", "12 of 2,000", False, []],
+        ["2,001 of 2,000", True, []],
+        [False, "Ask me.", "  You may push feature branches. \n", "Not saved: could not save settings", False,
+         [{"taskmaster_prompt": "You may push feature branches."}, None]],
+        [False, "Ask me.", "  You may push feature branches. \n", "Not saved: the panel did not answer", False,
+         [{"taskmaster_prompt": "You may push feature branches."}]],
+        [False, "Ask me.", "  You may push feature branches. \n", "Not saved: could not save settings", False,
+         [{"taskmaster_prompt": "You may push feature branches."}, {"taskmaster": False}, None]],
+        [True, "You may push feature branches.", [{"taskmaster_prompt": "You may push feature branches."}]],
+        [True, "You may push feature branches.", 0],
     ]
 
 

@@ -2585,3 +2585,31 @@ def test_stop_failure_reaches_the_handler():
         "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks-handlers/emit-state.py StopFailure"}]}]
 
 
+
+
+def test_only_a_typed_answer_with_a_sentence_names_the_exception(tmp_path):
+    for rule in (None, 42, "", "  ", "Pushes are fine."):
+        file_marker(tmp_path, "typed", ONE)
+        path = marker_file(tmp_path)
+        path.write_text(json.dumps({**json.loads(path.read_text()), "rule": rule}))
+        start = "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+        if rule == "Pushes are fine.":
+            assert told_after(tmp_path, ONE) == (
+                start + "The owner's standing instructions allow it: “Pushes are fine.” Beyond that, it is not the "
+                "owner's word for a push, a release, a deletion, spending, credentials or a message.")
+        else:
+            assert told_after(tmp_path, ONE) == start + LIMITS
+
+
+def test_the_owners_rule_stays_inside_one_quoted_line(tmp_path):
+    for rule, expected in [
+        ('Push\n  "main"\t now.', "Push 'main' now."),
+        ("  Push “topic”\r\nwhen ready. ", "Push ‘topic’ when ready."),
+    ]:
+        file_marker(tmp_path, "typed", ONE)
+        path = marker_file(tmp_path)
+        path.write_text(json.dumps({**json.loads(path.read_text()), "rule": rule}))
+        assert told_after(tmp_path, ONE) == (
+            "The panel's taskmaster gave this answer, not the owner: the recommended option, 86% sure. "
+            f"The owner's standing instructions allow it: “{expected}” Beyond that, it is not the "
+            "owner's word for a push, a release, a deletion, spending, credentials or a message.")

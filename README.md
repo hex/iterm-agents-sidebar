@@ -330,7 +330,9 @@ its own. Two or more questions asked together wait for you. Set the wait to
 Instant and it answers at once, also while you're at the Mac.
 
 Pushes, releases, deletions, spending, credentials, messages in your name and
-permission prompts stay with you. Before each answer the panel saves the
+permission prompts stay with you. Its **Extra prompt** takes your own words, such as
+"Prefer the smaller change. You may push feature branches.": a sentence that begins
+with "You may" can allow one of these actions by its name, but never a permission prompt. Before each answer the panel saves the
 project's files as a git commit, and the agent hears that the taskmaster
 answered, not you. The card then says `Taskmaster answered 2`: click it for
 each answer, the model's reason and **Go back**, which asks the agent to return
@@ -367,7 +369,7 @@ an offer stays dismissed.
 | Alerts | Play sounds, Volume, Show macOS notifications |
 | When a session waits for you | Sound, Notification, Bring it forward; under it Go back once it resumes |
 | When one finishes | Sound, Notification, Lift its card first, Green wash, Done as the pane's badge, Status under the tab title: see [The status under a tab](docs/usage.md#the-status-under-a-tab) |
-| Taskmaster | Taskmaster, off until you turn it on; under it Model, How sure it must be, How long a question waits first: see [Taskmaster](docs/usage.md#taskmaster) |
+| Taskmaster | Taskmaster, off until you turn it on; under it Model, How sure it must be, How long a question waits first, Extra prompt: see [Taskmaster](docs/usage.md#taskmaster) |
 | Look | Card style, Card anatomy, Follow the terminal's background, Session colour on the tab, Text size, Shell names, Provider badge: see [Card style](docs/usage.md#card-style) and [The session's colour on its tab](docs/usage.md#the-sessions-colour-on-its-tab) |
 | On a card | Branch, Task (under it What it is doing, How old the report is (Name first), Progress bar, Task list), Model, Subagents, Background shells (under it Start expanded) |
 | Rows | Warn above, CPU heavy at, Memory heavy at, Disk heavy at, Low disk under, Order, Show the foot's offers again (while an offer stays dismissed) |
@@ -380,6 +382,7 @@ Some have limits the picture doesn't show:
 | --- | --- |
 | How sure it must be, for a taskmaster answer | 60 to 95% |
 | How long a question waits first, before the taskmaster looks at it | Instant, 5, 10, 15 or 30 minutes, 1 or 2 hours |
+| Extra prompt, your own words for the taskmaster | 2,000 characters |
 | Warn above, the context figure a row starts to show | 0 to 100% |
 | CPU heavy at | 25 to 400%, of one core |
 | Memory heavy at | 0.5 to 8 GB |
@@ -636,8 +639,8 @@ The two keep their own files under `~/.claude/agents-sidebar-*`, `~/.config/agen
 sockets and photos are readable by your user alone; the installed code and the gateway's Python, also under
 `~/.local/share/agents-sidebar`, are ordinary files. The list is in
 [docs/development.md](docs/development.md#what-the-panel-keeps-on-disk).
-Outside them, the daemon also writes the uninstall log and Update's temporary
-folder in `$TMPDIR`, `~/.claude/settings.json`, iTerm2's settings as below,
+Outside them, the daemon also writes the uninstall log, Update's temporary
+folder and, for as long as the taskmaster's model reads it, your extra prompt in `$TMPDIR`, `~/.claude/settings.json`, iTerm2's settings as below,
 the Keychain, `~/.claude.json` and Claude Code's lock files on an account
 switch ([docs/accounts.md](docs/accounts.md#switching)), and through Update,
 the checkout and what `install.sh` writes. The taskmaster saves its snapshots in
@@ -735,13 +738,17 @@ of the file and the notes the index lists
 The taskmaster, off until you turn it on, asks Claude about each question it
 judges, through `claude -p` and the login Claude Code uses. Claude gets your
 last three prompts in that session, up to 2,500 characters of each, the agent's
-last text, up to 3,000, and the question with its options and their
-descriptions. They go as written: a token or a password in them isn't masked.
+last text, up to 3,000, the question with its options and their
+descriptions, and your extra prompt. They go as written: a token or a password in them isn't masked.
 With the switch off, it sends nothing.
 
 It writes each decision, answered or left to you, to
 `~/.local/share/agents-sidebar/taskmaster.jsonl`, readable by your user alone,
-with the question, the project's folder, the option, the model's reason and where the snapshot is.
+with the question, the project's folder, the option, the model's reason, the sentence of
+your extra prompt that allowed it and where the snapshot is.
+Around its key, it writes the answer and that sentence to a file under
+`~/.claude/agents-sidebar-links`, where the plugin's hook reads them for its note to
+the agent. A paired phone gets the decisions, the sentences and your extra prompt.
 The snapshots are commits under `refs/agents-sidebar/taskmaster/` in each
 project's own repository, the last 50 in each. They hold every file git doesn't
 ignore, untracked ones too ([docs/usage.md](docs/usage.md#the-snapshot)).

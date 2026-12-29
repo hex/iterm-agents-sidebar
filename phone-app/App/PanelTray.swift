@@ -62,6 +62,7 @@ struct PanelTray: View {
     /// The terminal presented above this tray, starting on the card's pane.
     @Binding var terminal: TerminalVisit?
     private let barPadding: CGFloat = 12
+    @Environment(\.panelScale) private var scale
     @State private var contentHeight: CGFloat = 300
     @State private var composing = false
     @State private var confirming: PanelTileAction?
@@ -94,7 +95,7 @@ struct PanelTray: View {
                     } else if row.state == .blocked {
                         waiting
                     } else if let title = row.shownTask?.title {
-                        Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                        Text(title).trayTitle().foregroundStyle(ink.fg)
                     }
                     if let elsewhere = row.answerElsewhere {
                         Text(verbatim: elsewhere).font(.subheadline).foregroundStyle(ink.warn)
@@ -179,7 +180,7 @@ struct PanelTray: View {
 
     private func step(_ target: String?, symbol: String, label: String, id: String) -> some View {
         Button { if let target { onMove(target) } } label: {
-            Image(systemName: symbol).frame(width: panelSheetTarget, height: panelSheetTarget).contentShape(Rectangle())
+            Image(systemName: symbol).panelButtonGlyph().frame(width: panelSheetTarget, height: panelSheetTarget).contentShape(Rectangle())
         }
         .disabled(target == nil)
         .accessibilityLabel(label)
@@ -191,6 +192,8 @@ struct PanelTray: View {
         HStack(spacing: 12) {
             if let mark = PanelProviderMark.of(row) {
                 Mark(glyph: mark.glyph, size: 19, ink: ink.dim, spoken: mark.spoken)
+                    // As large as its disc has room for.
+                    .environment(\.panelScale, min(scale, 1.5))
                     .frame(width: 44, height: 44).background(ink.card, in: .circle)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -228,7 +231,7 @@ struct PanelTray: View {
 
     private var closeButton: some View {
         Button(action: onClose) {
-            Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(ink.fg)
+            Image(systemName: "xmark").font(.body.weight(.semibold)).panelButtonGlyph().foregroundStyle(ink.fg)
                 .frame(width: panelSheetTarget, height: panelSheetTarget)
                 .contentShape(.circle)
         }
@@ -264,7 +267,8 @@ struct PanelTray: View {
             HStack(spacing: 0) {
                 ForEach(all.filter(\.inBar)) { tile in
                     Button { perform(tile, session) } label: {
-                        Image(systemName: tile.symbol).frame(minWidth: panelSheetTarget, idealWidth: 52, maxWidth: 52)
+                        Image(systemName: tile.symbol).panelButtonGlyph()
+                            .frame(minWidth: panelSheetTarget, idealWidth: 52, maxWidth: 52)
                             .frame(height: panelSheetTarget).contentShape(Rectangle())
                     }
                     .accessibilityLabel(tile.title)
@@ -286,7 +290,7 @@ struct PanelTray: View {
                                systemImage: tile.symbol, role: .destructive) { confirming = tile }
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
+                    Image(systemName: "ellipsis").panelButtonGlyph()
                         .frame(width: panelSheetTarget, height: panelSheetTarget).contentShape(Rectangle())
                 }
                 .menuOrder(.fixed)
@@ -297,7 +301,7 @@ struct PanelTray: View {
             Spacer(minLength: 0)
             if isAgent {
                 Button { composing = true } label: {
-                    Image(systemName: "square.and.pencil")
+                    Image(systemName: "square.and.pencil").panelButtonGlyph()
                         .frame(width: panelSheetTarget, height: panelSheetTarget).contentShape(.circle)
                 }
                 .glass(in: .circle)
@@ -523,6 +527,17 @@ struct PanelTileAction: Identifiable, Equatable {
 
 // MARK: - Answers
 
+/// The tray's title: 24 pt at the default text size, growing as iOS's own second title does.
+private struct TrayTitle: ViewModifier {
+    @ScaledMetric(relativeTo: .title2) private var size: CGFloat = 24
+
+    func body(content: Content) -> some View { content.font(.system(size: size, weight: .bold)) }
+}
+
+private extension View {
+    func trayTitle() -> some View { modifier(TrayTitle()) }
+}
+
 /// What a waiting session asks, at the head of its menu: the question as the subject (the step a set has reached), or a
 /// permission gate's tool, why the agent wants it and what it would run. The list's card keeps PanelAsk.
 struct SessionQuestion: View {
@@ -534,7 +549,7 @@ struct SessionQuestion: View {
         switch question {
         case let .gate(tool, summary, _, reason):
             VStack(alignment: .leading, spacing: 4) {
-                Text(tool).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                Text(tool).trayTitle().foregroundStyle(ink.fg)
                 if let reason, !reason.isEmpty { Text(reason).font(.body).foregroundStyle(ink.fg) }
                 if let summary, !summary.isEmpty {
                     Text(summary).font(.body.monospaced()).foregroundStyle(ink.fg)
@@ -548,7 +563,7 @@ struct SessionQuestion: View {
                     Text(verbatim: heading).font(.subheadline.weight(.semibold)).foregroundStyle(ink.dim)
                 }
                 if let words = answer.words(text, set) {
-                    Text(words).font(.system(size: 24, weight: .bold)).foregroundStyle(ink.fg)
+                    Text(words).trayTitle().foregroundStyle(ink.fg)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                 }
@@ -576,7 +591,7 @@ struct PanelReplyField: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark")
+                    Image(systemName: "xmark").panelButtonGlyph()
                         .frame(width: panelSheetTarget, height: panelSheetTarget).contentShape(.circle)
                 }
                 .glass(in: .circle)
@@ -584,7 +599,7 @@ struct PanelReplyField: View {
                 .accessibilityLabel("Cancel")
                 Spacer()
                 Button(action: send) {
-                    Image(systemName: "arrow.up").font(.body.bold())
+                    Image(systemName: "arrow.up").font(.body.bold()).panelButtonGlyph()
                         .foregroundStyle(ready ? ink.accentInk : ink.dim)
                         .frame(width: panelSheetTarget, height: panelSheetTarget)
                         .background(ready ? Color.panelOrange : ink.card, in: .circle)

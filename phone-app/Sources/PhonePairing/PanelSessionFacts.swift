@@ -6,6 +6,8 @@ public struct PanelSessionFacts: Equatable, Sendable {
     /// The model's whole name, its window's size with it, which the card's own leaves out; nil from an agent that names
     /// the model on the card alone.
     public let model: String?
+    /// The name the agent gives the session, which the card's own may not be.
+    public let sessionName: String?
     /// "low", "medium", "high", "xhigh" or "max", as the agent names it.
     public let effort: String?
     public let thinking: Bool
@@ -18,6 +20,10 @@ public struct PanelSessionFacts: Equatable, Sendable {
     public let linesRemoved: Int
     /// When its process started, epoch seconds.
     public let startedAt: Double?
+    /// When its last turn ended, epoch seconds.
+    public let idleSince: Double?
+    /// How many of its subagents run now.
+    public let agents: Int
     /// How much of the last prompt came from the cache, in percent.
     public let cacheHit: Double?
     /// Until when the cache holds, epoch seconds.
@@ -26,10 +32,12 @@ public struct PanelSessionFacts: Equatable, Sendable {
     /// Its project's commits a day over the last twelve weeks, the last one today; nil while the Mac counts none.
     public let commits: [Int]?
 
-    public init(model: String? = nil, effort: String? = nil, thinking: Bool = false, fast: Bool = false, beyond200k: Bool = false,
+    public init(model: String? = nil, sessionName: String? = nil, effort: String? = nil, thinking: Bool = false, fast: Bool = false, beyond200k: Bool = false,
                 cost: Double? = nil, linesAdded: Int = 0, linesRemoved: Int = 0, startedAt: Double? = nil,
+                idleSince: Double? = nil, agents: Int = 0,
                 cacheHit: Double? = nil, cacheColdAt: Double? = nil, colour: PanelSessionColour? = nil, commits: [Int]? = nil) {
         self.model = model
+        self.sessionName = sessionName
         self.effort = effort
         self.thinking = thinking
         self.fast = fast
@@ -38,6 +46,8 @@ public struct PanelSessionFacts: Equatable, Sendable {
         self.linesAdded = linesAdded
         self.linesRemoved = linesRemoved
         self.startedAt = startedAt
+        self.idleSince = idleSince
+        self.agents = agents
         self.cacheHit = cacheHit
         self.cacheColdAt = cacheColdAt
         self.colour = colour
@@ -81,6 +91,7 @@ extension PanelRow {
         func add(_ name: String, _ value: String?) {
             if let value, !value.isEmpty { lines.append(PanelDetail(name: name, value: value)) }
         }
+        if facts.sessionName != label { add("Session name", facts.sessionName) }
         add("Model", facts.model ?? model)
         add("Effort", effortWords)
         add("Cost", facts.cost.map(PanelWords.dollars))
@@ -88,6 +99,9 @@ extension PanelRow {
             add("Lines", "+\(Self.grouped(facts.linesAdded)) −\(Self.grouped(facts.linesRemoved))")
         }
         add("Up", facts.startedAt.map { PanelWords.forHumans(now - $0) })
+        // Only a session that itself reads Idle: a turn that ended unseen reads Done, unless it failed.
+        if CardFace(self, now: now) == .idle { add("Idle", facts.idleSince.map { PanelWords.forHumans(now - $0) }) }
+        if facts.agents > 0 { add("Agents", "\(facts.agents) running") }
         add("Prompt cache", facts.cacheHit.map { hit in
             let holds = facts.cacheColdAt.map { $0 > now ? ", warm for \(PanelWords.untilReset(at: $0, now: now))" : ", cold" } ?? ""
             return "\(PanelWords.whole(hit.rounded()))%\(holds)"

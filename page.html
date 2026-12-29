@@ -1919,6 +1919,43 @@
     content: ""; position: absolute; left: 12px; top: 50%; width: 6px;
     border-top: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
   }
+  /* A text of the owner's own: the start of it in one line, or the box that holds the whole. */
+  .set.words-row { display: block; }
+  .set.child.words-row::before { bottom: auto; height: 14px; }
+  .set.child.words-row::after { top: 14px; }
+  .words-shut {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; width: calc(100% + 12px);
+    margin: -3px -6px; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: var(--fg);
+    text-align: left; font: inherit; cursor: default;
+  }
+  .words-shut:hover { background: var(--tint-row); }
+  .words-shut > .words-edit { color: var(--dim); font-size: 11px; }
+  .words-shut > .words-start {
+    grid-column: 1 / -1; color: var(--dim); font-size: 11px; line-height: 1.35;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .words-box { display: grid; gap: 6px; }
+  .words-box > textarea {
+    box-sizing: border-box; width: 100%; min-height: 64px; max-height: 180px; margin: 0; padding: 6px 8px; border: 0;
+    border-radius: 7px; outline: 0; resize: none; -webkit-appearance: none; appearance: none;
+    background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); font: inherit; line-height: 1.4;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent);
+    -webkit-user-select: text; user-select: text;
+  }
+  .words-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+  .words-count { flex: 1 1 auto; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .words-count.over { color: var(--alert); }
+  .words-foot > button {
+    flex: none; min-height: 24px; margin: 0; padding: 2px 10px; border: 0; border-radius: 6px; cursor: default;
+    background: var(--tint-ctl); color: var(--fg); font: inherit; font-size: 11px; font-weight: 500;
+  }
+  .words-foot > button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  .words-foot > button.go { color: #fff; background: color-mix(in srgb, AccentColor 92%, #000); }
+  .words-foot > button.go:hover:not(:disabled) { background: AccentColor; }
+  .words-foot > button:disabled { opacity: .5; }
+  .words-note { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.35; }
+  .words-box > textarea:focus-visible, .words-shut:focus-visible, .words-foot > button:focus-visible { outline: 1px solid var(--hot); outline-offset: 1px; }
+  .words-row > [hidden] { display: none; }
   .set-kids > div > .set.child:first-child { padding-top: 2px; }
   .set-kids > div > .set.child:last-child { padding-bottom: 8px; }
   h2.set-name { padding: 0 0 2px; }
@@ -8435,12 +8472,13 @@ function taskmasterFold(li, row) {
   for (const entry of answers) {
     const box = Object.assign(document.createElement("div"), {className: "tm-entry"});
     box.dataset.childKey = `taskmaster\n${entry.id}`;
-    for (const {question, option, sure} of entry.questions) {
+    for (const {question, option, sure, rule} of entry.questions) {
       const pick = line("tm-pick", "");
       // It only ever picks the recommended option, so the mark says nothing here.
       pick.append(Object.assign(document.createElement("span"), {textContent: optionName(option)}),
                   Object.assign(document.createElement("span"), {className: "tm-sure", textContent: `${sure}% sure`}));
       box.append(line("tm-ask", question), pick);
+      if (rule) box.append(line("tm-why", `Your words: “${rule}”`));
     }
     const sent = goingBack.has(entry.id);
     const back = Object.assign(document.createElement("button"),
@@ -8593,10 +8631,11 @@ function decisionLine(decision, el) {
   if (!open) return [line];
   const more = Object.assign(el("div", "tm-more"), {id: `tm-more-${id}`});
   more.append(...questions.slice(1).map(({question}) => el("p", "", question)));
-  for (const {option, sure, reason} of questions) {
+  for (const {option, sure, reason, rule} of questions) {
     if (outcome !== "answered" && option) {
       more.append(el("p", "tm-rec", `Recommended: ${optionName(option)}${sure == null ? "" : ` · ${sure}% sure`}`));
     }
+    if (rule) more.append(el("p", "", `Your words: “${rule}”`));
     if (reason) more.append(el("p", "", reason));
   }
   if (pane) {
@@ -10412,6 +10451,8 @@ const SETTING_ROWS = [
    choices: [["opus", "Opus"], ["fable", "Fable"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]},
   {k: "taskmaster_sureness", label: "How sure it must be", stops: [60, 65, 70, 75, 80, 85, 90, 95], needs: "taskmaster", pct: true},
   {k: "taskmaster_wait", label: "How long a question waits first", stops: [0, 5, 10, 15, 30, 60, 120], needs: "taskmaster", minutes: true},
+  {k: "taskmaster_prompt", label: "Extra prompt", needs: "taskmaster", longest: 2000,
+   note: "Your own words, read before every answer. To allow a push, a deletion or spending, write a sentence that begins with “You may” and names it."},
   {head: "Look"},
   {k: "card_style", label: "Card style",
    choices: [["cards", "Cards"], ["hairlines", "Hairlines"], ["air", "Air"], ["inset", "Inset rules"], ["outlines", "Outlines"], ["serenity", "Serenity"]]},
@@ -10535,7 +10576,80 @@ function settingSwitch(row) {
   return sw;
 }
 
+// What stands in the extra prompt's box and is not saved, null while the box is shut. It outlives the drawer, so a
+// click beside it loses no words.
+let promptDraft = null;
+
+// A text of your own: one line of it with Edit, which opens the whole in its place. Only Save saves it, since half a
+// sentence can allow what the whole one does not.
+function wordsRow(row, kind) {
+  const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), {className, textContent});
+  const line = el("div", `set ${kind} words-row`);
+  const shut = Object.assign(el("button", "words-shut"), {type: "button"});
+  const edit = el("span", "words-edit"), start = el("span", "words-start");
+  shut.append(el("span", "", row.label), edit, start);
+
+  const box = el("div", "words-box"), area = document.createElement("textarea"), foot = el("div", "words-foot");
+  const count = el("span", "words-count"), note = Object.assign(el("p", "words-note", row.note), {id: `set-note-${row.k}`});
+  const cancel = Object.assign(el("button", "", "Cancel"), {type: "button"});
+  const save = Object.assign(el("button", "go", "Save"), {type: "button"});
+  area.setAttribute("aria-label", row.label);
+  area.setAttribute("aria-describedby", note.id);
+  count.setAttribute("role", "status");
+  foot.append(count, cancel, save);
+  box.append(el("span", "", row.label), area, foot, note);
+  line.append(shut, box);
+
+  let saving = false, refused = "";
+  const saved = () => SETTINGS[row.k] ?? "";
+  const paint = () => {
+    // A daemon from before the setting (the page is read per request) would drop it unsaid.
+    line.hidden = SETTINGS[row.k] === undefined;
+    const open = promptDraft !== null, length = [...(promptDraft ?? "").trim()].length;
+    shut.hidden = open;
+    box.hidden = !open;
+    edit.textContent = saved() ? "Edit" : "Add";
+    start.textContent = saved().replace(/\s+/g, " ") || "Your own words, read before every answer";
+    if (!open) return;
+    if (area.value !== promptDraft) area.value = promptDraft;
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight}px`;
+    area.readOnly = saving;
+    count.textContent = refused || `${length.toLocaleString("en-US")} of ${row.longest.toLocaleString("en-US")}`;
+    count.classList.toggle("over", !!refused || length > row.longest);
+    save.disabled = saving || length > row.longest || promptDraft.trim() === saved();
+    save.textContent = saving ? "Saving\u2026" : "Save";
+  };
+  const close = () => { promptDraft = null; refused = ""; paint(); shut.focus({preventScroll: true}); };
+  shut.addEventListener("click", () => {
+    promptDraft = saved();
+    paint();
+    area.focus({preventScroll: true});
+    box.scrollIntoView({block: "nearest"});
+  });
+  area.addEventListener("input", () => { promptDraft = area.value; refused = ""; paint(); });
+  // The list's arrow keys stay out of the text; Escape still closes the drawer.
+  area.addEventListener("keydown", event => { if (event.key !== "Escape") event.stopPropagation(); });
+  cancel.addEventListener("click", close);
+  save.addEventListener("click", () => {
+    const before = saved(), sent = promptDraft.trim();
+    saving = true;
+    paint();
+    push({[row.k]: sent}).then(why => {
+      saving = false;
+      if (!why) return close();
+      // The page shows a change before it is saved, and with no answer goes on showing it.
+      if (saved() === sent) SETTINGS = {...SETTINGS, [row.k]: before};
+      refused = `Not saved: ${why}`;
+      paint();
+    });
+  });
+  SETTING_SYNC.push(paint);
+  return line;
+}
+
 function settingRow(row, kind) {
+  if (row.longest) return wordsRow(row, kind);
   const line = document.createElement(row.action ? "button" : "label");
   line.className = "set " + kind;
   const name = document.createElement("span");
@@ -11512,8 +11626,8 @@ function paintTaskmaster() {
 // The same switch as in Settings. The icon waits for the frame, so a save the
 // daemon refused leaves it as it was, with the reason beside the version.
 function switchTaskmaster() {
-  push({taskmaster: !LATEST.taskmaster.on}).then(() => {
-    barRefusal = settingsNotice ? `taskmaster not switched: ${settingsNotice}` : null;
+  push({taskmaster: !LATEST.taskmaster.on}).then(why => {
+    barRefusal = why ? `taskmaster not switched: ${why}` : null;
     paintVersion();
   });
 }
@@ -11706,8 +11820,9 @@ function tabStatusNote(note, snapshot) {
   note.textContent = "Needs iTerm2 3.7.6";
 }
 
-// -> a Promise, once the daemon's answer is in: settingsNotice says why when it refused.
+// -> a Promise of why it was not saved, "" once it is. settingsNotice says the same of the save answered last.
 function push(change) {
+  let refused = "";
   settingsSaves++;
   SETTINGS = {...SETTINGS, ...change};
   syncSettings();
@@ -11717,15 +11832,15 @@ function push(change) {
     .then(async r => {
       const s = await r.json();
       if (r.ok) { settingsNotice = ""; return s; }
-      settingsNotice = s.error;
+      settingsNotice = refused = s.error;
       syncSettings();
       console.log("sidebar: settings save failed", s.error);
       const stored = await fetch(`/settings?token=${encodeURIComponent(TOKEN)}`);
       if (!stored.ok) throw new Error(`settings reload failed (${stored.status})`);
       return stored.json();
     })
-    .then(adoptSettings)
-    .catch(err => console.log("sidebar: settings save failed", err))
+    .then(s => { adoptSettings(s); return refused; })
+    .catch(err => { console.log("sidebar: settings save failed", err); return "the panel did not answer"; })
     .finally(() => { settingsAnswered++; followSettings(LATEST); });
 }
 function adoptSettings(s) {

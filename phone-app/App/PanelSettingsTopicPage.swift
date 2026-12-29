@@ -298,6 +298,7 @@ struct PanelSettingsTopicPage: View {
     /// What the Mac says of itself, for the rows that depend on it.
     var frame: PanelFrame?
     let context: PanelContext
+    @Environment(\.panelScale) private var scale
 
     private var ink: PanelInk { context.ink }
 
@@ -309,8 +310,7 @@ struct PanelSettingsTopicPage: View {
             let guides = PanelGuide.guides(shown.map(parent))
             PanelSettingCard(ink: ink) {
                 ForEach(shown.indices, id: \.self) { index in
-                    PanelSettingLine(guide: guides[index], elbow: shown[index].isRail ? PanelSettingRail.elbow : nil,
-                                     first: index == 0, ink: ink) { row(shown[index]) }
+                    line(shown[index], guide: guides[index], first: index == 0)
                 }
             }
             if let foot = topic.foot { PanelSettingFoot(words: foot, ink: ink) }
@@ -394,14 +394,29 @@ struct PanelSettingsTopicPage: View {
 
     // MARK: Rows
 
+    /// A row in its line, from the card's one edge to the other. A switch's line is the switch.
+    @ViewBuilder private func line(_ setting: PanelSettingRow, guide: PanelGuide?, first: Bool) -> some View {
+        let line = PanelSettingLine(guide: guide, elbow: setting.isRail ? PanelSettingRail.elbow(at: scale) : nil,
+                                    first: first, ink: ink) { row(setting) }
+        if case let .toggle(toggle, label, _, note) = setting {
+            line.panelSwitchRow(label, isOn: Binding(get: { store.isOn(toggle) },
+                                                     set: { store.save(.toggle(toggle, $0), label: label) }),
+                                note: macNote(toggle) ?? note)
+                .disabled(isHeldOff(setting))
+        } else {
+            line
+        }
+    }
+
+    /// Whether another setting, as it is now, leaves this one nothing to do.
+    private func isHeldOff(_ row: PanelSettingRow) -> Bool { row.needs.map { !$0.isMet(in: store.values) } ?? false }
+
     @ViewBuilder private func row(_ row: PanelSettingRow) -> some View {
-        let dimmed = row.needs.map { !$0.isMet(in: store.values) } ?? false
+        let dimmed = isHeldOff(row)
         switch row {
         case let .toggle(toggle, label, _, note):
             labelled(label, note: macNote(toggle) ?? note, dimmed: dimmed) {
-                PanelSettingSwitch(label: label, isOn: Binding(get: { store.isOn(toggle) },
-                                                               set: { store.save(.toggle(toggle, $0), label: label) }),
-                                   ink: ink)
+                PanelSettingSwitch(isOn: store.isOn(toggle), ink: ink)
             }
         case let .fraction(number, label, step, unit, _):
             if case let .number(_, value)? = store.values[number.rawValue] {

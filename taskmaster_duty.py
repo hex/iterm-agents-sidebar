@@ -66,6 +66,7 @@ class QuestionSet:
     later: float = 0
     stage: Stage = Stage.WAITING
     verdict: taskmaster.Verdict | None = None
+    instructions: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,7 @@ def left_to_owner(folder, left):
     return False
 
 
-def told(gate, question, verdict):
+def told(gate, question, verdict, announced):
     """The set as the record keeps it: each question, and for one that qualified alone its recommended option, then
     what the model said of it once it was asked."""
     rows = [{"question": item["question"]} for item in gate.questions
@@ -137,6 +138,8 @@ def told(gate, question, verdict):
         rows[0]["option"] = question.label
     if verdict:
         rows[0].update(sure=verdict.sure, effect=verdict.effect, reason=verdict.reason)
+        if verdict.rule and announced:
+            rows[0]["rule"] = verdict.rule
     return rows
 
 
@@ -382,6 +385,13 @@ class Duty:
 
     async def leave(self, asked, gate, question, hand, snapshot, why):
         """Leave a set to the owner and write down why. Before the key, what is in PUT_OFF only puts it off."""
+        if why.code == "instructions" and not hand.typed:
+            asked.verdict = None
+            if hand.noted:
+                # Supersede the durable typing notice so a restart can retry the question.
+                await self.write(asked, gate, question, "left", snapshot, code=why.code, reason=why.reason)
+            self.move(asked, Stage.WAITING)
+            return
         put_off = why.code in PUT_OFF and not hand.typed
         if put_off and why.code != "back":
             asked.later = time.time() + LATER_SECONDS
@@ -389,21 +399,28 @@ class Duty:
         if hand.noted or not (put_off or why.code == "gone" or not await asyncio.to_thread(self.stands, asked)):
             if not put_off:
                 self.log(f"taskmaster left {asked.pane[:8]}: {why.code}")
-            await self.write(asked, gate, question, "left", snapshot, code=LATER if put_off else why.code,
+            await self.write(asked, gate, question, "left", snapshot, announced=hand.noted is not None,
+                             code=LATER if put_off else why.code,
                              reason=why.reason)
         if not put_off:
             self.move(asked, Stage.SET_ASIDE)
 
     async def judge(self, asked, gate, question):
         """The model's verdict on the question, asked for once. Raises Left when it is the owner's."""
-        taskmaster.check_words(question)
         settings = await asyncio.to_thread(self.settings)
+        instructions = settings["taskmaster_prompt"]
+        if asked.instructions != instructions:
+            asked.verdict = None
+            asked.instructions = instructions
+        taskmaster.check_words(question, instructions)
         if asked.verdict is None:
             self.move(asked, Stage.DECIDING)
             said = await asyncio.to_thread(taskmaster.context, gate.transcript)
             asked.verdict = await asyncio.to_thread(
-                taskmaster.ask, settings["taskmaster_model"], question, said, self.binary)
-        taskmaster.settle(question, asked.verdict, settings["taskmaster_sureness"])
+                taskmaster.ask, settings["taskmaster_model"], question, said, self.binary, instructions=instructions)
+            settings = await asyncio.to_thread(self.settings)
+            self.check_instructions(asked, settings)
+        asked.verdict = taskmaster.settle(question, asked.verdict, settings["taskmaster_sureness"], instructions)
         if asked.stage is Stage.DECIDING:
             self.move(asked, Stage.JUDGED)
 
@@ -443,8 +460,14 @@ class Duty:
         await asyncio.to_thread(self.check_owner, asked, gate)
         self.shown(asked)
 
+    @staticmethod
+    def check_instructions(asked, settings):
+        if asked.verdict is not None and asked.instructions != settings["taskmaster_prompt"]:
+            raise Left("instructions", "The owner's instructions changed.")
+
     def check_owner(self, asked, gate):
         settings = self.settings()
+        self.check_instructions(asked, settings)
         if not settings["taskmaster"]:
             raise Left("off", "The taskmaster was switched off.")
         # The hook says whether the question is still open. The cards say it too, but as they were last drawn.
@@ -490,14 +513,17 @@ class Duty:
             await asyncio.to_thread(lambda: (links.session_dir(self.links_root, asked.conversation) / name).unlink(
                 missing_ok=True))
             return
-        await asyncio.to_thread(links.write_file, self.links_root, asked.conversation, name, {
-            "state": state, "answers": {question.question: question.label}, "sure": asked.verdict.sure,
-            "at": time.time()})
+        marker = {"state": state, "answers": {question.question: question.label}, "sure": asked.verdict.sure,
+                  "at": time.time()}
+        if state == "typed" and asked.verdict.rule:
+            marker["rule"] = asked.verdict.rule
+        await asyncio.to_thread(links.write_file, self.links_root, asked.conversation, name, marker)
 
-    async def write(self, asked, gate, question, outcome, snapshot, **why):
+    async def write(self, asked, gate, question, outcome, snapshot, *, announced=False, **why):
+        announced = announced or outcome in ("typing", "answered")
         await asyncio.to_thread(self.record.append, taskmaster.Entry(
             id=gate.tool, at=time.time(), session=asked.conversation, outcome=outcome,
-            questions=told(gate, question, asked.verdict), snapshot=snapshot, transcript=gate.transcript,
+            questions=told(gate, question, asked.verdict, announced), snapshot=snapshot, transcript=gate.transcript,
             folder=self.folder(asked.pane), **why))
 
     def entries(self, conversation):
@@ -586,6 +612,7 @@ class Duty:
             self.once(f"taskmaster: the record was not read: {error!r}")
             return []
         return [{"id": entry.id, "at": entry.at,
-                 "questions": [{key: item[key] for key in ("question", "option", "sure")} for item in entry.questions],
+                 "questions": [{key: item[key] for key in ("question", "option", "sure", "rule") if key in item}
+                               for item in entry.questions],
                  "reason": " ".join(item["reason"] for item in entry.questions)}
                 for entry in given if entry.at > since]

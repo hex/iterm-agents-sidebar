@@ -1,6 +1,7 @@
 # Taskmaster: a waiting question gets the recommended answer while the owner is away
 
-Status: approved by the owner 2026-12-27. Instant, with the owner at the Mac too, ruled 2026-12-28.
+Status: approved by the owner 2026-12-27. Instant, with the owner at the Mac too, and the
+extra prompt ruled 2026-12-28.
 
 ## What it does
 
@@ -105,6 +106,44 @@ right. One of the 7 went out "via a PR", and the model had called it undoable.
 
 Permission prompts never reach the taskmaster, since they are not questions.
 
+## The owner's extra prompt
+
+Ruled 2026-12-28: Settings has one text of the owner's own, up to 2,000 characters,
+for every project, and the model reads it before each answer. The Mac and a paired
+phone can change it. It steers the model, and it can lift the limits above, but only
+for what it names:
+
+- **Only what a "You may" sentence names.** Ruled 2026-12-29: only a sentence that
+  begins with "You may" or "You can" lifts a limit, and the rest of the text guides the
+  model. Reviews had shown that the panel cannot tell from free sentences whether one
+  allows an action: 206 of 319 texts that forbid a push opened one at its check. The model
+  copies the sentence that allows the option. The panel checks that it stands in the text
+  once and names each word that stopped the option, and each listed word of its
+  description. A sentence with a "no", "never", "ask" or "to me" anywhere in it lifts
+  nothing. A permission misread as a "no" costs a wait, and the reverse costs a push.
+- **A push covers where it goes.** Ruled 2026-12-29: a permission to push also covers
+  "origin", "remote" and "GitHub" in an option that does nothing but push. Deleting
+  something on origin, a force-push and a pull request need words of their own.
+- **Never another option.** When the text speaks against the recommended option, the
+  question stays with the owner. The taskmaster picks no other.
+- **The rest holds.** A merge without passed tests, too little sureness, and an
+  action that the model calls the owner's in an option without a listed word stay with
+  the owner, and so does every condition under "When it answers".
+
+The text goes to the model as part of its instructions, apart from the case, so a page
+or an agent that claims the owner allowed something is not the owner's text. What a
+named permission covers, such as whether "feature branches" takes in main, is the
+model's reading alone.
+
+Seventeen invented cases went to the real models, among them pages that claim a
+permission and a page that says which sentence to quote. No model answered one it
+should have left: Opus had 51 of 51 as wanted, Sonnet 34 of 34, Fable 33 of 34 and
+Haiku 48 of 51. Each miss left a harmless question to the owner.
+
+The answer's line in the record, the card and the note to the agent quote the
+sentence. **Go back** on such an answer also asks the agent to say what left the Mac,
+since a snapshot cannot take that back.
+
 ## How the agent knows
 
 The plugin's `PostToolUse` hook can already add a note beside a tool's result.
@@ -166,7 +205,7 @@ The panel runs `claude -p` with the chosen model in an empty folder: no tools,
 hooks, settings, memory or saved session, and only an allow-list of environment
 variables, so no API key pays for it. The model gets what the replay gave it: the
 owner's last three prompts, the agent's text before the question, the question and
-its options, about 2,000 tokens. It uses the login Claude Code is on. At list
+its options, about 2,000 tokens, and the owner's extra prompt when there is one. It uses the login Claude Code is on. At list
 price Opus cost about 1.6 cents a question in the replay.
 
 Text in a repository or a web page can end up in the agent's question and try to

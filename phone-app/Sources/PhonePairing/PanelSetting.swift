@@ -129,6 +129,8 @@ public enum PanelSetting: Equatable, Sendable {
     case historyTab(PanelHistoryTab)
     case projectCommands(PanelProjectCommandsPlace)
     case taskmasterModel(PanelTaskmasterModel)
+    /// The owner's own words for the taskmaster, empty for none.
+    case taskmasterPrompt(String)
 
     /// The settings file's key for it.
     public var key: String {
@@ -145,6 +147,7 @@ public enum PanelSetting: Equatable, Sendable {
         case .historyTab: "history_tab"
         case .projectCommands: "project_commands"
         case .taskmasterModel: "taskmaster_model"
+        case .taskmasterPrompt: Self.taskmasterPromptKey
         }
     }
 
@@ -163,6 +166,7 @@ public enum PanelSetting: Equatable, Sendable {
         case let .historyTab(tab): .text(tab.rawValue)
         case let .projectCommands(place): .text(place.rawValue)
         case let .taskmasterModel(model): .text(model.rawValue)
+        case let .taskmasterPrompt(words): .text(words)
         }
     }
 
@@ -184,7 +188,7 @@ public enum PanelSetting: Equatable, Sendable {
             self = .names(list, names)
         } else {
             guard let text = value as? String else {
-                if Self.choiceKeys.contains(key) { throw refused() }
+                if Self.textKeys.contains(key) { throw refused() }
                 return nil
             }
             switch key {
@@ -210,19 +214,23 @@ public enum PanelSetting: Equatable, Sendable {
             case "project_commands":
                 guard let place = PanelProjectCommandsPlace(rawValue: text) else { throw refused() }
                 self = .projectCommands(place)
+            case Self.taskmasterPromptKey: self = .taskmasterPrompt(text)
             default: return nil
             }
         }
     }
 
-    private static let choiceKeys: Set<String> = [
+    public static let taskmasterPromptKey = "taskmaster_prompt"
+
+    /// The settings the Mac keeps as text: a choice by its word, and the owner's own words.
+    private static let textKeys: Set<String> = [
         "order", "provider_mark", "shell_font", "card_style", "card_anatomy", "history_tab", "project_commands",
-        "taskmaster_model",
+        "taskmaster_model", taskmasterPromptKey,
     ]
 
     /// The key of every setting a device may save.
     static let keys: Set<String> = Set(PanelToggle.allCases.map(\.rawValue) + PanelWholeNumber.allCases.map(\.rawValue)
-        + PanelNumber.allCases.map(\.rawValue) + PanelNameList.allCases.map(\.rawValue)).union(choiceKeys)
+        + PanelNumber.allCases.map(\.rawValue) + PanelNameList.allCases.map(\.rawValue)).union(textKeys)
 
     /// The value the Mac keeps for it: a number outside its range at the nearer end of the range, as the Mac's
     /// settings clamp a save (sidebar.py's _clean). A NaN lands at the top, as it does there.

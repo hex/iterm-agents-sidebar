@@ -96,7 +96,7 @@ private let cardSettingsJSON = #"{"context_threshold":55,"show_branch":false,"sh
                                  PanelSubagent(name: nil, type: nil, model: nil, since: nil, ended: 1795999900, depth: 1)],
                      workingSince: 1795998500),
             PanelRow(sessionID: "s4", depth: 0, label: "cinder", state: .idle, task: nil, model: nil, context: nil,
-                     branch: nil, provider: nil, unseen: true),
+                     branch: nil, provider: nil, unseen: true, facts: PanelSessionFacts(idleSince: 1795999640)),
         ])],
         cardSettings: settings,
         accounts: [
@@ -380,7 +380,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                             PanelCommand(name: "deploy-staging", description: "Deploys the branch to staging"),
                             PanelCommand(name: "lint", description: nil),
                             PanelCommand(name: "seed", description: "Fills the database")],
-                 contextReadable: true),
+                 contextReadable: true, facts: PanelSessionFacts(idleSince: 1789479600)),
         PanelRow(sessionID: "s-old", depth: 0, label: "old-api", state: .exited, task: nil, model: nil, context: nil,
                  branch: nil, provider: nil, linkRefusal: "linking is off in Settings", resumable: true),
     ])
@@ -417,7 +417,8 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                  task: PanelTask(title: nil, activity: nil, percent: nil, done: false, reportedAt: nil),
                  model: "Fable 5.1", context: nil, branch: nil, provider: nil,
                  question: .choice(question: "Redis or SQLite?", options: ["Redis", "SQLite"], more: 0, header: "Store"),
-                 linkRefusal: "linking is off in Settings", blockedSince: 1789480800, isLifted: true),
+                 linkRefusal: "linking is off in Settings", blockedSince: 1789480800, facts: PanelSessionFacts(agents: 2),
+                 isLifted: true),
         PanelRow(sessionID: "s-mate", depth: 1, label: "atlas-tests", state: .working, task: nil, model: "Opus 5",
                  context: nil, branch: nil, provider: nil, workingSince: 1789479700,
                  linkRefusal: "linking is off in Settings"),
@@ -425,7 +426,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
                  task: PanelTask(title: "Add cache eviction", activity: "Complete", percent: 100, done: true,
                                  reportedAt: 1789479600),
                  model: "gpt-5.6-luna", context: 40, branch: "feat/cache", provider: "openai", unseen: true,
-                 linkRefusal: "linking is off in Settings", isLifted: true),
+                 linkRefusal: "linking is off in Settings", facts: PanelSessionFacts(idleSince: 1789479600), isLifted: true),
     ])
     #expect(frame.groups[1].rows == [PanelRow(sessionID: "s-zsh", depth: 0, label: "/Users/x/notes", state: nil,
                                               task: nil, model: nil, context: nil, branch: "main", provider: nil,
@@ -451,6 +452,7 @@ func aValueJustPastItsRangeIsRefusedByName(_ case_: (json: String, path: String,
     // A rebuild with the statusline bridge missing offers it; no release, hand-over or pair is in this frame.
     #expect(frame.offersStatusline)
     #expect(frame.settingsRev == 0)
+    #expect(frame.repository == "https://github.com/example/agents-sidebar")
     #expect(frame.update == nil)
     #expect(frame.tabStatus == nil)
     #expect(frame.pairs == [])

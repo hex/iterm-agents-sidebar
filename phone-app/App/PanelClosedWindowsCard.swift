@@ -8,6 +8,7 @@ struct PanelClosedWindowsCard: View {
     let ink: PanelInk
     let actions: PanelActions?
     @Environment(\.panelCardSettled) private var cardSettled
+    @Environment(\.panelScale) private var scale
     @State private var asked: Asked?
 
     /// What was asked of the Mac; taken once it answered, while the card waits for the list that no longer has it.
@@ -54,7 +55,8 @@ struct PanelClosedWindowsCard: View {
             guard cardSettled() else { return }
             action()
         } label: {
-            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(words)
+            Text(title).font(.system(size: 15 * scale, weight: .medium)).foregroundStyle(words)
+                .lineLimit(1).minimumScaleFactor(0.5)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(fill, in: .rect(cornerRadius: 10))
                 .contentShape(.rect)

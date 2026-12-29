@@ -20,6 +20,7 @@ struct TerminalScreen: View {
     let trayTime: Double?
     let done: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var photoAsked = false
     @State private var photoTarget: TerminalPhoto?
     @ScaledMetric(relativeTo: .body) private var keySide: CGFloat = 44
@@ -77,35 +78,41 @@ struct TerminalScreen: View {
     // MARK: Top bar
 
     /// Done in a glass capsule, the card's name centred, and its state: the two sides take equal shares of the room
-    /// the name leaves, so the name stays centred.
+    /// the name leaves, so the name stays centred. At an accessibility size the name takes a line of its own under them.
     private var topBar: some View {
-        HStack(spacing: 8) {
-            Button(action: done) {
-                Text("Done").font(.headline).foregroundStyle(ink.fg)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .contentShape(.capsule)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: done) {
+                    Text("Done").font(.headline).foregroundStyle(ink.fg)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .glass(in: .capsule)
+                .fixedSize()
+                .accessibilityIdentifier("terminal.done")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !typeSize.isAccessibilitySize { title.layoutPriority(1) }
+                Group {
+                    if let face { TerminalStateChip(face: face, ink: ink) }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .buttonStyle(.plain)
-            .glass(in: .capsule)
-            .fixedSize()
-            .accessibilityIdentifier("terminal.done")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(current?.row.label ?? session.label)
-                .font(.headline)
-                .foregroundStyle(ink.fg)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("terminal.title")
-                .layoutPriority(1)
-            Group {
-                if let face { TerminalStateChip(face: face, ink: ink) }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            if typeSize.isAccessibilitySize { title }
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
+    }
+
+    private var title: some View {
+        Text(current?.row.label ?? session.label)
+            .font(.headline)
+            .foregroundStyle(ink.fg)
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("terminal.title")
     }
 
     // MARK: Controls

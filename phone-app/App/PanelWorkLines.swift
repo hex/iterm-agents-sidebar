@@ -109,10 +109,11 @@ struct PanelJobLine: View {
 struct PanelFinishedLine: View {
     let count: Int
     let ink: PanelInk
+    @Environment(\.panelScale) private var scale
 
     var body: some View {
         HStack(spacing: px(6)) {
-            Mark(glyph: PanelMark.check, size: 9, ink: ink.lit).frame(width: px(8))
+            Mark(glyph: PanelMark.check, size: 9, ink: ink.lit).frame(width: px(8) * scale)
             Text("\(count) finished").panelFont(11).foregroundStyle(ink.dim)
         }
         .padding(.leading, px(28.5))

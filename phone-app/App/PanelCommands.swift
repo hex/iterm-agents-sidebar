@@ -19,6 +19,7 @@ struct PanelCommandChips: View {
     let actions: PanelActions?
     @Environment(\.panelCardSettled) private var cardSettled
     @Environment(\.panelButtonsHidden) private var buttonsHidden
+    @Environment(\.panelScale) private var scale
     @State private var listed = false
 
     private static let most = 3
@@ -38,7 +39,8 @@ struct PanelCommandChips: View {
     private func chips(showing count: Int) -> some View {
         HStack(spacing: 6) {
             ForEach(commands.prefix(count), id: \.name) { command in
-                chip(Text(command.typed).font(.system(size: 12.5, weight: .medium, design: .monospaced)).foregroundStyle(ink.fg)) {
+                chip(Text(command.typed).font(.system(size: 12.5 * scale, weight: .medium, design: .monospaced))
+                    .foregroundStyle(ink.fg)) {
                     actions?.type(command, into: session, subject: row.label)
                 }
                 .disabled(!actions.takesCommand(for: session))
@@ -47,7 +49,7 @@ struct PanelCommandChips: View {
                 .accessibilityIdentifier("panel.command")
             }
             if commands.count > count {
-                chip(Text("+\(commands.count - count)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(ink.dim)) {
+                chip(Text("+\(commands.count - count)").font(.system(size: 12.5 * scale, weight: .medium)).foregroundStyle(ink.dim)) {
                     listed = true
                 }
                 .accessibilityLabel("All \(commands.count) commands")
@@ -56,7 +58,7 @@ struct PanelCommandChips: View {
         }
     }
 
-    /// Drawn 32 pt tall, and taking a tap over 44.
+    /// Drawn 32 pt tall, more around larger words, and taking a tap over 44.
     private func chip(_ words: some View, _ action: @escaping () -> Void) -> some View {
         Button {
             guard cardSettled() else { return }

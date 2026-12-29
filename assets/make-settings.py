@@ -22,6 +22,8 @@ PAGE_TEXT = PAGE.read_text()
 # it is for, and Follow the terminal's background names the colour it read, here the panel's own background.
 PHONE_OFF_NOTE = re.search(r'^const PHONE_OFF_NOTE = "([^"]+)";$', PAGE_TEXT, re.M).group(1)
 TERMINAL_NOTE = re.search(r"`(Terminal background )\$\{snapshot\.terminal_background\}`", PAGE_TEXT).group(1) + BG
+# What a row of the owner's own words says under its name while it holds none.
+EMPTY_WORDS = re.search(r'saved\(\)\.replace\(.*\) \|\| "([^"]+)"', PAGE_TEXT).group(1)
 # The row under the last card that opens the uninstall confirmation.
 UNINSTALL = re.search(r'textContent: "(Uninstall the panel[^"]*)"', PAGE_TEXT).group(1)
 UNINSTALL_H = 24
@@ -33,6 +35,8 @@ def note_of(row):
         return PHONE_OFF_NOTE
     if row.get("k") == "follow_terminal" and DEFAULT_SETTINGS["follow_terminal"]:
         return TERMINAL_NOTE
+    if "longest" in row:
+        return EMPTY_WORDS
     return row.get("note", "")
 
 
@@ -142,6 +146,8 @@ def control(row, left, right, mid):
         step(right, mid, f"{v:.2f}"[:-1] + "×")
     elif "choices" in row:
         pick(right, mid, dict(row["choices"])[v])
+    elif "longest" in row:
+        text(right, mid + 4, "Edit" if v else "Add", fill=DIM, size=11, extra=' text-anchor="end"')
     else:
         switch(right, mid, bool(v))
 

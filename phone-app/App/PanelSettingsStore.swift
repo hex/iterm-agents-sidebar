@@ -42,6 +42,12 @@ final class PanelSettingsStore {
         PanelSettingNeed.switchOn(toggle).isMet(in: values)
     }
 
+    /// The owner's words for the taskmaster; nil when the Mac's answer holds no such setting.
+    var extraPrompt: String? {
+        if case let .taskmasterPrompt(words)? = values[PanelSetting.taskmasterPromptKey] { return words }
+        return nil
+    }
+
     func load() {
         read = .reading
         var answered = false
@@ -70,8 +76,8 @@ final class PanelSettingsStore {
 
     /// Shows the changes at once and saves them. The Mac's answer is the settings as it keeps them; a save it did not
     /// answer goes back to its last answer and asks for a reading, so no switch goes on showing a value the Mac does
-    /// not hold.
-    func save(_ settings: PanelSetting..., label: String) {
+    /// not hold. `ended` hears whether the Mac answered.
+    func save(_ settings: PanelSetting..., label: String, ended: @escaping (Bool) -> Void = { _ in }) {
         guard let change = PanelSettingsChange(settings) else { return }
         for setting in settings { values[setting.key] = setting }
         changes += 1
@@ -83,6 +89,7 @@ final class PanelSettingsStore {
             self.changes += 1
             self.underway.remove(save)
             if let answer { self.show(answer) } else { self.fail() }
+            ended(answer != nil)
         })
     }
 

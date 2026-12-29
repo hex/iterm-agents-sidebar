@@ -72,6 +72,9 @@
       1
     ]
   },
+  "texts" : {
+    "taskmaster_prompt" : 2000
+  },
   "toggles" : [
     "sound",
     "sound_blocked",

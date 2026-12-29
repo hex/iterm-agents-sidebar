@@ -72,7 +72,7 @@
   <text x="34" y="572.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Status under the tab title</text>
   <rect x="390" y="560.0" width="28" height="17" rx="8.5" fill="#8ec07c" opacity="1"/>
   <circle cx="409.5" cy="568.5" r="6.5" fill="#ffffff"/>
-  <rect x="24" y="593" width="404" height="260" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
+  <rect x="24" y="593" width="404" height="306" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
   <text x="34" y="614" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Taskmaster</text>
   <rect x="390" y="601.0" width="28" height="17" rx="8.5" fill="#f2f2f7" opacity="0.18"/>
   <circle cx="398.5" cy="609.5" r="6.5" fill="#ffffff"/>
@@ -114,7 +114,7 @@
   <text x="408.0" y="774.0" fill="#98989d" font-size="10" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">95</text>
   <circle cx="261.0" cy="753.5" r="8" fill="#ffffff"/>
   </g>
-  <line x1="36" y1="782" x2="36" y2="813.5" stroke="#48484a"/>
+  <line x1="36" y1="782" x2="36" y2="845" stroke="#48484a"/>
   <line x1="36" y1="813.5" x2="42" y2="813.5" stroke="#48484a"/>
   <g opacity="0.4">
   <text x="46" y="799.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">How long a question waits first</text>
@@ -137,50 +137,57 @@
   <text x="408.0" y="837.0" fill="#98989d" font-size="10" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">2h</text>
   <circle cx="179.3" cy="816.5" r="8" fill="#ffffff"/>
   </g>
-  <rect x="24" y="862" width="404" height="269" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
-  <text x="34" y="883" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Look</text>
-  <line x1="24" y1="895" x2="428" y2="895" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="914.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Card style</text>
-  <rect x="357.145" y="898.5" width="60.9" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
-  <rect x="357.145" y="898.5" width="60.9" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
-  <text x="365.145" y="914.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Cards</text>
-  <path d="M404 907.5 l3 3 l3 -3 M404 911.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
-  <line x1="24" y1="926" x2="428" y2="926" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="945.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Card anatomy</text>
-  <rect x="326.28999999999996" y="929.5" width="91.7" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
-  <rect x="326.28999999999996" y="929.5" width="91.7" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
-  <text x="334.28999999999996" y="945.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Task first</text>
-  <path d="M404 938.5 l3 3 l3 -3 M404 942.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
-  <line x1="24" y1="957" x2="428" y2="957" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="976.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Follow the terminal's background</text>
-  <rect x="390" y="964.0" width="28" height="17" rx="8.5" fill="#8ec07c" opacity="1"/>
-  <circle cx="409.5" cy="972.5" r="6.5" fill="#ffffff"/>
-  <text x="34" y="995" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Terminal background #1c1c1e</text>
-  <line x1="24" y1="1007" x2="428" y2="1007" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1026.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Session colour on the tab</text>
-  <rect x="390" y="1014.0" width="28" height="17" rx="8.5" fill="#8ec07c" opacity="1"/>
-  <circle cx="409.5" cy="1022.5" r="6.5" fill="#ffffff"/>
-  <line x1="24" y1="1038" x2="428" y2="1038" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1057.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Text size</text>
-  <rect x="336" y="1041.5" width="82" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
-  <rect x="336" y="1041.5" width="82" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
-  <line x1="360" y1="1041.5" x2="360" y2="1065.5" stroke="#f2f2f7" opacity="0.12" stroke-width="0.5"/>
-  <line x1="394" y1="1041.5" x2="394" y2="1065.5" stroke="#f2f2f7" opacity="0.12" stroke-width="0.5"/>
-  <text x="348" y="1058.0" fill="#f2f2f7" font-size="13" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">−</text>
-  <text x="377" y="1057.0" fill="#f2f2f7" font-size="11" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="middle">1.0×</text>
-  <text x="406" y="1058.0" fill="#f2f2f7" font-size="13" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">+</text>
-  <line x1="24" y1="1069" x2="428" y2="1069" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1088.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Shell names</text>
-  <rect x="350.974" y="1072.5" width="67.0" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
-  <rect x="350.974" y="1072.5" width="67.0" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
-  <text x="358.974" y="1088.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">System</text>
-  <path d="M404 1081.5 l3 3 l3 -3 M404 1085.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
-  <line x1="24" y1="1100" x2="428" y2="1100" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
-  <text x="34" y="1119.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Provider badge</text>
-  <rect x="283.09299999999996" y="1103.5" width="134.9" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
-  <rect x="283.09299999999996" y="1103.5" width="134.9" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
-  <text x="291.09299999999996" y="1119.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Group by provider</text>
-  <path d="M404 1112.5 l3 3 l3 -3 M404 1116.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
+  <line x1="36" y1="845" x2="36" y2="858.5" stroke="#48484a"/>
+  <line x1="36" y1="858.5" x2="42" y2="858.5" stroke="#48484a"/>
+  <g opacity="0.4">
+  <text x="46" y="862.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Extra prompt</text>
+  <text x="418" y="862.5" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="end">Add</text>
+  <text x="46" y="879" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Your own words, read before every answer</text>
+  </g>
+  <rect x="24" y="908" width="404" height="269" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
+  <text x="34" y="929" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Look</text>
+  <line x1="24" y1="941" x2="428" y2="941" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="960.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Card style</text>
+  <rect x="357.145" y="944.5" width="60.9" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
+  <rect x="357.145" y="944.5" width="60.9" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
+  <text x="365.145" y="960.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Cards</text>
+  <path d="M404 953.5 l3 3 l3 -3 M404 957.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
+  <line x1="24" y1="972" x2="428" y2="972" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="991.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Card anatomy</text>
+  <rect x="326.28999999999996" y="975.5" width="91.7" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
+  <rect x="326.28999999999996" y="975.5" width="91.7" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
+  <text x="334.28999999999996" y="991.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Task first</text>
+  <path d="M404 984.5 l3 3 l3 -3 M404 988.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
+  <line x1="24" y1="1003" x2="428" y2="1003" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1022.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Follow the terminal's background</text>
+  <rect x="390" y="1010.0" width="28" height="17" rx="8.5" fill="#8ec07c" opacity="1"/>
+  <circle cx="409.5" cy="1018.5" r="6.5" fill="#ffffff"/>
+  <text x="34" y="1041" fill="#98989d" font-size="11" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Terminal background #1c1c1e</text>
+  <line x1="24" y1="1053" x2="428" y2="1053" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1072.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Session colour on the tab</text>
+  <rect x="390" y="1060.0" width="28" height="17" rx="8.5" fill="#8ec07c" opacity="1"/>
+  <circle cx="409.5" cy="1068.5" r="6.5" fill="#ffffff"/>
+  <line x1="24" y1="1084" x2="428" y2="1084" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1103.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Text size</text>
+  <rect x="336" y="1087.5" width="82" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
+  <rect x="336" y="1087.5" width="82" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
+  <line x1="360" y1="1087.5" x2="360" y2="1111.5" stroke="#f2f2f7" opacity="0.12" stroke-width="0.5"/>
+  <line x1="394" y1="1087.5" x2="394" y2="1111.5" stroke="#f2f2f7" opacity="0.12" stroke-width="0.5"/>
+  <text x="348" y="1104.0" fill="#f2f2f7" font-size="13" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">−</text>
+  <text x="377" y="1103.0" fill="#f2f2f7" font-size="11" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" text-anchor="middle">1.0×</text>
+  <text x="406" y="1104.0" fill="#f2f2f7" font-size="13" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">+</text>
+  <line x1="24" y1="1115" x2="428" y2="1115" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1134.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Shell names</text>
+  <rect x="350.974" y="1118.5" width="67.0" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
+  <rect x="350.974" y="1118.5" width="67.0" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
+  <text x="358.974" y="1134.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">System</text>
+  <path d="M404 1127.5 l3 3 l3 -3 M404 1131.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
+  <line x1="24" y1="1146" x2="428" y2="1146" stroke="#f2f2f7" opacity="0.14" stroke-dasharray="1 2"/>
+  <text x="34" y="1165.5" fill="#f2f2f7" font-size="12" font-weight="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Provider badge</text>
+  <rect x="283.09299999999996" y="1149.5" width="134.9" height="24" rx="7" fill="#f2f2f7" opacity="0.05"/>
+  <rect x="283.09299999999996" y="1149.5" width="134.9" height="24" rx="7" fill="none" stroke="#f2f2f7" opacity="0.16" stroke-width="0.5"/>
+  <text x="291.09299999999996" y="1165.5" fill="#f2f2f7" font-size="11" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Group by provider</text>
+  <path d="M404 1158.5 l3 3 l3 -3 M404 1162.5 l3 -3 l3 3" fill="none" stroke="#98989d" stroke-width="1.2" transform="translate(0,-0.5)"/>
   <rect x="452" y="44" width="404" height="331" rx="8" fill="#2c2c2e" stroke="#3a3a3c"/>
   <text x="462" y="65" fill="#f2f2f7" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">On a card</text>
   <path d="M838 58 l4 4 l4 -4" fill="none" stroke="#f2f2f7" stroke-width="1.2"/>

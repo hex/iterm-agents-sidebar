@@ -2157,6 +2157,7 @@ def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch,
     # The accounts as the meters shape them, from fixed readings: no store, no Keychain, no network.
     b.meters = type("Meters", (), {"snapshot": lambda self: accounts.meters_snapshot(stored, readings, "acct-1"),
                                    "last_switch": None})()
+    b.repository = "https://github.com/example/agents-sidebar"
     monkeypatch.setattr(codex, "read_limits",
                         lambda *_: codex.limits_from_lines([rollout, reserve, on_reserve], 1789480000))
     # The panel follows the terminal in front by default, and its background reads as a colour.
@@ -2185,7 +2186,7 @@ def test_the_frame_the_phone_app_decodes_is_the_one_a_rebuild_sends(monkeypatch,
              context=40, branch="feat/cache", idle_since=1789479600, task=sidebar.read_task("s-luna")),
         pane("s-ask", 3, 1, "/Users/x/atlas", "\u2733 atlas", agent_state="blocked", blocked_since=1789480800,
              model="Fable 5.1", question=sidebar.parse_question(json.dumps({"question": asked})),
-             task=sidebar.read_task("s-ask")),
+             task=sidebar.read_task("s-ask"), agents=2),
         pane("s-mate", 3, 2, "/Users/x/atlas", "\u2733 general-purpose", agent_state="working", team="atlas-team",
              agent_name="atlas-tests", model="Opus 5", working_since=1789479700),
         pane("s-zsh", 4, 1, "/Users/x/notes", "zsh", branch="main")]

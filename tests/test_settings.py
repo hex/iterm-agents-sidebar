@@ -132,13 +132,13 @@ def test_the_taskmaster_starts_off_and_its_settings_stay_within_what_the_sheet_o
     store = tmp_path / "settings.json"
     ours = lambda: {key: value for key, value in load_settings(store).items() if key.startswith("taskmaster")}
     assert ours() == {"taskmaster": False, "taskmaster_model": "opus", "taskmaster_sureness": 80, "taskmaster_wait": 10,
-                      "taskmaster_left": []}
+                      "taskmaster_prompt": "", "taskmaster_left": []}
     save_settings({"taskmaster_model": "haiku", "taskmaster_sureness": 59, "taskmaster_wait": 121}, store)
     assert ours() == {"taskmaster": False, "taskmaster_model": "haiku", "taskmaster_sureness": 60, "taskmaster_wait": 120,
-                      "taskmaster_left": []}
+                      "taskmaster_prompt": "", "taskmaster_left": []}
     save_settings({"taskmaster_model": "another", "taskmaster_sureness": 96, "taskmaster_wait": -1}, store)
     assert ours() == {"taskmaster": False, "taskmaster_model": "opus", "taskmaster_sureness": 95, "taskmaster_wait": 0,
-                      "taskmaster_left": []}
+                      "taskmaster_prompt": "", "taskmaster_left": []}
 
 
 def test_every_folder_left_to_the_owner_is_kept(tmp_path):
@@ -609,3 +609,22 @@ def test_a_turn_off_racing_an_unrelated_save_is_not_undone_by_it(tmp_path, monke
     assert answers["save"][0] == 200 and answers["off"] == (200, "application/json", b'{"ok": true}')
     assert load_settings(store)["phone_networks"] == []
     assert load_settings(store)["ui_scale"] == 1.2
+
+
+def test_the_taskmaster_keeps_whole_instructions_or_refuses_the_save(tmp_path):
+    server, store = _server(tmp_path)
+
+    def save(text):
+        body = json.dumps({"taskmaster_prompt": text, "taskmaster": True}).encode()
+        status, _, reply = server.handle("POST", "/settings?token=t", body)
+        return status, json.loads(reply)
+
+    status, saved = save(" \r\nPush\tit.\rNever\x00\x85 delete.\r\n ")
+    assert status == 200
+    assert saved["taskmaster_prompt"] == "Push\tit.\nNever delete."
+    assert sidebar._clean({"taskmaster_prompt": None})["taskmaster_prompt"] == ""
+    assert save("  " + "é" * 2000)[0] == 200
+    before = store.read_bytes()
+    assert save("a" * 2001) == (400, {"error": "the extra prompt holds 2,000 characters at most"})
+    assert save(False) == (400, {"error": "malformed body"})
+    assert store.read_bytes() == before

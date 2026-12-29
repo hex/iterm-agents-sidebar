@@ -308,7 +308,8 @@ def taskmaster_report(folder):
                                         None, "set", "Several questions."))
     duty.record.append(taskmaster.Entry("two", REPORTED_AT - 1.5, "work", "left",
                                         [{"question": "Share it?", "option": "Push"}], None, "word", "Owner only."))
-    duty.record.append(taskmaster.Entry("one", REPORTED_AT - 0.5, "work", "answered", chosen, snapshot))
+    allowed = [chosen[0] | {"effect": "owner", "rule": "You may push feature branches."}]
+    duty.record.append(taskmaster.Entry("one", REPORTED_AT - 0.5, "work", "answered", allowed, snapshot))
     with duty.record.path.open("ab") as stream:
         stream.write(b'{"id":\n')
     return duty
@@ -521,6 +522,9 @@ def test_the_settings_a_device_may_save_are_the_daemons_with_their_types_ranges_
     assert sorted(schema["name_lists"]) == sorted(key for key, value in defaults.items() if isinstance(value, list))
     assert {key: tuple(values) for key, values in schema["choices"].items()} == {
         key: values for key, values in sidebar.SETTING_CHOICES.items() if key not in MAC_ONLY}
+    assert schema["texts"] == sidebar.SETTING_LONGEST
+    assert sorted(schema["texts"]) == sorted(key for key, value in defaults.items()
+                                             if isinstance(value, str) and key not in sidebar.SETTING_CHOICES)
 
 
 def worker_routes():
