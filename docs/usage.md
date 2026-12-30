@@ -1312,6 +1312,37 @@ offline, Apple keeps the newest notification alone, for up to 12 hours.
 access off stops them until you turn it on again. A phone that scans another Mac's
 code stays registered at the first Mac until that Mac forgets it.
 
+### Answering by voice
+
+On an iPhone or iPad with iOS 26.4 or later, the app can read out what waits and
+take your answer in English. Turn on **Answer by voice** in the app's settings: iOS asks for the
+microphone, and the device downloads its speech model once. If either fails, the switch
+stays off and says why. The device turns what you say into text itself.
+
+**Answer by voice** then stands beside "Needs you" while a session waits, unless a search or a
+filter hides one that does. It opens a screen that takes the waiting sessions one by one,
+the one that has waited longest first:
+
+1. It reads the question and its options. It reads a permission's command as far as the Mac has it, and
+   says when a part is missing.
+2. Say an option's words, its number or both, or "go ahead" or "decline" to a permission. On a
+   question that takes more than one pick, say "one and three".
+3. It repeats the choice and asks "Send it?". Only a yes sends it, and a no asks the question again.
+
+"Repeat", "skip" and "stop" work at any time while it listens. A tap on an option, Go ahead, Decline, No or
+Yes, send it does the same as saying it, and **Answer now** cuts the reading short. After
+an answer the screen says "Sent.", "Not sent." with the reason, or that it cannot tell. A question
+you answered elsewhere meanwhile takes no key.
+
+It names a session that needs its own screen and passes over it. After a silence it
+asks once more, and a second silence ends the conversation. After three answers it does not
+understand it says "Skipped." and goes on, and the question keeps waiting. A
+call, Siri, the close button and leaving the app end it too. The app's five-minute lock does as well, but each
+answer it understands counts as a touch. When nobody waits any longer, the screen closes itself.
+
+The device keeps a key for this that asks for no Face ID. It can read what waits and
+answer it, and nothing else.
+
 ## Sessions on another machine
 
 A pane that runs `ssh host` or `et host` (Eternal Terminal) gets a card for

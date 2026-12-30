@@ -168,3 +168,17 @@ def test_uninstall_leaves_iterm2s_wrapper_and_any_process_not_python(tmp_path):
     other = run("uninstall.sh", home, TEST_PIDS="4243", TEST_COMM="bash")
     assert other.returncode == 0, other.stderr
     assert daemon_calls(tmp_path) == ["pgrep\t-a\t-f\tAutoLaunch/agents_sidebar.py|/sidebar.py$"]
+
+
+def test_voice_records_stay_only_while_the_gateway_may_run(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    assert run("install.sh", home, *FLAGS).returncode == 0
+    voice = home / ".config/agents-sidebar/phone-voice.json"
+    voice.parent.mkdir(parents=True, exist_ok=True)
+    voice.write_text("records")
+    # The job remains loaded for the first uninstall's 100 checks.
+    assert run("uninstall.sh", home, TEST_STOP_PRINTS="100").returncode == 1
+    assert voice.read_text() == "records"
+    assert run("uninstall.sh", home).returncode == 0
+    assert not voice.exists()

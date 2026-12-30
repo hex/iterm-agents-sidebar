@@ -380,7 +380,8 @@ started the uninstall from Settings is included. Then it removes:
   is still the panel's marker
 - the panel's settings, state and linked-cards folder
 - the paired devices, this Mac's phone key, the devices registered for
-  notifications (`phone-push.json`) and the copies of your Apple push keys (`push/`), in `~/.config/agents-sidebar`,
+  notifications (`phone-push.json`), voice certificates (`phone-voice.json`) and the copies of your
+  Apple push keys (`push/`), in `~/.config/agents-sidebar`,
   with or without `--keep-accounts`, so every device must pair again after a
   reinstall; a gateway still loaded keeps them and `agents-push`, as above
 - by default, the account store and the Keychain items of every stored login,

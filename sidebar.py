@@ -56,6 +56,7 @@ import phone_link  # noqa: E402
 import phone_network  # noqa: E402
 import phone_photo  # noqa: E402
 import phone_push  # noqa: E402
+import phone_voice  # noqa: E402
 from phone_push import standing_question  # noqa: E402
 import ports  # noqa: E402
 import project_commands  # noqa: E402
@@ -622,9 +623,14 @@ def _typed(standing, answered):
     answered entry names that question, with its count (1 when it has none)."""
     if not isinstance(answered, dict):
         return 0
-    if {key: value for key, value in answered.items() if key != "typed"} != standing:
+    if {key: value for key, value in answered.items() if key not in ("typed", "cut_off")} != standing:
         return 0
     return answered.get("typed", 1)
+
+
+def answer_was_cut(standing, answered):
+    """Only a cut on the question still waiting leaves the pane to the terminal."""
+    return bool(isinstance(answered, dict) and answered.get("cut_off") and _typed(standing, answered))
 
 
 def next_answered(standing, answered):
@@ -641,7 +647,7 @@ GATE_KEYS = {None: {"yes": "1", "no": "\x1b"}, "claude": {"yes": "1", "no": "\x1
 
 #: The kinds of answer refusal, each a 409's "code", which a client acts on: its "error" words are for people.
 ANSWER_REFUSALS = ("malformed", "not_on_card", "no_question", "no_gate", "no_gate_id", "not_yes_or_no", "replaced",
-                   "answered", "wrong_step", "not_an_option", "remote_pane", "tmux_synchronized", "tmux_unread",
+                   "answered", "cut_off", "wrong_step", "not_an_option", "remote_pane", "tmux_synchronized", "tmux_unread",
                    "draft", "session_gone", "access_changed", "iterm2_refused", "unanswered", "takes_no_prompt",
                    "not_claude", "nothing_to_stash", "stash_held", "unknown_notice")
 
@@ -665,6 +671,7 @@ class AnswerRefused:
 MALFORMED_ANSWER = AnswerRefused("malformed", "malformed answer")
 NO_QUESTION = AnswerRefused("no_question", "no question is waiting")
 ANSWERED_FROM_CARD = AnswerRefused("answered", "already answered from the card")
+CUT_ANSWER = AnswerRefused("cut_off", "An answer was cut off here. Finish it in the terminal.")
 UNKNOWN_NOTICE = AnswerRefused("unknown_notice", "this notification is out of date")
 DRAFT_HELD = AnswerRefused(
     "draft", "Claude Code holds this until its prompt's unsent text is sent, cleared or stashed (Ctrl+S)")
@@ -750,7 +757,36 @@ def answer_keys(text, standing, answered, provider=None):
     return None if isinstance(keys, AnswerRefused) else keys
 
 
-def answer_click(text, standing, answered, provider=None, *, hand=None):
+def voice_question(row, answered=None):
+    """Only offer questions whose entire range of answers the card can type."""
+    asked = standing_question(row)
+    provider = row.get("provider")
+    if (not asked or not phone_voice.valid_id(asked.get("id")) or provider == "omp"
+            or row.get("remote_refusal") or not row.get("session_id")):
+        return None
+    if "tool" in asked:
+        keys = GATE_KEYS.get(provider)
+        if asked["tool"] and keys and not any(typing_refusal(row, [key]) for key in keys.values()):
+            return asked
+        return None
+    steps = asked.get("set") or [asked]
+    if answer_was_cut(asked, answered) or ("set" in asked and _typed(asked, answered)):
+        return None
+    if ("question" not in asked or not asked.get("options")
+            or ("set" in asked and len(steps) < 2)
+            or asked.get("more", len(steps) - 1) != len(steps) - 1):
+        return None
+    for one in steps:
+        if not one.get("options") or not (one.get("question") or one.get("header")):
+            return None
+        if (one.get("multi") or "set" in asked) and (provider not in (None, "claude") or row.get("host")):
+            return None
+        if row.get("host") and (one.get("preview") or typing_refusal(row, [str(len(one["options"]))])):
+            return None
+    return asked
+
+
+def answer_click(text, standing, answered, provider=None, *, hand=None, voice_steps=None):
     """A click on a card's answer button -> the keys to type, or AnswerRefused saying why none are.
 
     The page sends the option's number and the question it drew the button
@@ -764,7 +800,7 @@ def answer_click(text, standing, answered, provider=None, *, hand=None):
     card's question; elsewhere the card's next click answers the question
     after it. A pick-one question takes the keys `option_keys` gives; a
     multi-select question takes its ticks as a list, typed by `ticked_keys`.
-    Only the taskmaster's Hand may submit all picks together, starting
+    A taskmaster Hand or a voice click may submit all picks together, starting
     before the card has answered any step and ending with Submit.
 
     The keys come back as a list, each typed as its own write, led by the
@@ -775,16 +811,20 @@ def answer_click(text, standing, answered, provider=None, *, hand=None):
     """
     if provider == "omp":
         return AnswerRefused("not_on_card", "omp draws its own prompts: answer in its pane")
+    voice = isinstance(text, phone_voice.Click)
     try:
-        request = json.loads(text)
+        request = text.request() if voice else json.loads(text)
     except (ValueError, TypeError):
         return MALFORMED_ANSWER
     if not isinstance(request, dict):
         return MALFORMED_ANSWER
     if not isinstance(standing, dict):
         return NO_QUESTION
+    if answer_was_cut(standing, answered):
+        return CUT_ANSWER
+    typed = _typed(standing, answered)
     walk = "picks" in request
-    if walk and (not isinstance(hand, taskmaster_duty.Hand) or provider not in (None, "claude")
+    if walk and ((not isinstance(hand, taskmaster_duty.Hand) and not voice) or provider not in (None, "claude")
                  or set(request) != {"picks", "question"} or not standing.get("set")):
         return MALFORMED_ANSWER
     if "gate" in request:
@@ -801,10 +841,27 @@ def answer_click(text, standing, answered, provider=None, *, hand=None):
     if meant != standing.get("question"):
         return AnswerRefused("replaced", "another question stands now")
     questions = standing.get("set") or [standing]
-    typed = _typed(standing, answered)
     if walk:
         if typed:
             return ANSWERED_FROM_CARD
+        if voice:
+            # Use each card click's own navigation, including the review step.
+            keys = []
+            if len(pick) != len(questions):
+                return MALFORMED_ANSWER
+            for index, choices in enumerate([*pick, [1]]):
+                submit = index == len(questions)
+                step = "submit" if submit else index
+                value = choices if not submit and questions[index].get("multi") else choices[0]
+                click = json.dumps({"question": meant, "step": step, "pick": value})
+                part = answer_click(click, standing, answered, provider)
+                if isinstance(part, AnswerRefused):
+                    return part
+                keys.extend(part)
+                if voice_steps is not None:
+                    voice_steps.append(len(keys))
+                answered = next_answered(standing, answered)
+            return keys
         if (not isinstance(pick, list) or len(pick) != len(questions) or len(questions) < 2
                 or any(one.get("multi") or type(number) is not int or not 1 <= number <= len(one["options"])
                        for one, number in zip(questions, pick))):
@@ -2275,7 +2332,9 @@ SECRET = re.compile(
 
 def masked(text):
     """A command with every secret value it carries replaced by ***."""
-    return SECRET.sub(lambda m: next(g for g in m.groups() if g is not None) + "***", text)
+    hidden = SECRET.sub(lambda m: next(g for g in m.groups() if g is not None) + "***", text)
+    # A value at the cut can swallow the hook's mark that more of the command follows.
+    return hidden + "…" if text.endswith("…") and not hidden.endswith("…") else hidden
 
 
 def shell_label(command):
@@ -3202,7 +3261,10 @@ def question_shape(asked, local=False):
         return dict({"header": text("header", HEADER_LIMIT) or ""}, **shaped) if "header" in asked else shaped
     tool, gate = text("tool", HEADER_LIMIT), text("id", HEADER_LIMIT)
     if tool and gate:
-        return {"tool": tool, "summary": text("summary", SUMMARY_LIMIT) or "", "id": gate}
+        summary = text("summary", SUMMARY_LIMIT) or ""
+        if summary and len(asked["summary"]) > SUMMARY_LIMIT:
+            summary = summary[:-1] + "…"
+        return {"tool": tool, "summary": summary, "id": gate}
     return None
 
 
@@ -4409,6 +4471,8 @@ class Sidebar:
         self.token = token
         self.page_path = Path(page_path)
         self.snapshot_fn = snapshot_fn
+        #: Read the card's progress at request time, including keys typed since the last rebuild.
+        self.answered_fn = lambda session_id: None
         self.action_fn = action_fn
         self.settings_path = settings_path
         #: () -> the History Sessions tab's rows; (kind, path, conversation) -> opens one
@@ -4510,6 +4574,10 @@ class Sidebar:
             return self._json(403, {"error": "uninstall stays on the Mac"})
         if method == "POST" and path == "/page-focus" and asker is not FROM_MAC:
             return self._json(403, {"error": "the panel's focus is the Mac's to report"})
+        if path == "/waiting" and isinstance(asker, FromGateway) and method in ("GET", "POST"):
+            return self._waiting(method, body, asker)
+        if path in ("/voice", "/waiting"):
+            return self._json(404, {"error": "not found"})
         if method == "POST" and path == "/notice-answer" and isinstance(asker, FromGateway):
             request = self._body(body)
             if (not request or set(request) != {"notice", "pick"} or not phone_push.valid_id(request["notice"])
@@ -4843,7 +4911,29 @@ class Sidebar:
             return self._answered(action, asker, verb)
         return self._json(200, {"ok": True})
 
-    async def _answered(self, answering, asker, verb):
+    def _waiting(self, method, body, asker):
+        rows = phone_voice.waiting(self.snapshot_fn())
+        if method == "GET" and not body:
+            waits = [phone_voice.describe(row, voice_question(row, self.answered_fn(row.get("session_id"))))
+                     for row in rows]
+            return self._json(200, {"waiting": waits})
+        request = self._body(body)
+        if method != "POST" or not phone_voice.valid_answer(request):
+            return self._json(400, {"error": "malformed body"})
+        # A reply to an earlier listing gets the card's refusal under the lock, even after a step was typed.
+        matches = [row for row in rows
+                   if phone_voice.describe(row, voice_question(row))["question"] == request["question"]]
+        if len(matches) != 1:
+            self.keyboard_log_fn(f"answer refused {NO_QUESTION.code}")
+            return self._json(409, {"error": NO_QUESTION.reason, "code": NO_QUESTION.code, "typed": 0})
+        row = matches[0]
+        click = phone_voice.Click.for_row(row, request["answer"])
+        if click is None:
+            return self._json(400, {"error": "malformed body"})
+        action = self._effect(asker, self.action_fn, row["session_id"], "answer", click, asker)
+        return self._answered(action, asker, "answer", voice=True)
+
+    async def _answered(self, answering, asker, verb, *, voice=False):
         """Wait for the dispatched act that types an answer, a stash, a new prompt or raw keys.
 
         None gives 200. AnswerRefused gives 409 with the reason and key count so the page can offer a click
@@ -4857,6 +4947,9 @@ class Sidebar:
             return self._json(504, {"error": f"the {noun} was still being typed after {ANSWER_SECONDS} s"})
         except Exception as error:  # noqa: BLE001 -- answered, and logged: the client must not wait on a dead request
             # A send that raised, which may have typed its key: the click stays spent (Replied).
+            if voice:
+                self.keyboard_log_fn("answer refused typing_failed")
+                return self._json(500, {"error": "typing the answer failed; look at the pane"})
             self.log_fn(f"{noun} failed: {error!r}")
             return self._json(500, {"error": f"typing the {noun} failed: {error}; look at the pane"})
         if refusal is None:
@@ -6316,6 +6409,8 @@ class Bridge:
         self.resuming = {}
         #: session id -> the question last answered from its card.
         self.answered = {}
+        if isinstance(server, Server):
+            server.sidebar.answered_fn = lambda session_id: self.answered.get(session_id)
         #: Answers a waiting question with the option its agent recommended, in the owner's place.
         self.duty = taskmaster_duty.Duty(
             record=NOTIFIER_APP.parent / "taskmaster.jsonl", hook_state=HOOK_STATE_DIR, links_root=self.links.root,
@@ -7544,7 +7639,10 @@ class Bridge:
             # Keys sent to a prompt are an answer by another road: a card's Cmd+Enter, a banner's button. One at a time
             # per pane with prompts and answers, so they read the box the prompt before them left.
             async with self.answer_locks.setdefault(session_id, asyncio.Lock()):
-                held = self.draft_refusal(find_row(self.latest, session_id), session, session_id, asker, verb)
+                row = find_row(self.latest, session_id)
+                if answer_was_cut(standing_question(row), self.answered.get(session_id)):
+                    return CUT_ANSWER
+                held = self.draft_refusal(row, session, session_id, asker, verb)
                 refused = held or await self.type_into_box(session, session_id, strokes, asker)
             if refused:
                 return refused
@@ -8406,7 +8504,15 @@ class Bridge:
         row = find_row(self.latest, session_id)
         standing = standing_question(row)
         click = text if isinstance(text, phone_push.Click) else None
+        voice = text if isinstance(text, phone_voice.Click) else None
+        voice_steps = [] if voice else None
         hand = asker if isinstance(asker, taskmaster_duty.Hand) else None
+
+        async def check_voice():
+            current = find_row(self.latest, session_id)
+            if (not current or current.get("provider") != voice.provider
+                    or voice_question(current) != voice.question):
+                return AnswerRefused("replaced", "another question stands now")
 
         async def check_notice():
             # A rebuild may replace the question while tmux is answering.
@@ -8422,7 +8528,13 @@ class Bridge:
                 self.log("answer refused", session_id[:8], refusal.code)
                 return refusal
             text = click.text()
-        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"), hand=hand)
+        if voice:
+            refusal = await check_voice()
+            if refusal:
+                self.log("answer refused", session_id[:8], refusal.code)
+                return refusal
+        keys = answer_click(text, standing, self.answered.get(session_id), (row or {}).get("provider"),
+                            hand=hand, voice_steps=voice_steps)
         # Asked before the click is remembered: a key a remote pane may not
         # take now leaves the question open to the next click.
         if isinstance(keys, AnswerRefused):
@@ -8438,7 +8550,7 @@ class Bridge:
         # Remembered before the typing, as `resume` holds its click: each click
         # is its own task, and a second one lands in the pauses between strokes.
         before = self.answered.get(session_id)
-        if hand and "set" in standing:
+        if (hand or voice) and "set" in standing:
             self.answered[session_id] = {**standing, "typed": len(standing["set"]) + 1}
         else:
             self.answered[session_id] = next_answered(standing, before)
@@ -8449,8 +8561,8 @@ class Bridge:
             await hand.check()
 
         try:
-            refused = await self.type_all(session, session_id, keys, asker, landed,
-                                          before_write=check_notice if click else check_hand if hand else None)
+            check = check_voice if voice else check_notice if click else check_hand if hand else None
+            refused = await self.type_all(session, session_id, keys, asker, landed, before_write=check)
         finally:
             if click and (landed.count or landed.unanswered):
                 click.notice.spent = True
@@ -8466,9 +8578,16 @@ class Bridge:
                 self.answered.pop(session_id, None)      # a rebuild may have dropped it meanwhile
             elif forgotten:
                 self.answered[session_id] = before
+            elif "options" in standing and not (hand and "set" in standing) and session_id in self.answered:
+                # Only a complete step can be followed by another. Replaying a digit can undo a tick,
+                # and skipping the rest of a step can submit a question with no pick.
+                if not landed.unanswered and voice_steps and landed.count in voice_steps:
+                    self.answered[session_id] = {**standing, "typed": voice_steps.index(landed.count) + 1}
+                elif landed.unanswered or landed.count < len(keys):
+                    self.answered[session_id]["cut_off"] = True
         if refused is None:
-            self.log("answer", session_id[:8], "notice" if click else repr("".join(keys)))
-        elif click:
+            self.log("answer", session_id[:8], "voice" if voice else "notice" if click else repr("".join(keys)))
+        elif click or voice:
             self.log("answer refused", session_id[:8], refused.code)
         return refused
 

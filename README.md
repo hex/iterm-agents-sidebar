@@ -737,6 +737,10 @@ answer. A question [the taskmaster](#the-taskmaster) leaves to you arrives once
 more, with the reason. A turn that finishes while you are away arrives too, when the Mac's own
 notifications of finished turns are on ([docs/usage.md](docs/usage.md#answering-from-a-notification)).
 
+With **Answer by voice** on, a button beside "Needs you" reads out each question that waits and takes your
+spoken answer, which it repeats before it sends. It needs iOS 26.4. The device turns speech into
+text itself ([docs/usage.md](docs/usage.md#answering-by-voice)).
+
 The **Camera** tile sends a JPEG with your drawing and text already in it.
 The gateway keeps these shots in
 `~/Library/Application Support/agents-sidebar/phone-shots` for 7 days.

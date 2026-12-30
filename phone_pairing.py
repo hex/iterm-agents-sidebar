@@ -16,6 +16,7 @@ from enum import Enum, auto
 import phone
 from phone_push_records import PushRecords
 from phone_push_sender import Sender
+from phone_voice_records import VoiceRecords
 import phone_records
 
 PAIR_WINDOW_SECONDS = 300
@@ -33,10 +34,12 @@ class FromPhone:
     pairing_id: str | None
     generation: int
     answer_sha256: bytes | None = None
+    voice_sha256: bytes | None = None
 
     def admits(self):
         return (self.pairing_id is not None and self.access.admits(self.pairing_id, self.generation)
-                and (self.answer_sha256 is None or self.access.answer_matches(self.pairing_id, self.answer_sha256)))
+                and (self.answer_sha256 is None or self.access.answer_matches(self.pairing_id, self.answer_sha256))
+                and (self.voice_sha256 is None or self.access.voice_matches(self.pairing_id, self.voice_sha256)))
 
     def dispatch(self, coro):
         return self.access.dispatch(self, coro)
@@ -49,6 +52,7 @@ class PairOffer:
 
 
 class PairRefusal(Enum):
+    VOICE_CERTIFICATE = auto()
     ANSWER_CERTIFICATE = auto()
     STOPPING = auto()
     NO_WINDOW = auto()
@@ -130,6 +134,7 @@ class LeaseKind(Enum):
     """A forwarded phone request, or a phone's /live stream."""
     REQUEST = "request"
     ANSWER = "answer"
+    VOICE = "voice"
     LIVE = "live"
 
 
@@ -142,6 +147,7 @@ class Lease:
 
 
 class Revocation(Enum):
+    VOICE = auto()
     ANSWER = auto()
     FORGET = auto()
     #: A new suspension cause, Off (close) and the stop step; Reset reaches PhoneAccess as these.
@@ -151,6 +157,7 @@ class Revocation(Enum):
 #: Which leases each revocation shuts, given the pairings it names: Forget every request lease and the forgotten
 #: phone's stream, leaving other phones' streams open; a suspension every lease.
 SHUTS = {
+    Revocation.VOICE: lambda lease, named: lease.kind is LeaseKind.VOICE and lease.pairing_id in named,
     Revocation.ANSWER: lambda lease, named: lease.kind is LeaseKind.ANSWER and lease.pairing_id in named,
     Revocation.FORGET: lambda lease, named: lease.kind is not LeaseKind.LIVE or lease.pairing_id in named,
     Revocation.SUSPENSION: lambda lease, named: True,
@@ -201,12 +208,14 @@ class PhoneAccess:
         store.changed = self._push_changed
         store.recover = self._reconcile_push
         self._answers = {}
+        self.voice = VoiceRecords(opened.path.with_name("phone-voice.json"), log_fn)
         self._reconcile_push()
+        self.voice.reconcile(self._records, self._reserved())
 
     def _reconcile_push(self):
         # Forget removes the live pairing before either file's write can fail.
         first = {key: record.certificate.sha256 for key, record in self._records.items()}
-        self.sender.store.reconcile(first, self._pending_hashes())
+        self.sender.store.reconcile(first, self._pending_hashes() + list(self.voice.reserved))
         self._push_changed()
 
     def _push_changed(self):
@@ -223,6 +232,34 @@ class PhoneAccess:
         certificate = self._answers.get(pairing_id)
         return certificate is not None and hmac.compare_digest(digest, certificate.sha256)
 
+    def voice_matches(self, pairing_id, digest):
+        certificate = self.voice.records.get(pairing_id)
+        return certificate is not None and hmac.compare_digest(digest, certificate.sha256)
+
+    def _reserved(self):
+        return ({record.certificate.sha256 for record in self._records.values()}
+                | set(self._pending_hashes()) | {cert.sha256 for cert in self._answers.values()})
+
+    def _voice_changed(self, before):
+        if before == self.voice.records:
+            return
+        revoked = {key for key, cert in before.items() if self.voice.records.get(key) != cert}
+        self._shut(Revocation.VOICE, revoked)
+        self._notify(self._pairings_changed)
+        self._notify(self._row_changed)
+
+    def register_voice(self, pairing_id, body):
+        if body != {"on": False}:
+            refusal = self.sender.store.unavailable()
+            if refusal:
+                return refusal
+        before = self.voice.records
+        if self.voice.error:
+            self.voice.reconcile(self._records, self._reserved())
+        result = self.voice.register(pairing_id, body, self._reserved())
+        self._voice_changed(before)
+        return result
+
     def _pending_hashes(self):
         # A pairing whose write is still in flight also reserves its first certificate.
         return [item.certificate.sha256 for item in self._requests.values() if item.ended is None]
@@ -230,6 +267,7 @@ class PhoneAccess:
     def register(self, pairing_id, body):
         first = [item.certificate.sha256 for item in self._records.values()]
         first.extend(self._pending_hashes())
+        first.extend(self.voice.reserved)
         return self.sender.store.register(pairing_id, body, first, ready=self.sender.ready)
 
     def watch(self, window_changed, pairings_changed):
@@ -326,6 +364,8 @@ class PhoneAccess:
                 return request.offer
             return PairRefusal.CODE_USED
         if same_code:
+            if certificate.sha256 in self.voice.reserved:
+                return PairRefusal.VOICE_CERTIFICATE
             if any(self.answer_matches(key, certificate.sha256) for key in self._answers):
                 return PairRefusal.ANSWER_CERTIFICATE
             offer = PairOffer(secrets.token_urlsafe(16), f"{secrets.randbelow(1_000_000):06d}")
@@ -397,6 +437,7 @@ class PhoneAccess:
         for record, forgetting in sorted(rows, key=lambda row: row[0].created):
             verified = record.pairing_id in self._verified or record.last_seen > record.created
             result.append({"pairing": record.pairing_id, "label": record.label,
+                           **({"voice": True} if record.pairing_id in self.voice.records else {}),
                            "last_seen": record.last_seen if verified else None, "verified": verified,
                            "forgetting": self._forget_failed.get(record.pairing_id, False) if forgetting else False})
         return result
@@ -469,12 +510,14 @@ class PhoneAccess:
         return PollState(request.state.value)
 
     def pairings(self) -> list[phone.Pairing]:
-        return [replace(record.pairing, answer_sha256=self._answers[key].sha256) if key in self._answers
-                else record.pairing for key, record in self._records.items()]
+        return [replace(record.pairing,
+                        answer_sha256=self._answers[key].sha256 if key in self._answers else None,
+                        voice_sha256=self.voice.records[key].sha256 if key in self.voice.records else None)
+                for key, record in self._records.items()]
 
     def certificates(self) -> list[str]:
         first = [record.certificate.pem for record in sorted(self._records.values(), key=lambda item: item.created)]
-        return first + [certificate.pem for certificate in self._answers.values()]
+        return first + [certificate.pem for certificate in (*self._answers.values(), *self.voice.records.values())]
 
     def admitting(self):
         return not self._suspended
@@ -560,6 +603,9 @@ class PhoneAccess:
         return True
 
     def _revoke(self, pairing_id):
+        before = self.voice.records
+        self.voice.remove(pairing_id)
+        self._voice_changed(before)
         self.sender.store.remove(pairing_id)
         self._generation += 1
         self._shut(Revocation.FORGET, {pairing_id})

@@ -20,6 +20,7 @@ from phone_push_sender import Sender
 import phone_qr
 import phone_records
 import phone_tailnet
+from phone_voice_records import VoiceRecords
 import phone_watch
 from phone_ports import PhonePorts, PortsRefused
 
@@ -864,6 +865,7 @@ class PhoneRuntime:
                 raise
             if isinstance(result, phone_records.Landed):
                 self.sender.store.prune(set())
+                VoiceRecords(PHONE_RECORDS_FILE.with_name("phone-voice.json"), self.log).reconcile({}, set())
                 return
             self.log(f"phone records not saved: {result.error}")
             await asyncio.sleep(phone_pairing.RECORDS_RETRY_SECONDS)

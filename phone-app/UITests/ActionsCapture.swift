@@ -40,6 +40,11 @@ final class ActionsCapture: XCTestCase {
         ("settingsRows", ["CAPTURE_SETTINGS": "fixture"], nil),
         ("settingsExperimental", ["CAPTURE_SETTINGS": "fixture"], nil),
         ("settingsPanel", ["CAPTURE_SETTINGS": "fixture"], nil),
+        ("voiceSwitchOff", ["CAPTURE_SETTINGS": "fixture", "CAPTURE_VOICE_SWITCH": "off"], nil),
+        ("voiceSwitchDownloading", ["CAPTURE_SETTINGS": "fixture", "CAPTURE_VOICE_SWITCH": "downloading"], nil),
+        ("voiceSwitchOn", ["CAPTURE_SETTINGS": "fixture", "CAPTURE_VOICE_SWITCH": "on"], nil),
+        ("voiceSwitchRefused", ["CAPTURE_SETTINGS": "fixture", "CAPTURE_VOICE_SWITCH": "refused"], nil),
+        ("voiceSwitchRemoval", ["CAPTURE_SETTINGS": "fixture", "CAPTURE_VOICE_SWITCH": "removal"], nil),
         ("toastSending", ["CAPTURE_TOAST": "sending"], nil),
         ("toastAccepted", ["CAPTURE_TOAST": "accepted"], nil),
         ("toastDraft", ["CAPTURE_TOAST": "draft"], nil),
@@ -111,7 +116,7 @@ final class ActionsCapture: XCTestCase {
                                    "panel.command", "panel.commands", "closedWindows.dismiss", "closedWindows.restore", "commands.command",
                                    "panel.warning", "panel.teammate", "tray.work",
                                    "settings.finished", "settings.taskmaster", "settings.look", "settings.onACard", "settings.rows",
-                                   "settings.experimental", "settings.history", "settings.activity", "settings.panel"]
+                                   "settings.experimental", "settings.voice", "settings.voice.openSettings", "settings.history", "settings.activity", "settings.panel"]
 
     @MainActor
     func testCaptureActions() throws {
@@ -417,6 +422,11 @@ final class ActionsCapture: XCTestCase {
             XCTAssertEqual(app.buttons["settings.alerts"].value as? String, "Sounds at 40%, macOS notifications")
             XCTAssertFalse(any("settings.preview").exists, "\(name) pins a card to the first page")
             XCTAssertTrue(app.switches["settings.notices"].exists, "\(name) has no switch for this device's notifications")
+        case let state where state.hasPrefix("voiceSwitch"):
+            let row = app.switches["settings.voice"]
+            XCTAssertTrue(app.buttons["settings.alerts"].waitForExistence(timeout: 15), "\(name) has no settings")
+            bringUp(row, in: app.scrollViews["settings.list"])
+            XCTAssertTrue(row.exists, "\(name) has no switch for the voice")
         case let state where Self.pages[state] != nil:
             let page = try XCTUnwrap(Self.pages[state])
             let row = app.buttons["settings.\(page.id)"]

@@ -2021,6 +2021,7 @@
   .phone-text { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; row-gap: 3px; }
   .phone-name { color: var(--fg); font-size: 12px; overflow-wrap: anywhere; }
   .phone-facts { color: var(--dim); margin-left: 5px; }
+  .phone-facts.voice { flex-basis: 100%; margin-left: 0; }
   .phone-chip {
     display: inline-block; height: 16px; margin-left: 6px; padding: 0 4px; border-radius: 4px; white-space: nowrap;
     border: var(--hair) solid currentColor; color: var(--dim);
@@ -11475,6 +11476,7 @@ function phoneLine(phone) {
   }
   if (phone.forgetting) text.append(phoneEl("span", "phone-chip", `Forget not saved, retrying for ${phoneSpan(phone.forgetting)}`));
   else if (!phone.verified) text.append(phoneEl("span", "phone-chip", "Saved, waiting for the device"));
+  if (phone.voice) text.append(phoneEl("span", "phone-facts voice", "Answers by voice, also while locked"));
   const forget = phoneButton("Forget", "phone-link", "/phone/forget", {pairing: phone.pairing});
   if (phone.forgetting) forget.disabled = true;
   line.append(text, forget);

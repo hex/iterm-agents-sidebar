@@ -347,7 +347,8 @@ fi
 keep_config=()
 keep_status=()
 if [ "$gone" = 0 ]; then
-  keep_config=(! -name phones.json ! -name phones.lock ! -name phone-identity ! -name phone-push.json ! -name push)
+  keep_config=(! -name phones.json ! -name phones.lock ! -name phone-identity ! -name phone-push.json
+               ! -name phone-voice.json ! -name push)
   keep_status=(! -name gateway.log)
 else
   rm -f "$share_dir/agents-push" "$share_dir/agents-push.sha256"

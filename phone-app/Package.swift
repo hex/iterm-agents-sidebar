@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "PhonePairing", targets: ["PhonePairing"]),
         .library(name: "PhoneNotice", targets: ["PhoneNotice"]),
+        .library(name: "PhoneVoice", targets: ["PhoneVoice"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.21.1"),
@@ -16,6 +17,8 @@ let package = Package(
     targets: [
         .target(name: "PhoneNotice"),
         .testTarget(name: "PhoneNoticeTests", dependencies: ["PhoneNotice"]),
+        .target(name: "PhoneVoice"),
+        .testTarget(name: "PhoneVoiceTests", dependencies: ["PhoneVoice"]),
         .target(
             name: "PhonePairing",
             dependencies: [

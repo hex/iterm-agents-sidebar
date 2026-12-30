@@ -231,9 +231,11 @@ extension EnvironmentValues {
 struct PanelScreen: View {
     let panel: PanelSession
     let notices: NoticeSwitch
+    let voice: VoiceSwitch
     /// A notification the owner tapped, whose session's card opens here.
     let tap: NoticeTap
     let onScanAgain: () -> Void
+    private let onUnderstood: () -> Void
     /// Epoch seconds to measure ages against; nil follows the clock.
     var fixedNow: Double?
     @State private var selection: PanelPick?
@@ -261,28 +263,35 @@ struct PanelScreen: View {
     @State private var tray: PanelTrayPick?
     /// The settings sheet's first page while it is open: the settings, or the taskmaster's page.
     @State private var settingsOpen: PanelSettingsSheet.Start?
+    /// Whether the spoken conversation is over the list.
+    @State private var talking: Bool
     private let capturedSettings: PanelSettings?
     private let capturedWeek: PanelTaskmasterWeek?
+    private let capturedVoice: VoiceSwitch.State?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The iOS text size as a factor of the default's body: the panel's type and its line boxes grow by it.
     @PanelTextScale private var textScale
 
-    init(panel: PanelSession, notices: NoticeSwitch, tap: NoticeTap, onScanAgain: @escaping () -> Void,
-         fixedNow: Double? = nil, initialPick: PanelPick? = nil, initialTray: String? = nil,
-         capturedSettings: PanelSettings? = nil, capturedWeek: PanelTaskmasterWeek? = nil,
-         actions captureActions: PanelActions? = nil) {
+    init(panel: PanelSession, notices: NoticeSwitch, voice: VoiceSwitch, tap: NoticeTap, onScanAgain: @escaping () -> Void,
+         onUnderstood: @escaping () -> Void, fixedNow: Double? = nil, initialPick: PanelPick? = nil, initialTray: String? = nil,
+         capturedSettings: PanelSettings? = nil, capturedWeek: PanelTaskmasterWeek? = nil, capturedVoice: VoiceSwitch.State? = nil,
+         talking: Bool = false, actions captureActions: PanelActions? = nil) {
         self.panel = panel
         self.notices = notices
+        self.voice = voice
         self.tap = tap
         self.onScanAgain = onScanAgain
+        self.onUnderstood = onUnderstood
         self.fixedNow = fixedNow
         self.capturedSettings = capturedSettings
         self.capturedWeek = capturedWeek
+        self.capturedVoice = capturedVoice
         _selection = State(initialValue: initialPick)
         _column = State(initialValue: initialPick == nil ? .sidebar : .detail)
         capturing = captureActions != nil
         _actions = State(initialValue: captureActions ?? PanelActions(panel: panel))
+        _talking = State(initialValue: talking)
         _tray = State(initialValue: initialTray.map { PanelTrayPick(id: $0) })
         _settingsOpen = State(initialValue: capturedWeek != nil ? .taskmaster : capturedSettings != nil ? .settings : nil)
     }
@@ -321,6 +330,7 @@ struct PanelScreen: View {
         guard let session = tap.session, let frame = panel.frame, frame.noticeRows != nil else { return }
         tap.session = nil
         settingsOpen = nil
+        talking = false
         let buckets = PanelBuckets(frame, now: Date().timeIntervalSince1970)
         open(buckets.tray(session) == nil ? buckets.card(holding: session)?.id ?? session : session)
     }
@@ -393,7 +403,8 @@ struct PanelScreen: View {
                                                        now: list.now)
                         PanelListRows(frame: frame, buckets: buckets, context: listContext,
                                       drag: drag, selection: selection, tray: tray, actions: capturing ? nil : actions,
-                                      pick: pick, open: open)
+                                      pick: pick, open: open,
+                                      answerByVoice: takesVoice(buckets, of: frame, now: list.now) ? { talking = true } : nil)
                             .padding(.horizontal, px(8))
                     }
                 }
@@ -464,8 +475,22 @@ struct PanelScreen: View {
         }
         .sheet(isPresented: compactTray) { if let tray { traySheet(tray.id, context) } }
         .sheet(item: $settingsOpen) { settingsSheet($0, context) }
+        .modifier(VoiceCover(isPresented: $talking, mark: { mark(of: $0) }, onUnderstood: onUnderstood))
         // Past the sheets, which take their environment from where they hang.
         .environment(\.panelScale, textScale)
+    }
+
+    /// The conversation takes every session that waits, so its button goes while a search or a filter hides one of them.
+    private func takesVoice(_ buckets: PanelBuckets, of frame: PanelFrame, now: Double) -> Bool {
+        guard #available(iOS 26.4, *), voice.isOn else { return false }
+        return !buckets.filtering || buckets.waiting == PanelBuckets(frame, now: now).waiting
+    }
+
+    /// The mark of the agent in session `name`. GET /waiting names no agent, and two sessions can share a name.
+    private func mark(of name: String) -> PanelProviderMark? {
+        let marks = panel.frame?.groups.flatMap(\.rows).filter { $0.label == name }.map(PanelProviderMark.of) ?? []
+        guard let first = marks.first, marks.allSatisfy({ $0 == first }) else { return nil }
+        return first
     }
 
     /// The slim top bar's one line: how many sessions the list holds and how many need you, in place of a title. From
@@ -536,9 +561,10 @@ struct PanelScreen: View {
     }
 
     private func settingsSheet(_ start: PanelSettingsSheet.Start, _ context: PanelContext) -> some View {
-        PanelSettingsSheet(start: start, actions: actions, notices: notices, frame: panel.frame,
+        PanelSettingsSheet(start: start, actions: actions, notices: notices, voice: voice, frame: panel.frame,
                            preview: panel.frame.flatMap { PanelBuckets($0, now: context.now).previewCard },
-                           context: context, captured: capturedSettings, capturedWeek: capturedWeek) {
+                           context: context, captured: capturedSettings, capturedWeek: capturedWeek,
+                           capturedVoice: capturedVoice) {
             settingsOpen = nil
         }
         .overlay(alignment: .bottom) { PanelToasts(actions: actions, ink: context.ink) }
@@ -780,6 +806,8 @@ struct PanelListRows: View {
     var actions: PanelActions?
     var pick: (PanelPick) -> Void = { _ in }
     var open: ((String) -> Void)?
+    /// Opens the spoken conversation; nil takes its button away.
+    var answerByVoice: (() -> Void)?
     @State private var positions = PanelListPositions()
     @Environment(\.panelTaskmaster) private var taskmaster
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -827,9 +855,20 @@ struct PanelListRows: View {
         ForEach(lines) { line in
             switch line {
             case let .head(word, count):
-                BucketHead(word: word, count: count, ink: context.ink)
-                    .padding(.top, px(4))
+                let head = BucketHead(word: word, count: count, ink: context.ink)
+                if word == "Needs you", let answerByVoice {
+                    let button = VoiceButton(ink: context.ink, action: answerByVoice)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: px(7)) { head; button }
+                        VStack(alignment: .leading, spacing: px(9)) { head; button }
+                    }
+                    .padding(.top, px(1))
                     .padding(.bottom, px(-1))
+                } else {
+                    head
+                        .padding(.top, px(4))
+                        .padding(.bottom, px(-1))
+                }
             case let .card(card, places):
                 settling(PanelCard(rows: card, context: context, selected: sizeClass == .regular && tray?.id == card.id,
                                    actions: actions, open: open.map { show in { show(card.id) } }, openMate: open)

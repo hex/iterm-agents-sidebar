@@ -723,3 +723,11 @@ def test_an_update_whose_gateway_step_fails_shows_why(tmp_path, monkeypatch):
     shown = update._install(REPO)
     assert shown is not None
     assert shown.splitlines()[-1] == "error: gateway: the gateway's Python failed its check: AssertionError: no TLS 1.3"
+
+
+def test_gateway_copy_contains_both_voice_modules(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    assert run("install.sh", home, *FLAGS).returncode == 0
+    for name in ("phone_voice.py", "phone_voice_records.py"):
+        assert (current_copy(home) / name).read_bytes() == (REPO / name).read_bytes()

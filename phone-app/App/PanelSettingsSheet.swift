@@ -12,13 +12,17 @@ struct PanelSettingsSheet: View {
         var id: String { rawValue }
     }
 
-    /// `captured` and `capturedWeek` are a capture's own answers from the Mac, which the sheet then does not read.
-    init(start: Start, actions: PanelActions, notices: NoticeSwitch, frame: PanelFrame?, preview: PanelCardRows?,
-         context: PanelContext, captured: PanelSettings?, capturedWeek: PanelTaskmasterWeek?, onDone: @escaping () -> Void) {
+    /// `captured` and `capturedWeek` are a capture's own answers from the Mac, which the sheet then does not read, and
+    /// `capturedVoice` stands in for the voice switch.
+    init(start: Start, actions: PanelActions, notices: NoticeSwitch, voice: VoiceSwitch, frame: PanelFrame?, preview: PanelCardRows?,
+         context: PanelContext, captured: PanelSettings?, capturedWeek: PanelTaskmasterWeek?, capturedVoice: VoiceSwitch.State?,
+         onDone: @escaping () -> Void) {
         self.start = start
         self.capturedWeek = capturedWeek
         self.actions = actions
         self.notices = notices
+        self.voice = voice
+        self.capturedVoice = capturedVoice
         self.frame = frame
         self.preview = preview
         self.context = context
@@ -28,8 +32,10 @@ struct PanelSettingsSheet: View {
 
     let start: Start
     private let capturedWeek: PanelTaskmasterWeek?
+    private let capturedVoice: VoiceSwitch.State?
     let actions: PanelActions
     let notices: NoticeSwitch
+    let voice: VoiceSwitch
     /// The frame the offers come from: the update, the statusline bridge and the tab status hand-over.
     let frame: PanelFrame?
     /// The card On a card's page draws as its switches would.
@@ -106,6 +112,10 @@ struct PanelSettingsSheet: View {
             offersCard
             ForEach(Self.topics, id: \.self) { group in topicsCard(group) }
             deviceCard
+            if #available(iOS 26.4, *) {
+                VoiceSettingCard(state: capturedVoice ?? voice.state, isOn: capturedVoice.map { $0 == .on } ?? voice.isOn, ink: ink,
+                                 turn: voice.turn)
+            }
             macCard
             if !store.unread.isEmpty {
                 PanelSettingFoot(words: "The phone can't read these settings of this Mac: "

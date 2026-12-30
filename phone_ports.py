@@ -26,6 +26,7 @@ import phone_photo
 from phone_push_records import read_json
 from phone_push_sender import valid_id, valid_pick
 import phone_terminal
+import phone_voice
 from http_wire import (LIVE_BINARY, LIVE_CLOSE, LIVE_PING, LIVE_PONG, LIVE_TEXT, REQUEST_BODY_LIMIT, REQUEST_HEAD_LIMIT,
                        DeclaredLengthRefusal, RequestClosed, body_limit, live_accept, live_close, live_message,
                        read_body, read_head, read_live_frame, status_line)
@@ -575,27 +576,37 @@ class PhonePorts:
             return
         assert isinstance(admission, phone.Admitted), admission
         answer = admission.kind is phone.RouteKind.NOTICE_ANSWER
-        asker = phone_pairing.FromPhone(self.access, pairing_id, generation, digest if answer else None)
+        asker = phone_pairing.FromPhone(self.access, pairing_id, generation, digest if answer else None,
+                                       digest if peer.role is phone.Role.VOICE else None)
         if not asker.admits():
             refusal = self._error(503, "phone access changed")
             await self._reply(connection.writer, refusal.status, refusal.body)
             return
         self.access.seen(pairing_id)
-        if admission.kind in (phone.RouteKind.NOTICES, phone.RouteKind.NOTICE_ANSWER):
+        if admission.kind is phone.RouteKind.WAITING and body:
+            await self._reply(connection.writer, 400, b'{"error":"malformed body"}')
+            return
+        if admission.kind in (phone.RouteKind.NOTICES, phone.RouteKind.NOTICE_ANSWER,
+                              phone.RouteKind.VOICE, phone.RouteKind.WAITING_ANSWER):
             try:
                 payload = read_json(body)
             except (ValueError, RecursionError):
                 payload = None
-            if not answer:
-                status, result = self.access.register(pairing_id, payload)
+            if admission.kind in (phone.RouteKind.NOTICES, phone.RouteKind.VOICE):
+                register = self.access.register_voice if admission.kind is phone.RouteKind.VOICE else self.access.register
+                status, result = register(pairing_id, payload)
                 await self._reply(connection.writer, status, json.dumps(result, separators=(",", ":")).encode())
                 return
-            if (not isinstance(payload, dict) or payload.keys() != {"notice", "pick"}
-                    or not valid_id(payload["notice"]) or not valid_pick(payload["pick"])):
+            if answer:
+                valid = (isinstance(payload, dict) and payload.keys() == {"notice", "pick"}
+                         and valid_id(payload["notice"]) and valid_pick(payload["pick"]))
+            else:
+                valid = phone_voice.valid_answer(payload)
+            if not valid:
                 refusal = self._error(400, "malformed body")
                 await self._reply(connection.writer, refusal.status, refusal.body)
                 return
-            body = json.dumps({"notice": payload["notice"], "pick": payload["pick"]}).encode()
+            body = json.dumps(payload).encode()
         if admission.kind is phone.RouteKind.TERM:
             await self._open_terminal(connection.writer, body, asker)
             return
@@ -927,7 +938,10 @@ class PhonePorts:
         """One admitted panel request, on a lease of its own: the daemon's reply goes to the phone as it came,
         and the lease is held until the daemon has ended everything it ran under it. Runs as a task of its own
         under the phone's pairing, so it outlives the phone's connection."""
-        if asker.answer_sha256 is not None:
+        if asker.voice_sha256 is not None:
+            method, target = head.method, "/waiting"
+            content_type, seconds = "application/json", PHONE_FORWARD_SECONDS
+        elif asker.answer_sha256 is not None:
             method, target = "POST", "/notice-answer?" + urlencode({"pairing": asker.pairing_id})
             content_type, seconds = "application/json", PHONE_FORWARD_SECONDS
         elif shot is not None:
@@ -1315,6 +1329,9 @@ class PhonePorts:
             await self._reply(connection.writer, refusal.status, refusal.body)
             return
         result = self.access.pair(payload["code"], payload["secret"], certificate, label, connection.source)
+        if result is phone_pairing.PairRefusal.VOICE_CERTIFICATE:
+            await self._reply(connection.writer, 409, b'{"error":"certificate already used","code":"certificate_used"}')
+            return
         if isinstance(result, phone_pairing.PairOffer):
             if self._pending_deadline != result.pending:
                 self._pending_deadline = result.pending

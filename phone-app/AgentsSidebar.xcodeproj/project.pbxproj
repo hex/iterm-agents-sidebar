@@ -12,6 +12,7 @@
 		A10000000000000000000022 /* PhoneNotice in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000023 /* PhoneNotice */; };
 		A10000000000000000000024 /* PhoneNotice in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000025 /* PhoneNotice */; };
 		A10000000000000000000026 /* AgentsSidebarNotice.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* AgentsSidebarNotice.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000038 /* PhoneVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000039 /* PhoneVoice */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -88,6 +89,7 @@
 				A10000000000000000000001 /* PhonePairing in Frameworks */,
 				A1000000000000000000001F /* SwiftTerm in Frameworks */,
 				A10000000000000000000022 /* PhoneNotice in Frameworks */,
+				A10000000000000000000038 /* PhoneVoice in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -155,6 +157,7 @@
 				A10000000000000000000002 /* PhonePairing */,
 				A10000000000000000000020 /* SwiftTerm */,
 				A10000000000000000000023 /* PhoneNotice */,
+				A10000000000000000000039 /* PhoneVoice */,
 			);
 			productName = AgentsSidebar;
 			productReference = A10000000000000000000004 /* AgentsSidebar.app */;
@@ -485,6 +488,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000003 /* XCLocalSwiftPackageReference "." */;
 			productName = PhoneNotice;
+		};
+		A10000000000000000000039 /* PhoneVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000003 /* XCLocalSwiftPackageReference "." */;
+			productName = PhoneVoice;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

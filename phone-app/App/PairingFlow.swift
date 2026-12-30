@@ -90,6 +90,8 @@ final class PairingFlow {
     let panel: PanelSession
     /// Whether this phone takes the Mac's notices and answers them, which the settings sheet shows.
     let notices: NoticeSwitch
+    /// Whether this phone answers by voice, which the settings sheet shows.
+    let voice: VoiceSwitch
     /// Only for the blurred lock backdrop. Never restore this to the live panel or save it on disk.
     private(set) var lockFrame: PanelFrame?
     private(set) var screen: Screen = .unlocking
@@ -107,6 +109,7 @@ final class PairingFlow {
         let panel = PanelSession()
         self.panel = panel
         notices = NoticeSwitch(panel: panel)
+        voice = VoiceSwitch(panel: panel)
     }
 
     #if targetEnvironment(simulator)
@@ -280,6 +283,7 @@ final class PairingFlow {
             var current = saved
             try await panel.run(endpoint, identity: identity, prompt: prompt, proven: { [weak self] in
                 self?.notices.registerAgain()
+                self?.voice.registerAgain()
             }, learned: { addresses in
                 // Saved only from a /live that passed the key pin, in place of the addresses saved before.
                 current = SavedMac(current, at: addresses)
@@ -415,6 +419,7 @@ final class PairingFlow {
         let saved = SavedMac(link)
         try saved.save()
         notices.paired()
+        voice.paired()
         attempt = nil
         await openPanel(saved, using: context)
     }

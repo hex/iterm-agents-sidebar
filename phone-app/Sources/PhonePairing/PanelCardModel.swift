@@ -418,6 +418,9 @@ public struct PanelBuckets: Sendable {
 
     public var isEmpty: Bool { sections.isEmpty }
 
+    /// How many cards stand under Needs you.
+    public var waiting: Int { sections.first { $0.word == "Needs you" }?.cards.count ?? 0 }
+
     /// The card the settings' preview draws: the first that shows its own report, which a card that asks does not;
     /// without one, the first card.
     public var previewCard: PanelCardRows? {

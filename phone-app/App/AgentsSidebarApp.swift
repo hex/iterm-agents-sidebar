@@ -15,6 +15,8 @@ struct AgentsSidebarApp: App {
     private let panelWeek: PanelTaskmasterWeek?
     private let panelActions: PanelActions?
     private let panelHold: String?
+    private let panelVoice: VoiceSwitch.State?
+    private let panelTalking: Bool
 
     init() {
         #if targetEnvironment(simulator)
@@ -27,6 +29,8 @@ struct AgentsSidebarApp: App {
             panelSettings = capture.settings
             panelWeek = capture.week
             panelHold = capture.hold
+            panelVoice = capture.voiceSwitch
+            panelTalking = capture.talking
             let actions = PanelActions(panel: flow.panel, contexts: capture.contexts, activity: capture.activity)
             if let toast = capture.toast {
                 let outcome = CaptureRequest.toast(toast)
@@ -46,6 +50,8 @@ struct AgentsSidebarApp: App {
         panelWeek = nil
         panelActions = nil
         panelHold = nil
+        panelVoice = nil
+        panelTalking = false
     }
 
     var body: some Scene {
@@ -81,9 +87,10 @@ struct AgentsSidebarApp: App {
     @ViewBuilder private var screen: some View {
         switch flow.screen {
         case .panel:
-            PanelScreen(panel: flow.panel, notices: flow.notices, tap: delegate.tap, onScanAgain: flow.scanAgain,
-                        fixedNow: panelNow, initialPick: panelPick, initialTray: panelTray,
-                        capturedSettings: panelSettings, capturedWeek: panelWeek, actions: panelActions)
+            PanelScreen(panel: flow.panel, notices: flow.notices, voice: flow.voice, tap: delegate.tap, onScanAgain: flow.scanAgain,
+                        onUnderstood: flow.touched, fixedNow: panelNow, initialPick: panelPick, initialTray: panelTray,
+                        capturedSettings: panelSettings, capturedWeek: panelWeek, capturedVoice: panelVoice,
+                        talking: panelTalking, actions: panelActions)
                 .environment(\.panelHeldTile, panelHold)
         case .unlocking:
             LockFrame(snapshot: flow.panel.frame ?? flow.lockFrame) {

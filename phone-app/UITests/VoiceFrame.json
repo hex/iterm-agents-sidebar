@@ -1,0 +1,151 @@
+{
+ "accounts": {
+  "accounts": [
+   {
+    "active": true,
+    "alias": "work",
+    "default_name": "Account 1",
+    "fetched_at": 1795999940,
+    "five_hour": {
+     "resets_at": 1796005880,
+     "used": 72
+    },
+    "id": "acct-1",
+    "models": [],
+    "name": "work",
+    "needs_login": false,
+    "outcome": "ok",
+    "seven_day": null
+   }
+  ],
+  "active": "acct-1",
+  "error": null,
+  "exhausted": [],
+  "last_switch": null,
+  "live": null,
+  "next_switch": null
+ },
+ "card_settings": {
+  "auto_switch": false,
+  "context_threshold": 40,
+  "finished_first": true,
+  "finished_wash": true,
+  "project_commands": "both",
+  "show_agents": true,
+  "show_branch": true,
+  "show_model": true,
+  "show_shells": true,
+  "show_task": true,
+  "show_task_activity": true,
+  "show_task_age": true,
+  "show_task_bar": true,
+  "show_task_list": true
+ },
+ "codex": null,
+ "focused_session_id": null,
+ "gateway_installed": false,
+ "groups": [
+  {
+   "name": "AGENTS",
+   "rows": [
+    {
+     "band": "blocked",
+     "blocked_since": 1795999910,
+     "depth": 0,
+     "label": "web-shop",
+     "link_refusal": "linking is off in Settings",
+     "path": "/Users/x/web-shop",
+     "position": "t1",
+     "question": {
+      "header": "Merge",
+      "id": "11111111111111111111111111111111",
+      "more": 0,
+      "multi": false,
+      "options": [
+       "Merge now",
+       "Wait for the tests"
+      ],
+      "question": "Merge now, or wait for the tests?"
+     },
+     "remote": null,
+     "session_id": "s-web",
+     "state": "blocked",
+     "tab_id": "t1",
+     "window_id": "w1"
+    },
+    {
+     "band": "blocked",
+     "blocked_since": 1795999960,
+     "depth": 0,
+     "label": "docs",
+     "link_refusal": "linking is off in Settings",
+     "path": "/Users/x/docs",
+     "position": "t2",
+     "question": {
+      "id": "22222222222222222222222222222222",
+      "summary": "git push origin main",
+      "tool": "Bash"
+     },
+     "remote": null,
+     "session_id": "s-docs",
+     "state": "blocked",
+     "tab_id": "t2",
+     "window_id": "w1"
+    },
+    {
+     "depth": 0,
+     "label": "api",
+     "link_refusal": "linking is off in Settings",
+     "model": "Opus 5",
+     "path": "/Users/x/api",
+     "position": "t3",
+     "remote": null,
+     "session_id": "s-api",
+     "state": "working",
+     "working_since": 1795999700,
+     "tab_id": "t3",
+     "window_id": "w1"
+    },
+    {
+     "band": "finished",
+     "branch": "feat/cache",
+     "context": 40,
+     "depth": 0,
+     "idle_since": 1795999400,
+     "label": "cache",
+     "link_refusal": "linking is off in Settings",
+     "model": "Fable 5.2",
+     "path": "/Users/x/cache",
+     "position": "t4",
+     "remote": null,
+     "session_id": "s-cache",
+     "state": "idle",
+     "tab_id": "t4",
+     "task": {
+      "activity": "Complete",
+      "done": true,
+      "percent": 100,
+      "reported_at": 1795999400,
+      "title": "Add cache eviction"
+     },
+     "window_id": "w1"
+    }
+   ]
+  }
+ ],
+ "hand_order": [],
+ "links": [],
+ "partners": [],
+ "phone_rev": 0,
+ "repository": "https://github.com/example/agents-sidebar",
+ "settings_rev": 0,
+ "statusline": "installed",
+ "taskmaster": {
+  "deciding": null,
+  "on": true,
+  "wait": 10
+ },
+ "terminal_background": "#1e1e2e",
+ "terminal_font": null,
+ "version": "0"
+}

@@ -34,6 +34,24 @@ final class PanelCapture: XCTestCase {
         ("relocked", ["CAPTURE_SCREEN": "panel", "CAPTURE_STATUS": "relocked"]),
         // The list scrolled to its end, where the resting cards and the shells are.
         ("listEnd", ["CAPTURE_SCREEN": "panel"]),
+        // The spoken conversation, over the list of VoiceFrame.json.
+        ("voiceButton", ["CAPTURE_SCREEN": "panel"]),
+        ("voiceSpeaking", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "speaking"]),
+        ("voiceListening", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "listening"]),
+        ("voiceConfirm", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "confirm"]),
+        ("voiceSent", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "sent"]),
+        ("voiceNotSent", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "notSent"]),
+        ("voiceUnsure", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "unsure"]),
+        ("voiceSkipped", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "skipped"]),
+        ("voicePart", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "part"]),
+        ("voiceNobody", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "nobody"]),
+        ("voiceUnreachable", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "unreachable"]),
+        ("voiceNotSetUp", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "notSetUp"]),
+        ("voiceBroken", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "broken"]),
+        ("voiceLong", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "long"]),
+        ("voiceSeveral", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "several"]),
+        ("voiceWhich", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "which"]),
+        ("voiceScreen", ["CAPTURE_SCREEN": "panel", "CAPTURE_VOICE": "screen"]),
     ]
 
     @MainActor
@@ -46,16 +64,22 @@ final class PanelCapture: XCTestCase {
         let scheme = try XCTUnwrap(environment["CAPTURE_SCHEME"], "Set TEST_RUNNER_CAPTURE_SCHEME to light or dark.")
         let background = try XCTUnwrap(Self.terminal[scheme], "CAPTURE_SCHEME must be light or dark.")
         // Read beside this file: a simulator's test runner sees the Mac's file system.
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("PanelFixture.json")
-        var frame = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
-        frame["terminal_background"] = background
-        let frameJSON = String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys]), as: UTF8.self)
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let frameJSON = { (fixture: String) in
+            var frame = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: here.appendingPathComponent(fixture)))
+                as? [String: Any])
+            frame["terminal_background"] = background
+            return String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys]), as: UTF8.self)
+        }
+        let list = try frameJSON("PanelFixture.json"), waiting = try frameJSON("VoiceFrame.json")
         try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
         // CAPTURE_ONLY, a comma-separated list of screen names, photographs those alone; empty or unset, every screen.
         let only = environment["CAPTURE_ONLY"].flatMap { $0.isEmpty ? nil : Set($0.split(separator: ",").map(String.init)) }
         for (name, screen) in Self.screens where only?.contains(name) ?? true {
             let app = XCUIApplication()
-            app.launchEnvironment = screen.merging(["CAPTURE_FRAME": frameJSON, "CAPTURE_NOW": Self.now]) { $1 }
+            app.launchEnvironment = screen.merging(["CAPTURE_FRAME": name.hasPrefix("voice") ? waiting : list,
+                                                    "CAPTURE_NOW": Self.now]) { $1 }
+            if name == "voiceButton" { app.launchArguments += ["-answer-by-voice", "YES"] }
             if name == "unreadableLead" || name == "ledger" { app.launchArguments.append("-panelStops") }
             app.launch()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(name) did not start")
@@ -113,6 +137,10 @@ final class PanelCapture: XCTestCase {
             XCTAssertEqual(sections.allElementsBoundByIndex.map(\.label), ["Card settings, Expected a percentage from 0 "
                 + "to 100 at live event field card_settings.context_threshold. Received -1."])
             XCTAssertTrue(any("panel.sessionCard").exists, "\(name) drew no session card")
+        case "voiceButton":
+            let button = app.buttons["panel.voice"]
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(name) offers no voice")
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
         case "limits":
             // A logged-out account says so under its name, and Codex on its reserve says that over the reserve's row.
             XCTAssertTrue(app.staticTexts["log in to old again"].waitForExistence(timeout: 10),

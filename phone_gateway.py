@@ -253,6 +253,8 @@ class DaemonLink:
         or NotAdmitted, with no byte sent, when the phone lost its admission before the lease was held. Held under
         the phone's pairing from before its first byte until the block ends."""
         kind = phone_pairing.LeaseKind.ANSWER if asker.answer_sha256 is not None else phone_pairing.LeaseKind.REQUEST
+        if asker.voice_sha256 is not None:
+            kind = phone_pairing.LeaseKind.VOICE
         async with self._held(asker, kind) as held:
             yield LeaseClient(*held, self.log) if isinstance(held, tuple) else held
 

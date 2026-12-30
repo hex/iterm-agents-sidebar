@@ -32,6 +32,8 @@
     <string>Unlock the private key that pairs this device with your Mac.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Connect to Agents Sidebar on the Mac you pair with.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Hears your spoken answer to a waiting session. The words are recognised on this device.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_agents-sidebar._tcp</string>

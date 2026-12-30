@@ -1,0 +1,7 @@
+POST /waiting HTTP/1.1
+Host: 192.0.2.40:49152
+Content-Type: application/json
+Content-Length: 68
+Connection: close
+
+{"question":"0123456789abcdef0123456789abcdef","answer":[[2],[1,3]]}

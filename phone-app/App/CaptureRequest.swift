@@ -26,6 +26,10 @@ struct CaptureRequest {
     let toast: String?
     /// The destructive tile drawn held, by its title.
     let hold: String?
+    /// Whether the spoken conversation is over the panel, at the moment VoiceCapture reads from CAPTURE_VOICE.
+    let talking: Bool
+    /// The voice switch as the settings sheet draws it: off, working, downloading, on, refused or removal.
+    let voiceSwitch: VoiceSwitch.State?
 
     /// CAPTURE_SCREEN names the screen; the panel's also take CAPTURE_FRAME (a frame's JSON), CAPTURE_NOW (epoch
     /// seconds), CAPTURE_PICK ("limits") and CAPTURE_STATUS ("stale", "unreachable" or "relocked"); confirm takes
@@ -74,9 +78,23 @@ struct CaptureRequest {
         if let toast, Self.toast(toast) == nil && toast != "sending" {
             fatalError("CAPTURE_TOAST names no toast: \(toast)")
         }
+        let voiceSwitch: VoiceSwitch.State? = environment["CAPTURE_VOICE_SWITCH"].map { name in
+            switch name {
+            case "off": .off
+            case "working": .working(to: true)
+            case "downloading": .downloading(0.42)
+            case "on": .on
+            case "refused": .refused("Allow microphone access for Agents Sidebar in Settings.", on: false, opensSettings: true)
+            case "removal":
+                .refused("Voice is off here. The Mac hasn't confirmed removal and may still list this device. "
+                    + "We'll try again each time you unlock the app.", on: false, opensSettings: false)
+            default: fatalError("CAPTURE_VOICE_SWITCH names no state: \(name)")
+            }
+        }
         return CaptureRequest(screen: screen, frame: frame, now: environment["CAPTURE_NOW"].flatMap(Double.init),
                               pick: pick, status: status, tray: environment["CAPTURE_TRAY"], settings: settings, week: week,
-                              contexts: contexts, activity: activity, toast: toast, hold: environment["CAPTURE_HOLD"])
+                              contexts: contexts, activity: activity, toast: toast, hold: environment["CAPTURE_HOLD"],
+                              talking: environment["CAPTURE_VOICE"] != nil, voiceSwitch: voiceSwitch)
     }
 
     /// The Mac's answer to `request` that the launch carries as JSON under `name`; nil when it carries none.

@@ -83,7 +83,7 @@ gateway_curl="${AGENTS_SIDEBAR_GATEWAY_CURL:-/usr/bin/curl}"
 gateway_files=(VERSION http_wire.py phone.py phone_bonjour.py phone_gateway.py phone_identity.py phone_link.py
                phone_network.py phone_pairing.py phone_photo.py phone_ports.py phone_push_records.py
                phone_push_sender.py phone_qr.py phone_records.py phone_runtime.py phone_tailnet.py
-               phone_terminal.py phone_watch.py tailscale_cli.py)
+               phone_terminal.py phone_voice.py phone_voice_records.py phone_watch.py tailscale_cli.py)
 gateway_stages=()
 gateway_failed() {
   # bash 3.2 calls an empty array unbound under set -u.

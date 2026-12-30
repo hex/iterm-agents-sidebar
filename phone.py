@@ -17,6 +17,7 @@ class Pairing:
     pairing_id: str
     certificate_sha256: bytes
     answer_sha256: bytes | None = None
+    voice_sha256: bytes | None = None
 
 
 class RouteKind(Enum):
@@ -35,6 +36,9 @@ class RouteKind(Enum):
     SHOT = "shot"
     NOTICES = "notices"
     NOTICE_ANSWER = "notice answer"
+    VOICE = "voice"
+    WAITING = "waiting"
+    WAITING_ANSWER = "waiting answer"
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,7 @@ class Port(Enum):
 class Role(Enum):
     FIRST = "first"
     ANSWER = "answer"
+    VOICE = "voice"
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,8 @@ def admit_peer(port: Port, certificate_sha256: bytes | None, pairings: Iterable[
                 return Peer(item)
             if item.answer_sha256 is not None and hmac.compare_digest(certificate_sha256, item.answer_sha256):
                 return Peer(item, Role.ANSWER)
+            if item.voice_sha256 is not None and hmac.compare_digest(certificate_sha256, item.voice_sha256):
+                return Peer(item, Role.VOICE)
     return _refusal("not paired", 403)
 
 
@@ -148,6 +155,17 @@ ROUTES = {
         "/context", "/reopen", "/link", "/untie", "/review", "/stop-port", "/open-port",
         "/github", "/rebuild", "/page-error",
     )},
+}
+PANEL = {
+    **{route: (Role.FIRST, kind) for route, kind in ROUTES.items()},
+    ("POST", "/term"): (Role.FIRST, RouteKind.TERM),
+    ("POST", "/photo"): (Role.FIRST, RouteKind.PHOTO),
+    ("GET", "/shot"): (Role.FIRST, RouteKind.SHOT),
+    ("POST", "/notices"): (Role.FIRST, RouteKind.NOTICES),
+    ("POST", "/notice-answer"): (Role.ANSWER, RouteKind.NOTICE_ANSWER),
+    ("POST", "/voice"): (Role.FIRST, RouteKind.VOICE),
+    ("GET", "/waiting"): (Role.VOICE, RouteKind.WAITING),
+    ("POST", "/waiting"): (Role.VOICE, RouteKind.WAITING_ANSWER),
 }
 #: A terminal's WebSocket, by the id POST /term answered: secrets.token_urlsafe(16).
 TERM_SOCKET_PATH = re.compile(r"/term/([A-Za-z0-9_-]{22})/ws")
@@ -173,23 +191,21 @@ def admit_request(port: Port, head: bytes, peer: Peer) -> Admitted | PairRequest
         kind = (RouteKind.PAIR if (method, path) == ("POST", "/pair") else
                 RouteKind.POLL if method == "GET" and pending is not None else None)
     else:
-        answer = (method, path) == ("POST", "/notice-answer")
-        if (peer.role is Role.ANSWER) != answer:
-            return _refusal("wrong certificate role", 403)
-        if answer and target != "/notice-answer":
-            return _refusal("malformed body")
-        if (method, path) == ("POST", "/uninstall"):
-            return _refusal("uninstall stays on the Mac", 403)
         terminal = TERM_SOCKET_PATH.fullmatch(path) if method == "GET" else None
-        kind = (RouteKind.NOTICE_ANSWER if answer else
-                RouteKind.NOTICES if (method, path) == ("POST", "/notices") else
-                RouteKind.TERM_SOCKET if terminal is not None else
-                RouteKind.TERM if (method, path) == ("POST", "/term") else
-                RouteKind.PHOTO if (method, path) == ("POST", "/photo") else
-                RouteKind.SHOT if (method, path) == ("GET", "/shot") else ROUTES.get((method, path)))
+        route = (Role.FIRST, RouteKind.TERM_SOCKET) if terminal else PANEL.get((method, path))
+        if route is None and peer.role is Role.FIRST:
+            if (method, path) == ("POST", "/uninstall"):
+                return _refusal("uninstall stays on the Mac", 403)
+            return _refusal("not found", 404)
+        if route is None or peer.role is not route[0]:
+            return _refusal("wrong certificate role", 403)
+        kind = route[1]
+        if (peer.role is not Role.FIRST or kind is RouteKind.VOICE) and target != path:
+            return _refusal("malformed body")
     if kind is None:
         return _refusal("not found", 404)
-    if kind in (RouteKind.ACTION, RouteKind.PAIR, RouteKind.TERM, RouteKind.NOTICES, RouteKind.NOTICE_ANSWER):
+    if kind in (RouteKind.ACTION, RouteKind.PAIR, RouteKind.TERM, RouteKind.NOTICES, RouteKind.NOTICE_ANSWER,
+                RouteKind.VOICE, RouteKind.WAITING_ANSWER):
         content_types = headers.get("content-type", [])
         if len(content_types) != 1 or content_types[0].split(";", 1)[0].strip().lower() != "application/json":
             return _refusal("expected application/json", 415)

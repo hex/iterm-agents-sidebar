@@ -47,7 +47,7 @@ APP_GROUP = f"group.{BUNDLE}"
 #: What a push says in clear, which iOS shows when it did not run the extension or the extension opened no seal.
 PLAIN = ("Agents Sidebar", "A session needs you")
 #: The rounds ask questions, so no turn that ends between them may send a push of its own.
-QUESTIONS_ONLY = {"notify": False, "notify_done": False}
+QUESTIONS_ONLY = {"notify": False, "notify_done": False, "taskmaster": False}
 #: What the notification extension must reach in the Keychain: the key that opens a notice, and nothing else.
 SEALING_KEY = "generic password agents-sidebar.notice sealing-key"
 #: What the app's own list must hold for the extension's to say anything: the key that answers and its certificate.
